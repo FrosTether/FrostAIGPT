@@ -207,7 +207,7 @@ h3.sub{font-size:14px;color:var(--muted);font-weight:600;margin:14px 0 6px}
 .voice-heard{min-height:1.5em;margin:0;max-width:100%}
 @media (prefers-reduced-motion:reduce){.voice-mic[data-state=listening]{animation:none;outline:3px solid #9b72cb}}
 .prov .note a{color:var(--ice)}
-/* Deacon: chat / build switch and the slide-out system picker */
+/* Frost.it: chat / build switch and the slide-out system picker */
 .seg.intent{margin:0 0 8px;align-self:flex-start;width:auto;display:inline-flex;max-width:100%}
 .seg.intent button{flex:0 0 auto;padding:6px 14px;font-size:14px}
 .seg.intent .sys{margin-left:4px;color:var(--muted);max-width:46vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

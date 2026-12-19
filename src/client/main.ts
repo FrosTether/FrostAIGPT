@@ -89,7 +89,7 @@ const enabled: Partial<Record<ProviderId, boolean>> = JSON.parse(localStorage.ge
 // Systems: one model on its own, the team side by side, or a pass-off chain.
 let askMode: "solo" | "team" | "chain" = (["solo", "team", "chain"] as const).find((x) => x === localStorage.getItem("fz_mode")) ?? "team";
 let soloId: ProviderId = (PROVIDERS.find((p) => p.id === localStorage.getItem("fz_solo"))?.id) ?? "anthropic";
-// Deacon is the assistant you talk to. Chat to talk things through, Build to get complete runnable code.
+// Frost.it is the assistant you talk to. Chat to talk things through, Build to get complete runnable code.
 let intent: "chat" | "build" = localStorage.getItem("fz_intent") === "build" ? "build" : "chat";
 let chainSteps: { id: ProviderId; role: string }[] = (() => {
   try {
@@ -559,14 +559,14 @@ const FLAKE = '<svg class="flake" viewBox="0 0 24 24" aria-hidden="true"><path d
 
 function workspace() {
   renderNav();
-  const prompt = h("textarea", { placeholder: intent === "build" ? "Tell Deacon what to build" : "Message Deacon", maxLength: 20000, rows: 1, "aria-label": "Message Deacon" });
+  const prompt = h("textarea", { placeholder: intent === "build" ? "Tell Frost.it what to build" : "Message Frost.it", maxLength: 20000, rows: 1, "aria-label": "Message Frost.it" });
   const modes = h("div", { className: "seg intent", role: "tablist", "aria-label": "Chat or build" },
     ...([["chat", "💬 Chat"], ["build", "🛠 Build"]] as const).map(([id, label]) => {
       const b = h("button", { type: "button", role: "tab", "aria-selected": String(intent === id) }, label);
       b.onclick = () => {
         intent = id; localStorage.setItem("fz_intent", id);
         modes.querySelectorAll("button").forEach((x, k) => x.setAttribute("aria-selected", String((k === 0 ? "chat" : "build") === id)));
-        prompt.placeholder = id === "build" ? "Tell Deacon what to build" : "Message Deacon";
+        prompt.placeholder = id === "build" ? "Tell Frost.it what to build" : "Message Frost.it";
         const empty = document.querySelector(".empty"); if (empty) empty.replaceWith(emptyState());
         prompt.focus();
       };
@@ -629,7 +629,7 @@ function workspace() {
 
 function emptyState(): HTMLElement {
   const flake = h("div"); flake.innerHTML = FLAKE;
-  return h("div", { className: "empty" }, flake.firstElementChild!, h("h1", {}, intent === "build" ? "What should Deacon build?" : "Hi, I'm Deacon. What's on your mind?"),
+  return h("div", { className: "empty" }, flake.firstElementChild!, h("h1", {}, intent === "build" ? "What should Frost.it build?" : "Hi, I'm Frost.it. What's on your mind?"),
     h("p", { className: "muted" }, `${modelSummary()} ${askMode === "solo" ? "is" : "are"} on it. Slide out the menu on the left to switch systems.`),
     h("div", { className: "suggest" }, ...SUGGESTIONS.map((t) => {
       const b = h("button", {}, t);
