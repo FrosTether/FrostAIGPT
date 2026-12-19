@@ -86,7 +86,11 @@ let room = "private";
 const modelChoice: Partial<Record<ProviderId, string>> = JSON.parse(localStorage.getItem("fz_models") ?? "{}");
 const enabled: Partial<Record<ProviderId, boolean>> = JSON.parse(localStorage.getItem("fz_enabled") ?? '{"openai":true,"anthropic":true}');
 // Pass-off builder (FrostAIGPT network): models answer one after another, each building on the last.
-let askMode: "team" | "chain" = localStorage.getItem("fz_mode") === "chain" ? "chain" : "team";
+// Systems: one model on its own, the team side by side, or a pass-off chain.
+let askMode: "solo" | "team" | "chain" = (["solo", "team", "chain"] as const).find((x) => x === localStorage.getItem("fz_mode")) ?? "team";
+let soloId: ProviderId = (PROVIDERS.find((p) => p.id === localStorage.getItem("fz_solo"))?.id) ?? "anthropic";
+// Deacon is the assistant you talk to. Chat to talk things through, Build to get complete runnable code.
+let intent: "chat" | "build" = localStorage.getItem("fz_intent") === "build" ? "build" : "chat";
 let chainSteps: { id: ProviderId; role: string }[] = (() => {
   try {
     const v = JSON.parse(localStorage.getItem("fz_chain") ?? "null");
@@ -98,7 +102,7 @@ const ROLE_IDEAS = ["Draft a plan", "Write the code", "Find bugs and fix them", 
 const saveChain = () => { localStorage.setItem("fz_chain", JSON.stringify(chainSteps)); localStorage.setItem("fz_mode", askMode); };
 const modelCache: Partial<Record<ProviderId, string[]>> = {};
 interface Att { name: string; mime: string; data: string; kind: "text" | "image"; size: number; preview?: string }
-let lastAsk: { prompt: string; requestId: string; providers: { id: ProviderId; model: string; role?: string }[]; crossReview: boolean; attachments: Att[]; mode?: "chain"; admins?: ProviderId[] } | null = null;
+let lastAsk: { prompt: string; requestId: string; providers: { id: ProviderId; model: string; role?: string }[]; crossReview: boolean; attachments: Att[]; mode?: "chain"; admins?: ProviderId[]; intent?: "chat" | "build" } | null = null;
 let pending: Att[] = [];
 
 // ---------- auth views ----------
@@ -263,7 +267,28 @@ async function signOut() {
 function money(c: number) { return `$${(c / 100).toFixed(2)}`; }
 const newChatId = () => "chat:" + [...crypto.getRandomValues(new Uint8Array(8))].map((b) => b.toString(16).padStart(2, "0")).join("");
 
-function openDrawer() { $("drawer").hidden = false; $("scrim").hidden = false; loadRooms(); }
+function openDrawer() { $("drawer").hidden = false; $("scrim").hidden = false; renderSystems(); loadRooms(); }
+
+/** The slide-out system picker: one model, the team side by side, or a pass-off chain. */
+function renderSystems() {
+  const pick = (mode: typeof askMode, id?: ProviderId) => {
+    askMode = mode; if (id) { soloId = id; localStorage.setItem("fz_solo", id); }
+    saveChain(); closeDrawer(); workspace();
+  };
+  const row = (label: string, sub: string, on: boolean, color: string, fn: () => void) => {
+    const b = h("button", { type: "button", className: "sys-row" + (on ? " on" : ""), "aria-pressed": String(on), style: `--c:${color}` },
+      h("span", { className: "dot" }), h("span", { className: "nm" }, label), h("small", {}, sub));
+    b.onclick = fn;
+    return b;
+  };
+  const has = (id: ProviderId) => !!me && (me.keys.includes(id) || me.serverKeys.includes(id));
+  $("system-list").replaceChildren(
+    ...PROVIDERS.map((p) => row(p.label, has(p.id) ? "on its own" : "no key yet", askMode === "solo" && soloId === p.id, p.color, () => pick("solo", p.id))),
+    row("Team", "side by side", askMode === "team", "var(--ice)", () => pick("team")),
+    row("Pass-off chain", "FrostAIGPT network", askMode === "chain", "#c99bff", () => pick("chain")),
+    (() => { const b = h("button", { type: "button", className: "quiet sys-edit" }, "Edit team, chain and admins…"); b.onclick = () => { closeDrawer(); modelSheet(); }; return b; })(),
+  );
+}
 function closeDrawer() { $("drawer").hidden = true; $("scrim").hidden = true; }
 
 function renderNav() {
@@ -344,11 +369,11 @@ function modelSheet() {
   else usage.textContent = `Free plan: up to ${me!.plan.maxProvidersPerAsk} models per question, with your own keys.`;
   const toggle = h("div", { className: "seg", role: "tablist" },
     ...([["team", "Side by side"], ["chain", "Pass-off chain"]] as const).map(([id, label]) => {
-      const b = h("button", { type: "button", role: "tab", "aria-selected": String(askMode === id) }, label);
+      const b = h("button", { type: "button", role: "tab", "aria-selected": String(askMode === id || (id === "team" && askMode === "solo")) }, label);
       b.onclick = () => { askMode = id; saveChain(); $("model-names").textContent = modelSummary(); modelSheet(); };
       return b;
     }));
-  const team = askMode === "team";
+  const team = askMode !== "chain";
   modal(...([h("h2", {}, "Models"), toggle,
     team
       ? h("p", { className: "small muted" }, "Tick the AIs that should answer. Each one replies in its own tab.")
@@ -523,6 +548,7 @@ function githubModal() {
 }
 
 function modelSummary(): string {
+  if (askMode === "solo") return PROVIDERS.find((p) => p.id === soloId)!.label;
   if (askMode === "chain") return chainSteps.map((s) => PROVIDERS.find((p) => p.id === s.id)!.label).join(" → ") || "build a chain";
   const on = PROVIDERS.filter((p) => enabled[p.id]).map((p) => p.label);
   return on.length ? on.join(" · ") : "pick models";
@@ -533,7 +559,20 @@ const FLAKE = '<svg class="flake" viewBox="0 0 24 24" aria-hidden="true"><path d
 
 function workspace() {
   renderNav();
-  const prompt = h("textarea", { placeholder: "Message FrozenGPT", maxLength: 20000, rows: 1, "aria-label": "Message" });
+  const prompt = h("textarea", { placeholder: intent === "build" ? "Tell Deacon what to build" : "Message Deacon", maxLength: 20000, rows: 1, "aria-label": "Message Deacon" });
+  const modes = h("div", { className: "seg intent", role: "tablist", "aria-label": "Chat or build" },
+    ...([["chat", "💬 Chat"], ["build", "🛠 Build"]] as const).map(([id, label]) => {
+      const b = h("button", { type: "button", role: "tab", "aria-selected": String(intent === id) }, label);
+      b.onclick = () => {
+        intent = id; localStorage.setItem("fz_intent", id);
+        modes.querySelectorAll("button").forEach((x, k) => x.setAttribute("aria-selected", String((k === 0 ? "chat" : "build") === id)));
+        prompt.placeholder = id === "build" ? "Tell Deacon what to build" : "Message Deacon";
+        const empty = document.querySelector(".empty"); if (empty) empty.replaceWith(emptyState());
+        prompt.focus();
+      };
+      return b;
+    }),
+    (() => { const sys = h("button", { type: "button", className: "sys", title: "Choose the system" }, `⇆ ${modelSummary()}`); sys.onclick = openDrawer; return sys; })());
   const send = h("button", { className: "round send", "aria-label": "Send", disabled: true });
   send.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>';
   const plus = h("button", { className: "round plus", type: "button", "aria-label": "Add files and more" });
@@ -561,11 +600,13 @@ function workspace() {
     const chain = askMode === "chain";
     const providers = chain
       ? chainSteps.map((s) => ({ id: s.id, model: (modelChoice[s.id] ?? "").trim(), role: s.role.trim() }))
-      : PROVIDERS.filter((p) => enabled[p.id]).map((p) => ({ id: p.id, model: (modelChoice[p.id] ?? "").trim() }));
+      : askMode === "solo"
+        ? [{ id: soloId, model: (modelChoice[soloId] ?? "").trim() }]
+        : PROVIDERS.filter((p) => enabled[p.id]).map((p) => ({ id: p.id, model: (modelChoice[p.id] ?? "").trim() }));
     if (!providers.length || providers.some((p) => !p.model)) { modelSheet(); return toast(providers.length ? (chain ? "Add a key and pick a model version for each step." : "Choose a model for each AI you ticked.") : "Pick at least one model.", true); }
-    const sig = JSON.stringify([room, text, providers, chain, pending.map((a) => [a.name, a.size])]);
+    const sig = JSON.stringify([room, text, providers, chain, intent, pending.map((a) => [a.name, a.size])]);
     if (!lastAsk || (lastAsk as any).sig !== sig) {
-      lastAsk = { prompt: text, requestId: crypto.randomUUID(), providers, crossReview: !chain && crossReview && me!.plan.crossReview, attachments: [...pending], admins: [...adminIds], ...(chain ? { mode: "chain" as const } : {}) };
+      lastAsk = { prompt: text, requestId: crypto.randomUUID(), providers, crossReview: !chain && crossReview && me!.plan.crossReview, attachments: [...pending], admins: [...adminIds], intent, ...(chain ? { mode: "chain" as const } : {}) };
       (lastAsk as any).sig = sig;
     }
     await runAsk(lastAsk, send, () => { prompt.value = ""; grow(); pending = []; renderChips(); });
@@ -579,7 +620,7 @@ function workspace() {
 
   $("view").replaceChildren(h("div", { className: "chat" },
     h("div", { id: "feed", className: "feed" }),
-    h("section", { className: "composer" }, h("div", { className: "wrap" }, menu, box), foot), fileIn));
+    h("section", { className: "composer" }, modes, h("div", { className: "wrap" }, menu, box), foot), fileIn));
   (window as any).__prompt = prompt;
   (window as any).__send = send;
   renderChips();
@@ -588,8 +629,8 @@ function workspace() {
 
 function emptyState(): HTMLElement {
   const flake = h("div"); flake.innerHTML = FLAKE;
-  return h("div", { className: "empty" }, flake.firstElementChild!, h("h1", {}, "What are we building?"),
-    h("p", { className: "muted" }, `${modelSummary()} will answer. Tap the model name above to change.`),
+  return h("div", { className: "empty" }, flake.firstElementChild!, h("h1", {}, intent === "build" ? "What should Deacon build?" : "Hi, I'm Deacon. What's on your mind?"),
+    h("p", { className: "muted" }, `${modelSummary()} ${askMode === "solo" ? "is" : "are"} on it. Slide out the menu on the left to switch systems.`),
     h("div", { className: "suggest" }, ...SUGGESTIONS.map((t) => {
       const b = h("button", {}, t);
       b.onclick = () => { const p = (window as any).__prompt as HTMLTextAreaElement; p.value = t.replace("…", " "); p.focus(); p.dispatchEvent(new Event("input")); };
@@ -747,7 +788,7 @@ async function runAsk(a: NonNullable<typeof lastAsk>, btn: HTMLButtonElement | n
   const askRoom = room;
   try {
     const askP = api<{ results: any[]; reviews: any[] }>("/api/ask", {
-      body: { room, prompt: a.prompt, requestId: a.requestId, providers: a.providers, crossReview: a.crossReview, retry, mode: a.mode, admins: a.admins, attachments: a.attachments.map(({ name, mime, data }) => ({ name, mime, data })) },
+      body: { room, prompt: a.prompt, requestId: a.requestId, providers: a.providers, crossReview: a.crossReview, retry, mode: a.mode, admins: a.admins, intent: a.intent, attachments: a.attachments.map(({ name, mime, data }) => ({ name, mime, data })) },
     });
     // Phones often drop a long request when the screen locks or the app is switched,
     // which used to leave "thinking…" forever even though the answers were saved.

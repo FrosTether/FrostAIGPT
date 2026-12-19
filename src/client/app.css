@@ -207,3 +207,17 @@ h3.sub{font-size:14px;color:var(--muted);font-weight:600;margin:14px 0 6px}
 .voice-heard{min-height:1.5em;margin:0;max-width:100%}
 @media (prefers-reduced-motion:reduce){.voice-mic[data-state=listening]{animation:none;outline:3px solid #9b72cb}}
 .prov .note a{color:var(--ice)}
+/* Deacon: chat / build switch and the slide-out system picker */
+.seg.intent{margin:0 0 8px;align-self:flex-start;width:auto;display:inline-flex;max-width:100%}
+.seg.intent button{flex:0 0 auto;padding:6px 14px;font-size:14px}
+.seg.intent .sys{margin-left:4px;color:var(--muted);max-width:46vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.composer{display:flex;flex-direction:column}
+.system-list{display:flex;flex-direction:column;gap:2px;margin-bottom:6px}
+.sys-row{display:flex;align-items:center;gap:10px;width:100%;text-align:left;background:transparent;border:1px solid transparent;border-radius:12px;padding:8px 10px}
+.sys-row .dot{width:9px;height:9px;border-radius:50%;background:var(--c);flex:none}
+.sys-row .nm{flex:1}
+.sys-row small{color:var(--muted);font-size:12px}
+.sys-row:hover{background:var(--panel)}
+.sys-row.on{background:var(--panel2);border-color:var(--line2)}
+.sys-row.on .nm{font-weight:600}
+.sys-edit{font-size:13px;text-align:left;padding:6px 10px}

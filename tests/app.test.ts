@@ -317,6 +317,16 @@ test("any model can be an admin: the person's pick gives the final word", async 
   assert.deepEqual(r.json.reviews.map((x: any) => x.provider), ["meta"]);
 });
 
+test("Build mode tells the models to produce complete runnable files; Chat mode doesn't", async () => {
+  const s = await setup();
+  await s.ob.req("/api/ask", { body: { room: "private", prompt: "a todo app", requestId: uuid(), intent: "build", providers: [{ id: "anthropic", model: "m1" }] } });
+  const built = s.calls.filter((c) => c.url.includes("anthropic.com/v1/messages")).pop()!.body.system;
+  assert.ok(built.includes("Build mode"));
+  await s.ob.req("/api/ask", { body: { room: "private", prompt: "hi", requestId: uuid(), providers: [{ id: "anthropic", model: "m1" }] } });
+  const chat = s.calls.filter((c) => c.url.includes("anthropic.com/v1/messages")).pop()!.body.system;
+  assert.ok(!chat.includes("Build mode"));
+});
+
 test("review falls back to every model when no admin answered", async () => {
   const s = await setup({ META_API_KEY: "owner-meta-key", XAI_API_KEY: "owner-xai-key" } as any);
   const r = await s.ob.req("/api/ask", { body: { room: "private", prompt: "q", requestId: uuid(), crossReview: true, providers: [{ id: "meta", model: "m1" }, { id: "xai", model: "m1" }] } });

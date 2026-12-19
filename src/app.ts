@@ -51,6 +51,10 @@ const MAX_IMAGE_B64 = 1_400_000; // about 1 MB of image
 const MAX_ASK_BODY = 8_000_000;
 const IMAGE_MIME = ["image/png", "image/jpeg", "image/webp"] as const;
 const LABEL_PREFIX = /^\s*\[(?:GPT|Claude|Grok|Gemini|Muse)[^\]\n]{0,40}\]\s*/;
+/** Build mode (the composer's Build tab): the person wants something made, not discussed. */
+const BUILD_PROMPT =
+  "Build mode: the person wants this built. Give a two or three line plan, then every file needed, complete and runnable, " +
+  "each in its own fenced code block with the file path on the line before it. No placeholders or TODOs. End with the exact commands to run it.";
 const SYSTEM_PROMPT =
   "You are one of several AI engineers working together in FrozenGPT, a shared engineering workspace by Finux. " +
   "Answer the latest question directly and concretely. Earlier answers from other models may appear in the conversation, labelled with their names in brackets; " +
@@ -294,7 +298,7 @@ function parseAttachments(v: unknown): { ok: true; files: { name: string; mime: 
 }
 
 async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: Deps, now: number): Promise<Response> {
-  const b = await body<{ room: string; prompt: string; requestId: string; providers: (ProviderPick & { role?: string })[]; crossReview: boolean; retry: boolean; attachments: InAtt[]; mode?: string; admins?: unknown }>(req, MAX_ASK_BODY);
+  const b = await body<{ room: string; prompt: string; requestId: string; providers: (ProviderPick & { role?: string })[]; crossReview: boolean; retry: boolean; attachments: InAtt[]; mode?: string; admins?: unknown; intent?: string }>(req, MAX_ASK_BODY);
   const chain = b.mode === "chain";
   const room = normRoom(b.room);
   const prompt = typeof b.prompt === "string" ? b.prompt.trim() : "";
@@ -345,10 +349,11 @@ async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: D
     : `${SYSTEM_PROMPT} This question was sent to: ${askedNames}.`;
   const promptChars = history.reduce((n, t) => n + t.text.length + (t.images?.length ?? 0) * 1500 * 3, system.length);
 
-  if (chain) return json(200, { requestId, results: await runChain({ db, env, plan, user, room, requestId, picks, roles, history, system, deps, now, retry: !!b.retry }), reviews: [] });
+  const sys = b.intent === "build" ? `${system} ${BUILD_PROMPT}` : system;
+  if (chain) return json(200, { requestId, results: await runChain({ db, env, plan, user, room, requestId, picks, roles, history, system: sys, deps, now, retry: !!b.retry }), reviews: [] });
 
   const settled = await Promise.allSettled(picks.map((pick) =>
-    runProvider({ db, env, plan, user, room, requestId, kind: "answer", pick, history, promptChars, deps, now, retryFailed: !!b.retry, system })));
+    runProvider({ db, env, plan, user, room, requestId, kind: "answer", pick, history, promptChars, deps, now, retryFailed: !!b.retry, system: sys })));
   const results: ProviderOutcome[] = settled.map((s, i) =>
     s.status === "fulfilled" ? s.value : { provider: picks[i].id, model: picks[i].model, ok: false, code: "internal", message: "Something went wrong with this model." });
 
@@ -372,7 +377,7 @@ async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: D
     ];
     const chars = reviewHistory.reduce((n, t) => n + t.text.length, SYSTEM_PROMPT.length);
     const rs = await Promise.allSettled(reviewers.map((a) =>
-      runProvider({ db, env, plan, user, room, requestId: `${requestId}:review`, kind: "review", pick: { id: a.provider, model: a.model }, history: reviewHistory, promptChars: chars, deps, now, system })));
+      runProvider({ db, env, plan, user, room, requestId: `${requestId}:review`, kind: "review", pick: { id: a.provider, model: a.model }, history: reviewHistory, promptChars: chars, deps, now, system: sys })));
     reviews = rs.map((s, i) =>
       s.status === "fulfilled" ? s.value : { provider: reviewers[i].provider, model: reviewers[i].model, ok: false, code: "internal", message: "Review failed." });
   }
