@@ -214,7 +214,7 @@ function saveKeyStep(id: Identity, wav: ArrayBuffer) {
     h("p", {}, "This WAV file is your login. Listen to it if you like: it's your encrypted key, sung as a 1000 Hz tone."),
     h("audio", { controls: true, src: url, style: "width:100%;margin:8px 0" }),
     h("p", {}, dl),
-    h("p", { className: "small muted" }, "Your account ID: ", h("span", { className: "mono" }, id.userId)),
+    h("p", { className: "small muted" }, "Your account ID: ", h("span", { className: "mono" }, id.userId), " ", copyBtn(id.userId)),
     cont)));
 }
 
@@ -231,8 +231,14 @@ function pendingView() {
   $("view").replaceChildren(h("section", { className: "hero" }, h("div", { className: "card" },
     h("h2", {}, "You're on the list"),
     h("p", {}, "FrozenGPT is invite-only for now. The owner can approve your request, or you can use an invite code."),
-    h("p", { className: "small muted" }, "Your account ID: ", h("span", { className: "mono" }, me!.user.id)),
+    h("p", { className: "small muted" }, "Your account ID: ", h("span", { className: "mono" }, me!.user.id), " ", copyBtn(me!.user.id)),
     h("div", { className: "row" }, inv, redeem), h("p", {}, out))));
+}
+
+function copyBtn(text: string): HTMLButtonElement {
+  const b = h("button", { className: "ghost", type: "button" }, "Copy");
+  b.onclick = () => navigator.clipboard.writeText(text).then(() => toast("Copied."), () => toast("Couldn't copy. Select the ID and copy it.", true));
+  return b;
 }
 
 async function signOut() {
