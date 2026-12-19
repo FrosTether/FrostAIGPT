@@ -1,0 +1,167 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { readFileSync } from "node:fs";
+import { createHmac } from "node:crypto";
+import type { D1Like } from "../lib/billing.ts";
+import { resolvePlan } from "../lib/plans.ts";
+import { stripeVerify, stripeEvent, btcpayVerify, applyEvent, handleBilling, type PayEnv } from "../lib/payments.ts";
+
+function d1(): { db: D1Like; raw: DatabaseSync } {
+  const raw = new DatabaseSync(":memory:");
+  raw.exec(readFileSync(new URL("../db/0002_freemium_multiuser.sql", import.meta.url), "utf8"));
+  const db: D1Like = {
+    prepare: (sql) => ({
+      bind: (...v) => {
+        const st = raw.prepare(sql);
+        return {
+          first: async () => (st.get(...(v as any[])) as any) ?? null,
+          run: async () => ({ meta: { changes: Number(st.run(...(v as any[])).changes) } }),
+          all: async () => ({ results: st.all(...(v as any[])) as any[] }),
+        };
+      },
+    }),
+  };
+  return { db, raw };
+}
+
+const ENV: PayEnv = {
+  OWNER_USER_IDS: "jacob",
+  PUBLIC_URL: "https://build.finux.tech",
+  STRIPE_SECRET_KEY: "sk_test_x",
+  STRIPE_WEBHOOK_SECRET: "whsec_test",
+  STRIPE_PRICE_PRO: "price_123",
+  BTCPAY_URL: "https://pay.example",
+  BTCPAY_STORE_ID: "store1",
+  BTCPAY_API_KEY: "btckey",
+  BTCPAY_WEBHOOK_SECRET: "btcsecret",
+};
+const stripeSig = (body: string, t = Math.floor(Date.now() / 1000)) =>
+  `t=${t},v1=${createHmac("sha256", ENV.STRIPE_WEBHOOK_SECRET!).update(`${t}.${body}`).digest("hex")}`;
+const btcSig = (body: string) => `sha256=${createHmac("sha256", ENV.BTCPAY_WEBHOOK_SECRET!).update(body).digest("hex")}`;
+const subEvt = (id: string, type: string, status: string, created: number, end: number, newShape = false) => ({
+  id, type, created,
+  data: { object: { id: "sub_1", customer: "cus_1", status, metadata: { user_id: "alice" },
+    ...(newShape ? { items: { data: [{ current_period_end: end }] } } : { current_period_end: end }) } },
+});
+const sub = (raw: DatabaseSync, u = "alice") => raw.prepare(`SELECT * FROM subscriptions WHERE user_id=?`).get(u) as any;
+const asSub = (r: any) => r && { plan: r.plan, status: r.status, currentPeriodEnd: r.current_period_end };
+
+test("Stripe signature: valid, tampered, wrong secret, stale", async () => {
+  const body = '{"a":1}';
+  assert.equal(await stripeVerify(body, stripeSig(body), ENV.STRIPE_WEBHOOK_SECRET!), true);
+  assert.equal(await stripeVerify('{"a":2}', stripeSig(body), ENV.STRIPE_WEBHOOK_SECRET!), false);
+  assert.equal(await stripeVerify(body, stripeSig(body), "whsec_other"), false);
+  assert.equal(await stripeVerify(body, stripeSig(body, Math.floor(Date.now() / 1000) - 3600), ENV.STRIPE_WEBHOOK_SECRET!), false);
+  assert.equal(await stripeVerify(body, null, ENV.STRIPE_WEBHOOK_SECRET!), false);
+});
+
+test("Stripe lifecycle: active grants Pro, out-of-order ignored, duplicate once, deleted revokes", async () => {
+  const { db, raw } = d1();
+  const t = Math.floor(Date.now() / 1000);
+  const end = t + 30 * 86400;
+  assert.equal(await applyEvent(db, ENV, stripeEvent(subEvt("e1", "customer.subscription.created", "active", t, end, true))), "applied");
+  assert.equal(resolvePlan("alice", ENV, asSub(sub(raw))).id, "pro");
+  assert.equal(sub(raw).customer_ref, "cus_1");
+  assert.equal(await applyEvent(db, ENV, stripeEvent(subEvt("e1", "customer.subscription.created", "active", t, end))), "duplicate");
+  await applyEvent(db, ENV, stripeEvent(subEvt("e3", "customer.subscription.deleted", "canceled", t + 10, end)));
+  // An older "active" event arriving late must not resurrect the plan.
+  await applyEvent(db, ENV, stripeEvent(subEvt("e2", "customer.subscription.updated", "active", t + 5, end)));
+  assert.equal(sub(raw).status, "canceled");
+  assert.equal(resolvePlan("alice", ENV, asSub(sub(raw))).id, "free");
+});
+
+test("Stripe incomplete payment grants nothing; unrelated events ignored", async () => {
+  const { db, raw } = d1();
+  const t = Math.floor(Date.now() / 1000);
+  assert.equal(await applyEvent(db, ENV, stripeEvent(subEvt("e1", "customer.subscription.created", "incomplete", t, t + 999))), "ignored");
+  assert.equal(await applyEvent(db, ENV, stripeEvent({ id: "e2", type: "invoice.paid", data: { object: {} } })), "ignored");
+  assert.equal(sub(raw), undefined);
+});
+
+test("owner is never changed by a webhook and can't check out", async () => {
+  const { db, raw } = d1();
+  const e = subEvt("e1", "customer.subscription.deleted", "canceled", 1, 2);
+  e.data.object.metadata.user_id = "jacob";
+  assert.equal(await applyEvent(db, ENV, stripeEvent(e)), "ignored");
+  assert.equal(sub(raw, "jacob"), undefined);
+  const r = await handleBilling(new Request("https://x/api/billing/checkout", { method: "POST", body: '{"processor":"stripe"}' }), ENV, db, "jacob");
+  assert.equal(r.status, 400);
+});
+
+test("Stripe checkout request shape (USD price set in Stripe)", async () => {
+  const { db } = d1();
+  let seen: any;
+  const f = (async (url: string, init: any) => { seen = { url, init }; return new Response(JSON.stringify({ url: "https://checkout.stripe.com/s" })); }) as any;
+  const r = await handleBilling(new Request("https://x/api/billing/checkout", { method: "POST", body: '{"processor":"stripe"}' }), ENV, db, "alice", f);
+  assert.equal(r.status, 200);
+  assert.equal((await r.json()).url, "https://checkout.stripe.com/s");
+  const form = new URLSearchParams(seen.init.body);
+  assert.equal(seen.url, "https://api.stripe.com/v1/checkout/sessions");
+  assert.equal(form.get("mode"), "subscription");
+  assert.equal(form.get("subscription_data[metadata][user_id]"), "alice");
+  assert.equal(form.get("line_items[0][price]"), "price_123");
+  assert.equal(seen.init.headers.authorization, "Bearer sk_test_x");
+});
+
+test("Stripe webhook route rejects bad signatures and applies good ones", async () => {
+  const { db, raw } = d1();
+  const t = Math.floor(Date.now() / 1000);
+  const body = JSON.stringify(subEvt("e9", "customer.subscription.created", "active", t, t + 86400));
+  const bad = await handleBilling(new Request("https://x/api/billing/webhook/stripe", { method: "POST", body, headers: { "stripe-signature": "t=1,v1=00" } }), ENV, db, null);
+  assert.equal(bad.status, 400);
+  assert.equal(sub(raw), undefined);
+  const ok = await handleBilling(new Request("https://x/api/billing/webhook/stripe", { method: "POST", body, headers: { "stripe-signature": stripeSig(body) } }), ENV, db, null);
+  assert.equal(ok.status, 200);
+  assert.equal(sub(raw).status, "active");
+});
+
+test("BTCPay: USD invoice creation, settled invoice adds 31 days, re-delivery once, unsettled ignored", async () => {
+  const { db, raw } = d1();
+  const invoices: Record<string, any> = {
+    inv1: { status: "Settled", currency: "USD", amount: "10.00", metadata: { finuxUserId: "alice", finuxPlan: "pro" } },
+    inv2: { status: "Settled", currency: "USD", amount: "10.00", metadata: { finuxUserId: "alice", finuxPlan: "pro" } },
+    inv3: { status: "Processing", currency: "USD", amount: "10.00", metadata: { finuxUserId: "alice", finuxPlan: "pro" } },
+    cheap: { status: "Settled", currency: "USD", amount: "0.01", metadata: { finuxUserId: "alice", finuxPlan: "pro" } },
+  };
+  let created: any;
+  const f = (async (url: string, init: any = {}) => {
+    if (init.method === "POST") { created = JSON.parse(init.body); return new Response(JSON.stringify({ checkoutLink: "https://pay.example/i/new" })); }
+    return new Response(JSON.stringify(invoices[url.split("/").pop()!]));
+  }) as any;
+
+  const c = await handleBilling(new Request("https://x/api/billing/checkout", { method: "POST", body: '{"processor":"btcpay"}' }), ENV, db, "alice", f);
+  assert.equal((await c.json()).url, "https://pay.example/i/new");
+  assert.deepEqual([created.amount, created.currency, created.metadata.finuxUserId], ["10.00", "USD", "alice"]);
+
+  const hook = async (invoiceId: string, type = "InvoiceSettled") => {
+    const body = JSON.stringify({ type, invoiceId, storeId: "store1", deliveryId: `d-${invoiceId}-${Math.random()}`, timestamp: Math.floor(Date.now() / 1000) });
+    return handleBilling(new Request("https://x/api/billing/webhook/btcpay", { method: "POST", body, headers: { "btcpay-sig": btcSig(body) } }), ENV, db, null, f);
+  };
+  const day = 86_400_000;
+  await hook("inv1");
+  const end1 = sub(raw).current_period_end;
+  assert.ok(Math.abs(end1 - (Date.now() + 31 * day)) < 5000);
+  assert.equal((await (await hook("inv1")).json()).result, "duplicate"); // redelivered: no extra month
+  await hook("inv2");
+  assert.equal(sub(raw).current_period_end, end1 + 31 * day); // second month stacks
+  assert.equal((await (await hook("inv3")).json()).result, "ignored");
+  assert.equal((await (await hook("cheap")).json()).result, "ignored");
+  assert.equal(resolvePlan("alice", ENV, asSub(sub(raw))).id, "pro");
+
+  const forged = await handleBilling(new Request("https://x/api/billing/webhook/btcpay", { method: "POST", body: "{}", headers: { "btcpay-sig": "sha256=00" } }), ENV, db, null, f);
+  assert.equal(forged.status, 400);
+});
+
+test("BTCPay signature helper", async () => {
+  assert.equal(await btcpayVerify("x", btcSig("x"), ENV.BTCPAY_WEBHOOK_SECRET!), true);
+  assert.equal(await btcpayVerify("y", btcSig("x"), ENV.BTCPAY_WEBHOOK_SECRET!), false);
+});
+
+test("processors stay off until configured; portal explains prepaid crypto", async () => {
+  const { db } = d1();
+  const r = await handleBilling(new Request("https://x/api/billing/options"), { OWNER_USER_IDS: "jacob" }, db, "alice");
+  assert.deepEqual((await r.json()).processors, []);
+  const p = await handleBilling(new Request("https://x/api/billing/portal", { method: "POST" }), ENV, db, "alice");
+  assert.equal(p.status, 400);
+});

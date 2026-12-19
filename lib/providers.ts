@@ -1,0 +1,255 @@
+// Typed adapter registry for the four providers.
+// Each adapter only builds a request and parses a response; transport,
+// timeouts and retries are shared. Keys never appear in errors or results.
+
+import type { ProviderId } from "./plans.ts";
+
+export interface Turn { role: "user" | "assistant"; text: string; author?: string }
+
+export interface AskInput {
+  model: string;
+  system: string;
+  history: Turn[]; // already bounded by the caller
+  maxOutputTokens: number;
+}
+
+export interface AskResult {
+  provider: ProviderId;
+  model: string;
+  text: string;
+  inputTokens: number | null;
+  outputTokens: number | null;
+}
+
+interface Built { url: string; init: RequestInit }
+
+export interface Adapter {
+  id: ProviderId;
+  label: string;
+  build(key: string, input: AskInput): Built;
+  parse(json: any, model: string): AskResult;
+  listModels(key: string): Built;
+  parseModels(json: any): string[];
+  /** Characters of history to keep, a rough stand-in for each provider's context budget. */
+  historyChars: number;
+}
+
+const json = (body: unknown, headers: Record<string, string>): RequestInit => ({
+  method: "POST",
+  headers: { "content-type": "application/json", ...headers },
+  body: JSON.stringify(body),
+});
+
+export const ADAPTERS: Record<ProviderId, Adapter> = {
+  openai: {
+    id: "openai",
+    label: "GPT",
+    historyChars: 400_000,
+    build: (key, i) => ({
+      url: "https://api.openai.com/v1/responses",
+      init: json(
+        {
+          model: i.model,
+          instructions: i.system,
+          input: i.history.map((t) => ({ role: t.role, content: t.text })),
+          max_output_tokens: i.maxOutputTokens,
+          store: false,
+        },
+        { authorization: `Bearer ${key}` },
+      ),
+    }),
+    parse: (j, model) => ({
+      provider: "openai",
+      model: j.model ?? model,
+      text:
+        j.output_text ??
+        (j.output ?? [])
+          .flatMap((o: any) => o.content ?? [])
+          .filter((c: any) => c.type === "output_text")
+          .map((c: any) => c.text)
+          .join(""),
+      inputTokens: j.usage?.input_tokens ?? null,
+      outputTokens: j.usage?.output_tokens ?? null,
+    }),
+    listModels: (key) => ({ url: "https://api.openai.com/v1/models", init: { headers: { authorization: `Bearer ${key}` } } }),
+    parseModels: (j) => (j.data ?? []).map((m: any) => m.id),
+  },
+
+  anthropic: {
+    id: "anthropic",
+    label: "Claude",
+    historyChars: 600_000,
+    build: (key, i) => ({
+      url: "https://api.anthropic.com/v1/messages",
+      init: json(
+        {
+          model: i.model,
+          system: i.system,
+          max_tokens: i.maxOutputTokens,
+          messages: mergeRoles(i.history).map((t) => ({ role: t.role, content: t.text })),
+        },
+        { "x-api-key": key, "anthropic-version": "2023-06-01" },
+      ),
+    }),
+    parse: (j, model) => ({
+      provider: "anthropic",
+      model: j.model ?? model,
+      text: (j.content ?? []).filter((c: any) => c.type === "text").map((c: any) => c.text).join(""),
+      inputTokens: j.usage?.input_tokens ?? null,
+      outputTokens: j.usage?.output_tokens ?? null,
+    }),
+    listModels: (key) => ({
+      url: "https://api.anthropic.com/v1/models",
+      init: { headers: { "x-api-key": key, "anthropic-version": "2023-06-01" } },
+    }),
+    parseModels: (j) => (j.data ?? []).map((m: any) => m.id),
+  },
+
+  xai: {
+    id: "xai",
+    label: "Grok",
+    historyChars: 400_000,
+    build: (key, i) => ({
+      url: "https://api.x.ai/v1/chat/completions",
+      init: json(
+        {
+          model: i.model,
+          max_tokens: i.maxOutputTokens,
+          messages: [{ role: "system", content: i.system }, ...i.history.map((t) => ({ role: t.role, content: t.text }))],
+        },
+        { authorization: `Bearer ${key}` },
+      ),
+    }),
+    parse: (j, model) => ({
+      provider: "xai",
+      model: j.model ?? model,
+      text: j.choices?.[0]?.message?.content ?? "",
+      inputTokens: j.usage?.prompt_tokens ?? null,
+      outputTokens: j.usage?.completion_tokens ?? null,
+    }),
+    listModels: (key) => ({ url: "https://api.x.ai/v1/models", init: { headers: { authorization: `Bearer ${key}` } } }),
+    parseModels: (j) => (j.data ?? []).map((m: any) => m.id),
+  },
+
+  gemini: {
+    id: "gemini",
+    label: "Gemini",
+    historyChars: 800_000,
+    build: (key, i) => ({
+      url: `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(i.model)}:generateContent`,
+      init: json(
+        {
+          systemInstruction: { parts: [{ text: i.system }] },
+          contents: mergeRoles(i.history).map((t) => ({ role: t.role === "assistant" ? "model" : "user", parts: [{ text: t.text }] })),
+          generationConfig: { maxOutputTokens: i.maxOutputTokens },
+        },
+        { "x-goog-api-key": key },
+      ),
+    }),
+    parse: (j, model) => ({
+      provider: "gemini",
+      model: j.modelVersion ?? model,
+      text: (j.candidates?.[0]?.content?.parts ?? []).map((p: any) => p.text ?? "").join(""),
+      inputTokens: j.usageMetadata?.promptTokenCount ?? null,
+      outputTokens: j.usageMetadata?.candidatesTokenCount ?? null,
+    }),
+    listModels: (key) => ({
+      url: "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000",
+      init: { headers: { "x-goog-api-key": key } },
+    }),
+    parseModels: (j) =>
+      (j.models ?? [])
+        .filter((m: any) => (m.supportedGenerationMethods ?? []).includes("generateContent"))
+        .map((m: any) => String(m.name).replace(/^models\//, "")),
+  },
+};
+
+/** Anthropic and Gemini require alternating roles; join consecutive same-role turns. */
+export function mergeRoles(history: Turn[]): Turn[] {
+  const out: Turn[] = [];
+  for (const t of history) {
+    const label = t.author ? `[${t.author}] ` : "";
+    const last = out[out.length - 1];
+    if (last && last.role === t.role) last.text += `\n\n${label}${t.text}`;
+    else out.push({ role: t.role, text: `${label}${t.text}` });
+  }
+  if (out[0]?.role === "assistant") out.unshift({ role: "user", text: "(conversation so far)" });
+  return out;
+}
+
+/** Keep the newest turns that fit the provider's budget. */
+export function boundHistory(history: Turn[], maxChars: number): Turn[] {
+  const kept: Turn[] = [];
+  let used = 0;
+  for (let i = history.length - 1; i >= 0; i--) {
+    used += history[i].text.length;
+    if (used > maxChars) break;
+    kept.unshift(history[i]);
+  }
+  return kept;
+}
+
+export class ProviderError extends Error {
+  status: number | null;
+  transient: boolean;
+  constructor(provider: ProviderId, status: number | null, detail: string, transient: boolean) {
+    super(`${ADAPTERS[provider].label}: ${detail}`);
+    this.status = status;
+    this.transient = transient;
+  }
+}
+
+export function redact(text: string, secrets: string[]): string {
+  let out = text;
+  for (const s of secrets) if (s && s.length >= 8) out = out.split(s).join("[redacted]");
+  return out.replace(/(sk-[A-Za-z0-9_-]{8})[A-Za-z0-9_-]+/g, "$1…").replace(/AIza[0-9A-Za-z_-]{20,}/g, "AIza…");
+}
+
+export interface CallOpts {
+  fetchImpl?: typeof fetch;
+  timeoutMs?: number;
+  retries?: number;
+  sleep?: (ms: number) => Promise<void>;
+}
+
+async function send(provider: ProviderId, key: string, b: Built, o: CallOpts): Promise<any> {
+  const f = o.fetchImpl ?? fetch;
+  const retries = o.retries ?? 2;
+  const sleep = o.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
+  for (let attempt = 0; ; attempt++) {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), o.timeoutMs ?? 60_000);
+    let err: ProviderError;
+    try {
+      const res = await f(b.url, { ...b.init, signal: ctl.signal });
+      const body = await res.text();
+      if (res.ok) return JSON.parse(body);
+      const transient = res.status === 429 || res.status >= 500;
+      let detail = `HTTP ${res.status}`;
+      try {
+        const e = JSON.parse(body);
+        detail += ` ${e.error?.message ?? e.message ?? ""}`.trimEnd();
+      } catch {}
+      err = new ProviderError(provider, res.status, redact(detail, [key]).slice(0, 300), transient);
+    } catch (e: any) {
+      if (e instanceof ProviderError) throw e;
+      err = new ProviderError(provider, null, e?.name === "AbortError" ? "timed out" : "network error", true);
+    } finally {
+      clearTimeout(timer);
+    }
+    if (!err.transient || attempt >= retries) throw err;
+    await sleep(500 * 2 ** attempt + Math.floor(Math.random() * 250));
+  }
+}
+
+export async function ask(provider: ProviderId, key: string, input: AskInput, o: CallOpts = {}): Promise<AskResult> {
+  const a = ADAPTERS[provider];
+  const bounded = { ...input, history: boundHistory(input.history, a.historyChars) };
+  return a.parse(await send(provider, key, a.build(key, bounded), o), input.model);
+}
+
+/** Test connection and fetch real model IDs; used instead of hardcoded IDs. */
+export async function listModels(provider: ProviderId, key: string, o: CallOpts = {}): Promise<string[]> {
+  const a = ADAPTERS[provider];
+  return a.parseModels(await send(provider, key, a.listModels(key), { ...o, retries: 0 }));
+}

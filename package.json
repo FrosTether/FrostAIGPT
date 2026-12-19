@@ -1,0 +1,16 @@
+{
+  "name": "frozengpt",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test --experimental-strip-types --no-warnings tests/*.test.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "build": "node scripts/build.mjs"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20251201.0",
+    "@types/node": "^22.20.8",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.9.3"
+  }
+}

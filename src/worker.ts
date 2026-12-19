@@ -1,0 +1,16 @@
+// Cloudflare Worker entry. The browser app is bundled in at build time.
+import { handle, type Env } from "./app.ts";
+// @ts-ignore virtual modules provided by scripts/build.mjs
+import html from "virtual:html";
+// @ts-ignore
+import js from "virtual:js";
+// @ts-ignore
+import css from "virtual:css";
+
+const assets = { html: html as string, js: js as string, css: css as string };
+
+export default {
+  fetch(req: Request, env: Env): Promise<Response> {
+    return handle(req, env, assets);
+  },
+};

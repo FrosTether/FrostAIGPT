@@ -1,0 +1,300 @@
+// End-to-end tests of the Worker's request handling, against SQLite running the real migrations.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { readFileSync } from "node:fs";
+import { handle, type Env } from "../src/app.ts";
+import type { D1Like } from "../lib/billing.ts";
+import { createSoundKey, challengeMessage, sign, b64, type Identity } from "../lib/fotr.ts";
+
+const HOST = "frozengpt.finux.tech";
+const ITER = 100_000;
+const assets = { html: "<html>app</html>", js: "/*js*/", css: "/*css*/" };
+
+function d1(): D1Like {
+  const db = new DatabaseSync(":memory:");
+  for (const f of ["0001_base.sql", "0002_freemium_multiuser.sql", "0003_fotr_auth.sql"]) db.exec(readFileSync(new URL(`../db/${f}`, import.meta.url), "utf8"));
+  return {
+    prepare: (sql) => ({
+      bind: (...v) => {
+        const st = db.prepare(sql);
+        return {
+          first: async () => (st.get(...(v as any[])) as any) ?? null,
+          run: async () => ({ meta: { changes: Number(st.run(...(v as any[])).changes) } }),
+          all: async () => ({ results: st.all(...(v as any[])) as any[] }),
+        };
+      },
+    }),
+  };
+}
+
+// Fake providers. Records which key paid for each call.
+function fakeFetch() {
+  const calls: { url: string; key: string | null }[] = [];
+  const f = (async (url: string, init: any = {}) => {
+    const h = init.headers ?? {};
+    const key = h.authorization?.replace("Bearer ", "") ?? h["x-api-key"] ?? h["x-goog-api-key"] ?? null;
+    calls.push({ url, key });
+    if (key === "bad-key-000000") return new Response(JSON.stringify({ error: { message: "invalid key" } }), { status: 401 });
+    if (url.endsWith("/models")) return Response.json({ data: [{ id: "m1" }, { id: "m2" }] });
+    if (url.includes("api.openai.com/v1/responses")) {
+      if (globalThis.__failOpenAI) return new Response("{}", { status: 400 });
+      return Response.json({ model: "m1", output_text: "openai says hi", usage: { input_tokens: 100, output_tokens: 50 } });
+    }
+    if (url.includes("api.anthropic.com/v1/messages")) return Response.json({ model: "m1", content: [{ type: "text", text: "claude says hi" }], usage: { input_tokens: 100, output_tokens: 50 } });
+    return new Response("not found", { status: 404 });
+  }) as unknown as typeof fetch;
+  return { f, calls };
+}
+declare global { var __failOpenAI: boolean | undefined; }
+
+class Browser {
+  cookie = "";
+  env: Env;
+  deps: any;
+  constructor(env: Env, deps: any) { this.env = env; this.deps = deps; }
+  async req(path: string, opts: { method?: string; body?: unknown; noHeader?: boolean; headers?: Record<string, string>; raw?: string } = {}) {
+    const headers: Record<string, string> = { ...(opts.noHeader ? {} : { "x-finux": "build" }), ...(this.cookie ? { cookie: this.cookie } : {}), ...(opts.headers ?? {}) };
+    const res = await handle(new Request(`https://${HOST}${path}`, {
+      method: opts.method ?? (opts.body !== undefined || opts.raw !== undefined ? "POST" : "GET"),
+      headers, body: opts.raw ?? (opts.body !== undefined ? JSON.stringify(opts.body) : undefined),
+    }), this.env, assets, this.deps);
+    const sc = res.headers.get("set-cookie");
+    if (sc) this.cookie = sc.split(";")[0];
+    return { status: res.status, json: await res.json().catch(() => null) as any, res };
+  }
+  async register(id: Identity, name: string, invite = "") {
+    const ch = (await this.req("/api/auth/challenge", { body: { purpose: "register" } })).json;
+    const signature = await sign(id.signingKey, challengeMessage("register", ch.challengeId, ch.nonce, HOST));
+    return this.req("/api/auth/register", { body: { challengeId: ch.challengeId, publicKey: b64(id.publicKeySpki), signature, name, invite } });
+  }
+  async login(id: Identity) {
+    const ch = (await this.req("/api/auth/challenge", { body: { purpose: "login" } })).json;
+    const signature = await sign(id.signingKey, challengeMessage("login", ch.challengeId, ch.nonce, HOST));
+    return this.req("/api/auth/login", { body: { challengeId: ch.challengeId, userId: id.userId, signature } });
+  }
+}
+
+const VAULT = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+const ids: Identity[] = [];
+async function identity(i: number): Promise<Identity> {
+  while (ids.length <= i) ids.push(await createSoundKey(`passphrase number ${ids.length}!`, ITER));
+  return ids[i];
+}
+async function setup(extra: Partial<Env> = {}) {
+  const owner = await identity(0);
+  const { f, calls } = fakeFetch();
+  const env: Env = { DB: d1(), FINUX_VAULT: VAULT, OWNER_USER_IDS: owner.userId, OPENAI_API_KEY: "sk-owner-openai-key", ANTHROPIC_API_KEY: "sk-ant-owner-key", ...extra };
+  const deps = { fetchImpl: f };
+  const ob = new Browser(env, deps);
+  assert.equal((await ob.register(owner, "Jacob")).status, 200);
+  return { env, deps, calls, ob, owner };
+}
+async function member(s: Awaited<ReturnType<typeof setup>>, i: number, name: string) {
+  const inv = (await s.ob.req("/api/invites", { body: { days: 7 } })).json.token;
+  const b = new Browser(s.env, s.deps);
+  const r = await b.register(await identity(i), name, inv);
+  assert.equal(r.status, 200);
+  return b;
+}
+const uuid = () => crypto.randomUUID();
+
+test("API refuses calls that don't come from the app's own page", async () => {
+  const { ob } = await setup();
+  assert.equal((await ob.req("/api/me", { noHeader: true })).status, 403);
+  assert.equal((await ob.req("/api/me")).status, 200);
+  const page = await ob.req("/");
+  assert.match(page.res.headers.get("content-security-policy") ?? "", /script-src 'self'/);
+});
+
+test("owner signs up with a sound key and gets the Owner plan; server stores only the public key", async () => {
+  const { ob, owner } = await setup();
+  const me = (await ob.req("/api/me")).json;
+  assert.equal(me.user.id, owner.userId);
+  assert.equal(me.owner, true);
+  assert.equal(me.member, true);
+  assert.equal(me.plan.id, "owner");
+  assert.match(ob.cookie, /^fz_session=[0-9a-f]{64}$/);
+});
+
+test("sign-in: right key works, challenges are single-use, other hosts and unknown keys fail", async () => {
+  const { env, deps, owner } = await setup();
+  const b = new Browser(env, deps);
+  assert.equal((await b.login(owner)).status, 200);
+  assert.equal((await b.req("/api/me")).json.user.id, owner.userId);
+  // replay the same challenge
+  const ch = (await b.req("/api/auth/challenge", { body: { purpose: "login" } })).json;
+  const sig = await sign(owner.signingKey, challengeMessage("login", ch.challengeId, ch.nonce, HOST));
+  assert.equal((await b.req("/api/auth/login", { body: { challengeId: ch.challengeId, userId: owner.userId, signature: sig } })).status, 200);
+  assert.equal((await b.req("/api/auth/login", { body: { challengeId: ch.challengeId, userId: owner.userId, signature: sig } })).status, 400);
+  // signed for a different site
+  const ch2 = (await b.req("/api/auth/challenge", { body: { purpose: "login" } })).json;
+  const sig2 = await sign(owner.signingKey, challengeMessage("login", ch2.challengeId, ch2.nonce, "evil.example"));
+  assert.equal((await b.req("/api/auth/login", { body: { challengeId: ch2.challengeId, userId: owner.userId, signature: sig2 } })).status, 401);
+  // someone else's key claiming to be the owner
+  const stranger = await identity(3);
+  const ch3 = (await b.req("/api/auth/challenge", { body: { purpose: "login" } })).json;
+  const sig3 = await sign(stranger.signingKey, challengeMessage("login", ch3.challengeId, ch3.nonce, HOST));
+  assert.equal((await b.req("/api/auth/login", { body: { challengeId: ch3.challengeId, userId: owner.userId, signature: sig3 } })).status, 401);
+  // expired challenge
+  const ch4 = (await b.req("/api/auth/challenge", { body: { purpose: "login" } })).json;
+  const late = new Browser(env, { ...deps, now: () => Date.now() + 10 * 60_000 });
+  const sig4 = await sign(owner.signingKey, challengeMessage("login", ch4.challengeId, ch4.nonce, HOST));
+  assert.equal((await late.req("/api/auth/login", { body: { challengeId: ch4.challengeId, userId: owner.userId, signature: sig4 } })).status, 400);
+  // sign out ends the session
+  assert.equal((await b.req("/api/auth/logout", { body: {} })).status, 200);
+  assert.equal((await b.req("/api/me")).status, 401);
+});
+
+test("invite-only: no invite means waiting for approval; invites work once; owner can approve and revoke", async () => {
+  const s = await setup();
+  const waiting = new Browser(s.env, s.deps);
+  const w = await identity(1);
+  await waiting.register(w, "Walk-in");
+  assert.equal((await waiting.req("/api/me")).json.member, false);
+  assert.equal((await waiting.req("/api/ask", { body: {} })).json.code, "pending");
+  assert.equal((await waiting.req("/api/admin/users")).status, 403);
+  await s.ob.req("/api/admin/approve", { body: { userId: w.userId } });
+  assert.equal((await waiting.req("/api/me")).json.member, true);
+  await s.ob.req("/api/admin/revoke", { body: { userId: w.userId } });
+  assert.equal((await waiting.req("/api/me")).status, 401); // sessions ended
+  // invite single use
+  const inv = (await s.ob.req("/api/invites", { body: { days: 7 } })).json.token;
+  const a = new Browser(s.env, s.deps);
+  assert.equal((await a.register(await identity(2), "Alice", inv)).status, 200);
+  const c = new Browser(s.env, s.deps);
+  assert.equal((await c.register(await identity(3), "Carol", inv)).status, 400);
+  // only the owner sends site invites
+  assert.equal((await a.req("/api/invites", { body: { days: 7 } })).status, 403);
+});
+
+test("Free accounts never spend the owner's server keys", async () => {
+  const s = await setup();
+  const alice = await member(s, 2, "Alice");
+  const r = await alice.req("/api/ask", { body: { room: "private", prompt: "hi", requestId: uuid(), providers: [{ id: "openai", model: "m1" }] } });
+  assert.equal(r.status, 200);
+  assert.equal(r.json.results[0].ok, false);
+  assert.equal(r.json.results[0].code, "no_key");
+  assert.equal(s.calls.filter((c) => c.key === "sk-owner-openai-key").length, 0);
+});
+
+test("BYO keys: tested, sealed, used for the user's own calls, never returned; plan limits enforced", async () => {
+  const s = await setup();
+  const alice = await member(s, 2, "Alice");
+  assert.equal((await alice.req("/api/keys/openai", { method: "PUT", body: { key: "bad-key-000000" } })).status, 400);
+  const put = await alice.req("/api/keys/openai", { method: "PUT", body: { key: "sk-alice-openai-123456" } });
+  assert.deepEqual(put.json.models, ["m1", "m2"]);
+  await alice.req("/api/keys/anthropic", { method: "PUT", body: { key: "sk-ant-alice-1234567" } });
+  const keys = await alice.req("/api/keys");
+  assert.deepEqual(keys.json.keys.sort(), ["anthropic", "openai"]);
+  assert.doesNotMatch(JSON.stringify(keys.json), /sk-alice/);
+  const r = await alice.req("/api/ask", { body: { room: "private", prompt: "hello", requestId: uuid(), providers: [{ id: "openai", model: "m1" }, { id: "anthropic", model: "m1" }] } });
+  assert.deepEqual(r.json.results.map((x: any) => x.ok), [true, true]);
+  assert.ok(s.calls.some((c) => c.url.includes("/responses") && c.key === "sk-alice-openai-123456"));
+  assert.equal(s.calls.filter((c) => c.key === "sk-owner-openai-key" || c.key === "sk-ant-owner-key").length, 0);
+  // Free: 2 models max, no cross-review, no team rooms
+  const three = await alice.req("/api/ask", { body: { room: "private", prompt: "x", requestId: uuid(), providers: [{ id: "openai", model: "m1" }, { id: "anthropic", model: "m1" }, { id: "xai", model: "m1" }] } });
+  assert.equal(three.status, 402);
+  assert.equal((await alice.req("/api/ask", { body: { room: "private", prompt: "x", requestId: uuid(), crossReview: true, providers: [{ id: "openai", model: "m1" }] } })).status, 402);
+  assert.equal((await alice.req("/api/rooms", { body: { name: "team" } })).status, 402);
+});
+
+test("the same question sent twice is answered and paid for once", async () => {
+  const s = await setup();
+  const id = uuid();
+  const body = { room: "private", prompt: "once please", requestId: id, providers: [{ id: "openai", model: "m1" }] };
+  const [a, b] = await Promise.all([s.ob.req("/api/ask", { body }), s.ob.req("/api/ask", { body })]);
+  const again = await s.ob.req("/api/ask", { body });
+  assert.equal(s.calls.filter((c) => c.url.includes("/responses")).length, 1);
+  assert.ok([a, b, again].some((r) => r.json.results[0].ok));
+  assert.equal(again.json.results[0].repeated, true);
+  const posts = (await s.ob.req("/api/posts?room=private")).json.posts;
+  assert.equal(posts.filter((p: any) => p.kind === "question").length, 1);
+  assert.equal(posts.filter((p: any) => p.kind === "answer").length, 1);
+});
+
+test("Pro included usage is capped and reserved up front", async () => {
+  const s = await setup({ MODEL_PRICES: JSON.stringify({ "openai:m1": [100_000, 100_000] }) }); // $1 per 1k tokens: 2k output reserve = $2+
+  const alice = await member(s, 2, "Alice");
+  await s.env.DB.prepare(`INSERT INTO subscriptions (user_id, plan, status, current_period_end, provider, updated) VALUES (?, 'pro', 'active', ?, 'stripe', ?)`)
+    .bind((await identity(2)).userId, Date.now() + 86_400_000, Date.now()).run();
+  assert.equal((await alice.req("/api/me")).json.plan.id, "pro");
+  const ask = () => alice.req("/api/ask", { body: { room: "private", prompt: "p", requestId: uuid(), providers: [{ id: "openai", model: "m1" }] } });
+  const r1 = await ask();
+  assert.equal(r1.json.results[0].ok, true);
+  assert.equal(r1.json.results[0].sponsored, true);
+  assert.ok(r1.json.results[0].costCents > 0);
+  let exhausted = false;
+  for (let i = 0; i < 40 && !exhausted; i++) exhausted = (await ask()).json.results[0].code === "budget_exhausted";
+  assert.ok(exhausted);
+  const spent = (await alice.req("/api/me")).json.usage.sponsoredSpentCents;
+  assert.ok(spent <= 500, `spent ${spent}`);
+  // unpriced model is refused for included usage
+  const r = await alice.req("/api/ask", { body: { room: "private", prompt: "p", requestId: uuid(), providers: [{ id: "anthropic", model: "m1" }] } });
+  assert.equal(r.json.results[0].code, "unpriced_model");
+});
+
+test("tenants are isolated: private rooms, team rooms and keys", async () => {
+  const s = await setup();
+  await s.ob.req("/api/ask", { body: { room: "private", prompt: "owner secret plan", requestId: uuid(), providers: [{ id: "openai", model: "m1" }] } });
+  const alice = await member(s, 2, "Alice");
+  const posts = (await alice.req("/api/posts?room=private")).json.posts;
+  assert.equal(posts.length, 0);
+  const room = (await s.ob.req("/api/rooms", { body: { name: "Core", repo: "FrosTether/FrostAIGPT" } })).json.room;
+  assert.equal((await alice.req(`/api/posts?room=team:${room.id}`)).status, 403);
+  assert.equal((await alice.req("/api/ask", { body: { room: `team:${room.id}`, prompt: "x", requestId: uuid(), providers: [{ id: "openai", model: "m1" }] } })).status, 403);
+  assert.equal((await alice.req(`/api/models/openai`)).json.code, "no_key"); // owner's server key isn't offered to her
+  // room invite gives access; revoking takes it away
+  const t = (await s.ob.req("/api/invites", { body: { roomId: room.id, role: "member" } })).json.token;
+  assert.equal((await alice.req("/api/invites/redeem", { body: { token: t } })).status, 200);
+  assert.equal((await alice.req(`/api/posts?room=team:${room.id}`)).status, 200);
+  await s.ob.req(`/api/rooms/${room.id}/revoke`, { body: { userId: (await identity(2)).userId } });
+  assert.equal((await alice.req(`/api/posts?room=team:${room.id}`)).status, 403);
+});
+
+test("a failed model shows its error, keeps the others, and Retry runs it again without re-asking the rest", async () => {
+  const s = await setup();
+  globalThis.__failOpenAI = true;
+  const requestId = uuid();
+  const providers = [{ id: "openai", model: "m1" }, { id: "anthropic", model: "m1" }];
+  const r = await s.ob.req("/api/ask", { body: { room: "private", prompt: "q", requestId, providers } });
+  assert.deepEqual(r.json.results.map((x: any) => x.ok), [false, true]);
+  assert.match(r.json.results[0].message, /GPT: HTTP 400/);
+  globalThis.__failOpenAI = false;
+  const noRetry = await s.ob.req("/api/ask", { body: { room: "private", prompt: "q", requestId, providers: [providers[0]] } });
+  assert.equal(noRetry.json.results[0].code, "failed_before");
+  const retry = await s.ob.req("/api/ask", { body: { room: "private", prompt: "q", requestId, providers: [providers[0]], retry: true } });
+  assert.equal(retry.json.results[0].ok, true);
+  assert.equal(s.calls.filter((c) => c.url.includes("/messages")).length, 1);
+});
+
+test("owner cross-review: each model reviews the others", async () => {
+  const s = await setup();
+  const r = await s.ob.req("/api/ask", { body: { room: "private", prompt: "q", requestId: uuid(), crossReview: true, providers: [{ id: "openai", model: "m1" }, { id: "anthropic", model: "m1" }] } });
+  assert.equal(r.json.reviews.length, 2);
+  assert.ok(r.json.reviews.every((x: any) => x.ok));
+});
+
+test("payments: Stripe only; bad webhook signatures rejected; crypto stays off even if configured", async () => {
+  const s = await setup({
+    STRIPE_SECRET_KEY: "sk_test_x", STRIPE_WEBHOOK_SECRET: "whsec_x", STRIPE_PRICE_PRO: "price_x",
+    BTCPAY_URL: "https://pay.example", BTCPAY_STORE_ID: "s", BTCPAY_API_KEY: "k", BTCPAY_WEBHOOK_SECRET: "w",
+  });
+  const hook = await s.ob.req("/api/billing/webhook/stripe", { noHeader: true, raw: "{}", headers: { "stripe-signature": "t=1,v1=bad" } });
+  assert.equal(hook.status, 400);
+  const crypto = await s.ob.req("/api/billing/webhook/btcpay", { noHeader: true, raw: "{}", headers: { "btcpay-sig": "sha256=00" } });
+  assert.equal(crypto.status, 404);
+  assert.deepEqual((await s.ob.req("/api/me")).json.processors, ["stripe"]);
+  const alice = await member(s, 2, "Alice");
+  assert.equal((await alice.req("/api/billing/checkout", { body: { processor: "btcpay" } })).status, 400);
+  // without Stripe settings nothing is offered
+  const off = await setup();
+  assert.deepEqual((await off.ob.req("/api/me")).json.processors, []);
+});
+
+test("paste mode adds an outside answer to the conversation", async () => {
+  const s = await setup();
+  assert.equal((await s.ob.req("/api/paste", { body: { room: "private", source: "ChatGPT", text: "pasted answer" } })).status, 200);
+  const posts = (await s.ob.req("/api/posts?room=private")).json.posts;
+  assert.equal(posts[0].author, "ChatGPT (pasted)");
+});

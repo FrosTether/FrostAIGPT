@@ -1,0 +1,543 @@
+// FrozenGPT browser app. All sound-key cryptography runs here, on the device.
+import { createSoundKey, openSoundKey, challengeMessage, sign, b64, SoundKeyError, type Identity } from "../../lib/fotr.ts";
+
+type ProviderId = "openai" | "anthropic" | "xai" | "gemini";
+const PROVIDERS: { id: ProviderId; label: string; color: string }[] = [
+  { id: "openai", label: "GPT", color: "var(--openai)" },
+  { id: "anthropic", label: "Claude", color: "var(--anthropic)" },
+  { id: "xai", label: "Grok", color: "var(--xai)" },
+  { id: "gemini", label: "Gemini", color: "var(--gemini)" },
+];
+const LABEL_COLOR: Record<string, string> = Object.fromEntries(PROVIDERS.map((p) => [p.label, p.color]));
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, any> = {}, ...kids: (Node | string | null | false | undefined)[]): HTMLElementTagNameMap[K] {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v == null || v === false) continue;
+    if (k.startsWith("on")) (el as any)[k] = v;
+    else if (k === "style") el.setAttribute("style", v);
+    else if (k in el && k !== "list") (el as any)[k] = v;
+    else el.setAttribute(k, v === true ? "" : String(v));
+  }
+  for (const c of kids) if (c != null && c !== false) el.append(c);
+  return el;
+}
+
+function toast(msg: string, bad = false) {
+  const t = $("toast");
+  t.textContent = msg;
+  t.className = bad ? "err" : "";
+  t.style.display = "block";
+  clearTimeout((toast as any).t);
+  (toast as any).t = setTimeout(() => (t.style.display = "none"), 5000);
+}
+
+class ApiError extends Error { status: number; code?: string; constructor(s: number, m: string, c?: string) { super(m); this.status = s; this.code = c; } }
+async function api<T = any>(path: string, opts: { method?: string; body?: unknown } = {}): Promise<T> {
+  const res = await fetch(path, {
+    method: opts.method ?? (opts.body ? "POST" : "GET"),
+    headers: { "x-finux": "build", ...(opts.body ? { "content-type": "application/json" } : {}) },
+    body: opts.body ? JSON.stringify(opts.body) : undefined,
+    credentials: "same-origin",
+  });
+  const j: any = await res.json().catch(() => ({}));
+  if (!res.ok) throw new ApiError(res.status, j.error ?? `Error ${res.status}`, j.code);
+  return j as T;
+}
+
+function modal(...content: Node[]) {
+  const d = $("modal") as HTMLDialogElement;
+  $("modal-body").replaceChildren(...content);
+  if (!d.open) d.showModal();
+}
+const closeModal = () => ($("modal") as HTMLDialogElement).close();
+
+// ---------- background waves ----------
+function waves() {
+  const c = $<HTMLCanvasElement>("waves");
+  const g = c.getContext("2d")!;
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  let t = 0;
+  const draw = () => {
+    const w = (c.width = innerWidth * devicePixelRatio), hh = (c.height = 220 * devicePixelRatio);
+    g.clearRect(0, 0, w, hh);
+    for (const [color, amp, freq, speed, off] of [["#22e4ff", 26, 1.6, 1, 0], ["#ff8a1f", 18, 2.3, -1.4, 1.7], ["#22e4ff", 10, 4.1, 2, 3.1]] as const) {
+      g.beginPath();
+      g.strokeStyle = color;
+      g.globalAlpha = 0.7;
+      g.lineWidth = 1.6 * devicePixelRatio;
+      for (let x = 0; x <= w; x += 4) {
+        const y = hh * 0.45 + Math.sin((x / w) * Math.PI * 2 * freq + t * speed + off) * amp * devicePixelRatio * Math.sin((x / w) * Math.PI);
+        x ? g.lineTo(x, y) : g.moveTo(x, y);
+      }
+      g.stroke();
+    }
+    t += 0.012;
+    requestAnimationFrame(draw);
+  };
+  draw();
+}
+
+// ---------- state ----------
+interface Me {
+  user: { id: string; name: string }; member: boolean; owner: boolean;
+  plan: { id: string; label: string; maxProvidersPerAsk: number; crossReview: boolean; maxOwnedTeamRooms: number | null; asksPerHour: number | null; historyDays: number | null; sponsoredCentsPerMonth: number | null };
+  subscription: { status: string; current_period_end: number; provider: string } | null;
+  usage: { sponsoredSpentCents: number; sponsoredLimitCents: number | null; asksLastHour: number };
+  keys: string[]; serverKeys: string[]; processors: string[];
+  plans: { free: any; pro: any };
+}
+let me: Me | null = null;
+let room = "private";
+const modelChoice: Partial<Record<ProviderId, string>> = JSON.parse(localStorage.getItem("fz_models") ?? "{}");
+const enabled: Partial<Record<ProviderId, boolean>> = JSON.parse(localStorage.getItem("fz_enabled") ?? '{"openai":true,"anthropic":true}');
+const modelCache: Partial<Record<ProviderId, string[]>> = {};
+let lastAsk: { prompt: string; requestId: string; providers: { id: ProviderId; model: string }[]; crossReview: boolean } | null = null;
+
+// ---------- auth views ----------
+function inviteFromHash(): string {
+  const m = location.hash.match(/invite=([0-9a-f]{48})/);
+  return m ? m[1] : "";
+}
+
+function authView() {
+  $("nav").hidden = true;
+  const invite = inviteFromHash();
+  const tabIn = h("button", { type: "button", role: "tab", "aria-selected": invite ? "false" : "true" }, "Sign in");
+  const tabNew = h("button", { type: "button", role: "tab", "aria-selected": invite ? "true" : "false" }, "Create sound key");
+  const pane = h("div");
+  const show = (which: "in" | "new") => {
+    tabIn.setAttribute("aria-selected", String(which === "in"));
+    tabNew.setAttribute("aria-selected", String(which === "new"));
+    pane.replaceChildren(which === "in" ? signInForm() : createForm(invite));
+  };
+  tabIn.onclick = () => show("in");
+  tabNew.onclick = () => show("new");
+  $("view").replaceChildren(
+    h("section", { className: "hero" },
+      h("h1", {}, "Four AI engineers. ", h("span", {}, "One sound key.")),
+      h("p", { className: "muted" }, "FrozenGPT puts GPT, Claude, Grok and Gemini in one workspace. You sign in with an fOTR sound key: a small audio file that holds your identity, locked with your passphrase. There's no password on our server to steal, because the server only ever sees your public key."),
+      h("div", { className: "card" }, h("div", { className: "tabs", role: "tablist" }, tabIn, tabNew), pane),
+      h("p", { className: "small muted" }, "fOTR sound keys use your browser's built-in encryption (ECDSA P-256, AES-256-GCM, PBKDF2). The design hasn't had an independent security audit yet."),
+    ),
+  );
+  show(invite ? "new" : "in");
+}
+
+async function readFile(f: File): Promise<ArrayBuffer> { return f.arrayBuffer(); }
+
+function signInForm(): HTMLElement {
+  const file = h("input", { type: "file", accept: ".wav,audio/wav,audio/x-wav,audio/wave", required: true });
+  const pass = h("input", { type: "password", autocomplete: "current-password", required: true });
+  const status = h("p", { className: "small muted" });
+  const go = h("button", { className: "primary", type: "submit" }, "Unlock and sign in");
+  const form = h("form", {},
+    h("label", {}, "Your sound key (.wav)"), file,
+    h("label", {}, "Passphrase"), pass,
+    h("div", { style: "margin-top:16px" }, go), status);
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    if (!file.files?.[0]) return;
+    go.disabled = true;
+    try {
+      status.textContent = "Unlocking your sound key on this device…";
+      const id = await openSoundKey(await readFile(file.files[0]), pass.value);
+      status.textContent = "Signing in…";
+      await signIn(id);
+      pass.value = "";
+      await boot();
+    } catch (err: any) {
+      status.textContent = "";
+      toast(err instanceof SoundKeyError || err instanceof ApiError ? err.message : "Couldn't read that sound key.", true);
+    } finally {
+      go.disabled = false;
+    }
+  };
+  return form;
+}
+
+async function signIn(id: Identity) {
+  const ch = await api<{ challengeId: string; nonce: string; host: string }>("/api/auth/challenge", { body: { purpose: "login" } });
+  const signature = await sign(id.signingKey, challengeMessage("login", ch.challengeId, ch.nonce, location.host));
+  await api("/api/auth/login", { body: { challengeId: ch.challengeId, userId: id.userId, signature } });
+}
+
+function createForm(invite: string): HTMLElement {
+  const name = h("input", { type: "text", maxLength: 40, autocomplete: "nickname", required: true, placeholder: "What should people see?" });
+  const pass = h("input", { type: "password", autocomplete: "new-password", minLength: 12, required: true });
+  const pass2 = h("input", { type: "password", autocomplete: "new-password", minLength: 12, required: true });
+  const inv = h("input", { type: "text", value: invite, placeholder: "Optional", autocomplete: "off" });
+  const status = h("p", { className: "small muted" });
+  const go = h("button", { className: "primary", type: "submit" }, "Create my sound key");
+  const form = h("form", {},
+    h("label", {}, "Display name"), name,
+    h("label", {}, "Passphrase (12 characters or more)"), pass,
+    h("label", {}, "Passphrase again"), pass2,
+    h("label", {}, "Invite code"), inv,
+    h("div", { className: "warn small" }, "Your sound key and passphrase are the only way into your account. Nobody, including the site owner, can recover them for you. Keep the file somewhere safe, like a password manager or a USB stick, and don't convert it to MP3."),
+    h("div", { style: "margin-top:16px" }, go), status);
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    if (pass.value.length < 12) return toast("Use a passphrase of 12 characters or more.", true);
+    if (pass.value !== pass2.value) return toast("The two passphrases don't match.", true);
+    go.disabled = true;
+    try {
+      status.textContent = "Making your key on this device and locking it with your passphrase…";
+      const id = await createSoundKey(pass.value);
+      pass.value = pass2.value = "";
+      status.textContent = "Registering your public key…";
+      const ch = await api<{ challengeId: string; nonce: string }>("/api/auth/challenge", { body: { purpose: "register" } });
+      const signature = await sign(id.signingKey, challengeMessage("register", ch.challengeId, ch.nonce, location.host));
+      await api("/api/auth/register", { body: { challengeId: ch.challengeId, publicKey: b64(id.publicKeySpki), signature, name: name.value, invite: inv.value.trim() } });
+      history.replaceState(null, "", location.pathname);
+      saveKeyStep(id, id.wav);
+    } catch (err: any) {
+      status.textContent = "";
+      toast(err?.message ?? "Couldn't create the sound key.", true);
+    } finally {
+      go.disabled = false;
+    }
+  };
+  return form;
+}
+
+function saveKeyStep(id: Identity, wav: ArrayBuffer) {
+  const url = URL.createObjectURL(new Blob([wav], { type: "audio/wav" }));
+  const fileName = `frozengpt-soundkey-${id.userId.slice(3, 11)}.wav`;
+  const cont = h("button", { className: "primary", disabled: true }, "I saved it, continue");
+  const dl = h("a", { href: url, download: fileName, className: "badge", style: "display:inline-block;padding:10px 16px;text-decoration:none" }, `Download ${fileName}`);
+  dl.onclick = () => setTimeout(() => (cont.disabled = false), 400);
+  cont.onclick = () => { URL.revokeObjectURL(url); boot(); };
+  $("view").replaceChildren(h("section", { className: "hero" }, h("div", { className: "card" },
+    h("h2", {}, "Save your sound key"),
+    h("p", {}, "This WAV file is your login. Listen to it if you like: it's your encrypted key, sung as a 1000 Hz tone."),
+    h("audio", { controls: true, src: url, style: "width:100%;margin:8px 0" }),
+    h("p", {}, dl),
+    h("p", { className: "small muted" }, "Your account ID: ", h("span", { className: "mono" }, id.userId)),
+    cont)));
+}
+
+function pendingView() {
+  $("nav").hidden = true;
+  const inv = h("input", { type: "text", placeholder: "Invite code", value: inviteFromHash() });
+  const redeem = h("button", { className: "primary" }, "Use invite");
+  redeem.onclick = async () => {
+    try { await api("/api/invites/redeem", { body: { token: inv.value.trim() } }); history.replaceState(null, "", location.pathname); boot(); }
+    catch (e: any) { toast(e.message, true); }
+  };
+  const out = h("button", { className: "ghost" }, "Sign out");
+  out.onclick = signOut;
+  $("view").replaceChildren(h("section", { className: "hero" }, h("div", { className: "card" },
+    h("h2", {}, "You're on the list"),
+    h("p", {}, "FrozenGPT is invite-only for now. The owner can approve your request, or you can use an invite code."),
+    h("p", { className: "small muted" }, "Your account ID: ", h("span", { className: "mono" }, me!.user.id)),
+    h("div", { className: "row" }, inv, redeem), h("p", {}, out))));
+}
+
+async function signOut() {
+  await api("/api/auth/logout", { body: {} }).catch(() => {});
+  me = null;
+  authView();
+}
+
+// ---------- main workspace ----------
+function money(c: number) { return `$${(c / 100).toFixed(2)}`; }
+
+function renderNav() {
+  if (!me) return;
+  $("nav").hidden = false;
+  const plan = $("plan");
+  plan.textContent = me.plan.label;
+  plan.className = "badge" + (me.owner ? " owner" : "");
+  plan.title = me.owner ? "Owner: no limits" : `${me.usage.asksLastHour}/${me.plan.asksPerHour} questions this hour`;
+  $("btn-upgrade").hidden = me.owner || me.plan.id === "pro";
+  $("btn-admin").hidden = !me.owner;
+}
+
+async function loadRooms() {
+  const sel = $<HTMLSelectElement>("room");
+  const { rooms } = await api<{ rooms: { id: string; name: string; role: string }[] }>("/api/rooms");
+  sel.replaceChildren(h("option", { value: "private" }, "My workspace"), ...rooms.map((r) => h("option", { value: `team:${r.id}` }, `${r.name} (${r.role})`)));
+  if (![...sel.options].some((o) => o.value === room)) room = "private";
+  sel.value = room;
+  sel.onchange = () => { room = sel.value; loadFeed(); };
+}
+
+function providerPanel(p: (typeof PROVIDERS)[number]): HTMLElement {
+  const hasKey = me!.keys.includes(p.id) || me!.serverKeys.includes(p.id);
+  const box = h("input", { type: "checkbox", checked: !!enabled[p.id] });
+  const sel = h("select", { "aria-label": `${p.label} model` });
+  const note = h("div", { className: "note" });
+  box.onchange = () => { enabled[p.id] = box.checked; localStorage.setItem("fz_enabled", JSON.stringify(enabled)); };
+  sel.onchange = () => { modelChoice[p.id] = sel.value; localStorage.setItem("fz_models", JSON.stringify(modelChoice)); };
+  const fill = (models: string[]) => {
+    sel.replaceChildren(...models.map((m) => h("option", { value: m }, m)));
+    if (modelChoice[p.id] && models.includes(modelChoice[p.id]!)) sel.value = modelChoice[p.id]!;
+    else if (models[0]) { sel.value = models[0]; modelChoice[p.id] = models[0]; }
+  };
+  if (!hasKey) {
+    note.append("No key yet. ", Object.assign(h("a", { href: "#" }, "Add your key"), { onclick: (e: Event) => { e.preventDefault(); settingsModal(); } }),
+      me!.plan.id === "pro" ? " or use included Pro usage on priced models." : ".");
+    const manual = h("input", { type: "text", placeholder: "Model ID", value: modelChoice[p.id] ?? "" });
+    manual.oninput = () => { modelChoice[p.id] = manual.value.trim(); localStorage.setItem("fz_models", JSON.stringify(modelChoice)); };
+    return h("div", { className: "prov", style: `--c:${p.color}` }, h("header", {}, h("label", {}, box, p.label)), me!.plan.id === "pro" ? manual : null, note);
+  }
+  if (modelCache[p.id]) fill(modelCache[p.id]!);
+  else {
+    sel.append(h("option", {}, "Loading models…"));
+    api<{ models: string[] }>(`/api/models/${p.id}`).then(({ models }) => {
+      modelCache[p.id] = models.sort();
+      fill(modelCache[p.id]!);
+    }).catch((e) => { sel.replaceChildren(h("option", {}, "Couldn't load")); note.textContent = e.message; });
+  }
+  return h("div", { className: "prov", style: `--c:${p.color}` }, h("header", {}, h("label", {}, box, p.label), h("small", { className: "ok" }, "key ✓")), sel, note);
+}
+
+function renderText(text: string): Node[] {
+  // Plain text with fenced code blocks; never interpreted as HTML.
+  const out: Node[] = [];
+  const parts = text.split(/```[^\n]*\n?/);
+  parts.forEach((part, i) => {
+    if (!part) return;
+    out.push(i % 2 ? h("pre", {}, h("code", {}, part.replace(/\n$/, ""))) : h("div", { className: "txt" }, part));
+  });
+  return out;
+}
+
+function workspace() {
+  const panels = h("div", { className: "providers" }, ...PROVIDERS.map(providerPanel));
+  const cross = h("input", { type: "checkbox", disabled: !me!.plan.crossReview });
+  const prompt = h("textarea", { placeholder: "Ask your AI team an engineering question…", maxLength: 20000 });
+  const askBtn = h("button", { className: "primary" }, "Ask");
+  const pasteBtn = h("button", { className: "ghost" }, "Paste an answer");
+  const usage = h("div", { className: "small muted" });
+  const u = me!.usage;
+  if (me!.owner) usage.textContent = "Owner: no limits. Server keys pay for models that have them.";
+  else if (me!.plan.id === "pro" && u.sponsoredLimitCents) {
+    usage.append(`Included usage: ${money(u.sponsoredSpentCents)} of ${money(u.sponsoredLimitCents)} this month`,
+      h("div", { className: "meter" }, h("i", { style: `width:${Math.min(100, (u.sponsoredSpentCents / u.sponsoredLimitCents) * 100)}%` })));
+  } else usage.textContent = `Free plan: ${me!.plan.maxProvidersPerAsk} models per question with your own keys. ${u.asksLastHour}/${me!.plan.asksPerHour} questions this hour.`;
+
+  askBtn.onclick = async () => {
+    const text = prompt.value.trim();
+    if (!text) return;
+    const providers = PROVIDERS.filter((p) => enabled[p.id]).map((p) => ({ id: p.id, model: (modelChoice[p.id] ?? "").trim() }));
+    if (!providers.length) return toast("Pick at least one model.", true);
+    if (providers.some((p) => !p.model)) return toast("Choose a model for each provider you ticked.", true);
+    // One request ID per question; reused if the same question is sent again.
+    if (!lastAsk || lastAsk.prompt !== text || JSON.stringify(lastAsk.providers) !== JSON.stringify(providers)) {
+      lastAsk = { prompt: text, requestId: crypto.randomUUID(), providers, crossReview: cross.checked };
+    }
+    await runAsk(lastAsk, askBtn, () => { prompt.value = ""; });
+  };
+  pasteBtn.onclick = () => pasteModal();
+  $("view").replaceChildren(
+    h("section", { className: "card" }, panels,
+      h("label", { className: "check" }, cross, h("span", {}, "Cross-review: each model checks the others' answers", me!.plan.crossReview ? "" : " (Pro)"))),
+    h("div", { id: "feed", className: "feed" }),
+    h("section", { className: "composer" }, h("div", { className: "card" }, prompt, h("div", { className: "row", style: "margin-top:10px" }, usage, h("div", { style: "flex:0 0 auto;display:flex;gap:8px" }, pasteBtn, askBtn)))),
+  );
+  loadFeed();
+}
+
+async function runAsk(a: NonNullable<typeof lastAsk>, btn: HTMLButtonElement | null, done: () => void, retry = false) {
+  if (btn) { btn.disabled = true; btn.textContent = "Thinking…"; }
+  try {
+    const r = await api<{ results: any[]; reviews: any[] }>("/api/ask", { body: { room, prompt: a.prompt, requestId: a.requestId, providers: a.providers, crossReview: a.crossReview, retry } });
+    done();
+    const failed = [...r.results, ...r.reviews].filter((x) => !x.ok);
+    if (failed.length) toast(failed.map((f) => f.message).join(" · "), true);
+    await loadFeed(r.results.filter((x) => !x.ok), a);
+    me = await api<Me>("/api/me");
+    renderNav();
+  } catch (e: any) {
+    toast(e.message, true);
+    if (e.code === "upgrade_required") planModal();
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = "Ask"; }
+  }
+}
+
+async function loadFeed(failures: any[] = [], ask: typeof lastAsk = null) {
+  const feed = $("feed");
+  if (!feed) return;
+  let posts: any[];
+  try { ({ posts } = await api<{ posts: any[] }>(`/api/posts?room=${encodeURIComponent(room)}`)); }
+  catch (e: any) { feed.replaceChildren(h("p", { className: "bad" }, e.message)); return; }
+  const groups: { q?: any; answers: any[] }[] = [];
+  for (const p of posts) {
+    if (p.kind === "question" || !groups.length) groups.push({ q: p.kind === "question" ? p : undefined, answers: p.kind === "question" ? [] : [p] });
+    else if (p.request_id && groups[groups.length - 1].q?.request_id !== p.request_id && p.kind !== "paste") groups.push({ answers: [p] });
+    else groups[groups.length - 1].answers.push(p);
+  }
+  if (!groups.length) feed.replaceChildren(h("p", { className: "muted", style: "text-align:center" }, "No questions yet. Ask your first one below."));
+  else feed.replaceChildren(...groups.map((g) => {
+    const last = ask && g.q?.request_id === ask.requestId;
+    const answerEls = g.answers.map((a) => h("article", { className: "a" + (a.kind === "review" ? " review" : ""), style: `--c:${LABEL_COLOR[a.author] ?? "var(--cyan)"}` },
+      h("div", { className: "who" }, h("span", {}, a.kind === "review" ? `${a.author} review` : a.author), h("small", {}, a.model ?? new Date(a.sent).toLocaleString())),
+      ...renderText(a.body)));
+    if (last) for (const f of failures) {
+      const retry = h("button", { className: "danger", style: "margin-top:8px" }, "Retry");
+      retry.onclick = () => runAsk({ ...ask!, providers: ask!.providers.filter((p) => p.id === f.provider), crossReview: false }, retry, () => {}, true);
+      const label = PROVIDERS.find((p) => p.id === f.provider)?.label ?? f.provider;
+      answerEls.push(h("article", { className: "a fail" }, h("div", { className: "who" }, h("span", {}, `${label} failed`)), h("div", { className: "txt" }, f.message), retry));
+    }
+    return h("div", {},
+      g.q ? h("div", { className: "q" }, h("span", { className: "who" }, g.q.ownerName ?? "You"), g.q.body) : null,
+      answerEls.length ? h("div", { className: "answers", style: "margin-top:8px" }, ...answerEls) : null);
+  }));
+  feed.lastElementChild?.scrollIntoView({ block: "end" });
+}
+
+// ---------- modals ----------
+function settingsModal() {
+  const rows = PROVIDERS.map((p) => {
+    const has = me!.keys.includes(p.id);
+    const input = h("input", { type: "password", placeholder: has ? "Saved. Paste a new key to replace it." : `${p.label} API key`, autocomplete: "off" });
+    const save = h("button", { className: "primary" }, "Test and save");
+    const del = h("button", { className: "danger", hidden: !has }, "Remove");
+    save.onclick = async () => {
+      save.disabled = true;
+      try {
+        const r = await api<{ models: string[] }>(`/api/keys/${p.id}`, { method: "PUT", body: { key: input.value.trim() } });
+        input.value = "";
+        modelCache[p.id] = r.models.sort();
+        toast(`${p.label} key works. ${r.models.length} models found.`);
+        me = await api<Me>("/api/me"); settingsModal(); workspace();
+      } catch (e: any) { toast(e.message, true); } finally { save.disabled = false; }
+    };
+    del.onclick = async () => { await api(`/api/keys/${p.id}`, { method: "DELETE" }); delete modelCache[p.id]; me = await api<Me>("/api/me"); settingsModal(); workspace(); };
+    return h("div", { className: "prov", style: `--c:${p.color};margin-bottom:10px` }, h("header", {}, p.label, has ? h("small", { className: "ok" }, "saved") : null), input, h("div", { className: "row", style: "margin-top:8px" }, save, del));
+  });
+  modal(h("h2", {}, "Your API keys"),
+    h("p", { className: "small muted" }, "Keys are tested with the provider, then encrypted on the server (AES-256-GCM) and never shown again or sent to your browser."),
+    ...rows);
+}
+
+function planModal() {
+  const p = me!.plans;
+  const row = (label: string, f: (x: any) => string) => h("tr", {}, h("td", {}, label), h("td", {}, f(p.free)), h("td", {}, f(p.pro)));
+  const yes = (b: boolean) => (b ? "✓" : "–");
+  const action = h("div", { style: "margin-top:16px" });
+  if (me!.owner) action.append(h("p", {}, "You're the owner, so you have no limits and are never charged."));
+  else if (me!.plan.id === "pro") {
+    const sub = me!.subscription;
+    action.append(h("p", {}, `You're on Pro${sub ? ` until ${new Date(sub.current_period_end).toLocaleDateString()}` : ""}.`));
+    const manage = h("button", {}, "Manage or cancel");
+    manage.onclick = async () => { try { location.href = (await api<{ url: string }>("/api/billing/portal", { body: {} })).url; } catch (e: any) { toast(e.message, true); } };
+    action.append(manage);
+  } else if (me!.processors.includes("stripe")) {
+    const card = h("button", { className: "primary" }, `Upgrade with card, ${money(p.pro.priceCents)}/month`);
+    card.onclick = async () => { card.disabled = true; try { location.href = (await api<{ url: string }>("/api/billing/checkout", { body: { processor: "stripe" } })).url; } catch (e: any) { toast(e.message, true); card.disabled = false; } };
+    action.append(card, h("p", { className: "small muted" }, "Payments are handled by Stripe. Cancel any time."));
+  } else action.append(h("p", { className: "muted" }, "Upgrades open soon."));
+  modal(h("h2", {}, "Plans"),
+    h("table", {}, h("tr", {}, h("th", {}), h("th", {}, "Free"), h("th", {}, `Pro · ${money(p.pro.priceCents)}/mo`)),
+      row("Models per question", (x) => String(x.maxProvidersPerAsk)),
+      row("Your own API keys", () => "✓"),
+      row("Included model usage", (x) => (x.sponsoredCentsPerMonth ? `${money(x.sponsoredCentsPerMonth)}/mo` : "–")),
+      row("Cross-review", (x) => yes(x.crossReview)),
+      row("Team rooms", (x) => (x.maxOwnedTeamRooms ? String(x.maxOwnedTeamRooms) : "Join only")),
+      row("Questions per hour", (x) => String(x.asksPerHour)),
+      row("History kept", (x) => (x.historyDays ? `${x.historyDays} days` : "Forever"))),
+    action);
+}
+
+function pasteModal() {
+  const source = h("input", { type: "text", placeholder: "Where it's from, e.g. ChatGPT", maxLength: 40 });
+  const text = h("textarea", { placeholder: "Paste the answer here" });
+  const save = h("button", { className: "primary" }, "Add to conversation");
+  save.onclick = async () => {
+    try { await api("/api/paste", { body: { room, source: source.value, text: text.value } }); closeModal(); loadFeed(); }
+    catch (e: any) { toast(e.message, true); }
+  };
+  modal(h("h2", {}, "Paste an answer"), h("p", { className: "small muted" }, "Paste mode lets you bring in answers from any AI you use, so the others can build on them."), h("label", {}, "Source"), source, h("label", {}, "Answer"), text, h("div", { style: "margin-top:12px" }, save));
+}
+
+async function roomsModal() {
+  const { rooms } = await api<{ rooms: { id: string; name: string; repo: string; role: string }[] }>("/api/rooms");
+  const name = h("input", { type: "text", placeholder: "Room name", maxLength: 60 });
+  const repo = h("input", { type: "text", placeholder: "GitHub repo (optional), e.g. FrosTether/FrostAIGPT", maxLength: 120 });
+  const create = h("button", { className: "primary" }, "Create team room");
+  create.onclick = async () => {
+    try { const r = await api<{ room: { id: string } }>("/api/rooms", { body: { name: name.value, repo: repo.value } }); room = `team:${r.room.id}`; await loadRooms(); roomsModal(); loadFeed(); }
+    catch (e: any) { toast(e.message, true); if (e.code === "upgrade_required") planModal(); }
+  };
+  const list = rooms.map((r) => {
+    const inv = h("button", {}, "Invite link");
+    inv.onclick = async () => {
+      try { const t = await api<{ token: string }>("/api/invites", { body: { roomId: r.id, role: "member", days: 7 } }); showInvite(t.token); }
+      catch (e: any) { toast(e.message, true); }
+    };
+    const members = h("button", { className: "ghost" }, "Members");
+    members.onclick = async () => {
+      const { members: ms } = await api<{ members: any[] }>(`/api/rooms/${r.id}/members`);
+      modal(h("h2", {}, r.name), h("table", {}, ...ms.map((m) => {
+        const rm = h("button", { className: "danger", hidden: r.role !== "owner" || m.role === "owner" || !!m.revoked }, "Remove");
+        rm.onclick = async () => { await api(`/api/rooms/${r.id}/revoke`, { body: { userId: m.user_id } }); members.click(); };
+        return h("tr", {}, h("td", {}, m.name ?? m.user_id), h("td", {}, m.revoked ? "removed" : m.role), h("td", {}, rm));
+      })));
+    };
+    return h("tr", {}, h("td", {}, r.name, h("div", { className: "small muted" }, r.repo || "")), h("td", {}, r.role), h("td", {}, r.role === "owner" ? inv : null, " ", members));
+  });
+  modal(h("h2", {}, "Team rooms"),
+    rooms.length ? h("table", {}, ...list) : h("p", { className: "muted" }, "You're not in any team rooms yet."),
+    h("h3", {}, "New team room"), h("p", { className: "small muted" }, me!.plan.maxOwnedTeamRooms ? "Everyone in a room shares one conversation with the AI team." : "Creating team rooms is a Pro feature. You can still join rooms you're invited to."),
+    name, h("div", { style: "height:8px" }), repo, h("div", { style: "margin-top:10px" }, create));
+}
+
+function showInvite(token: string) {
+  const link = `${location.origin}/#invite=${token}`;
+  const input = h("input", { type: "text", value: link, readOnly: true });
+  const copy = h("button", { className: "primary" }, "Copy link");
+  copy.onclick = () => navigator.clipboard.writeText(link).then(() => toast("Invite link copied."));
+  modal(h("h2", {}, "Invite link"), h("p", { className: "small muted" }, "Works once and expires in 7 days. Only share it with the person you're inviting."), input, h("div", { style: "margin-top:10px" }, copy));
+}
+
+async function adminModal() {
+  const [{ users }, { events }] = await Promise.all([api<{ users: any[] }>("/api/admin/users"), api<{ events: any[] }>("/api/admin/audit")]);
+  const invite = h("button", { className: "primary" }, "New site invite link");
+  invite.onclick = async () => { try { showInvite((await api<{ token: string }>("/api/invites", { body: { days: 7 } })).token); } catch (e: any) { toast(e.message, true); } };
+  const rows = users.map((u) => {
+    const active = u.membership === "active" || u.id === me!.user.id;
+    const btn = u.id === me!.user.id ? h("span", { className: "small muted" }, "you") :
+      h("button", { className: active ? "danger" : "primary" }, active ? "Revoke" : "Approve");
+    if (btn instanceof HTMLButtonElement) btn.onclick = async () => { await api(`/api/admin/${active ? "revoke" : "approve"}`, { body: { userId: u.id } }); adminModal(); };
+    return h("tr", {}, h("td", {}, u.name, h("div", { className: "mono small muted" }, u.id)), h("td", {}, active ? "member" : u.membership === "revoked" ? "revoked" : "waiting"), h("td", {}, btn));
+  });
+  modal(h("h2", {}, "Admin"), invite,
+    h("h3", {}, "People"), h("table", {}, ...rows),
+    h("h3", {}, "Recent activity"), h("table", {}, ...events.slice(0, 30).map((e) => h("tr", {}, h("td", { className: "small" }, new Date(e.created).toLocaleString()), h("td", {}, e.action), h("td", { className: "mono small" }, e.target ?? "")))));
+}
+
+// ---------- boot ----------
+async function boot() {
+  try {
+    me = await api<Me>("/api/me");
+  } catch (e: any) {
+    if (e.status === 401) return authView();
+    $("view").replaceChildren(h("p", { className: "bad" }, e.message));
+    return;
+  }
+  if (!me.member) return pendingView();
+  if (inviteFromHash()) {
+    // A signed-in member opened a room invite.
+    await api("/api/invites/redeem", { body: { token: inviteFromHash() } }).then(() => toast("Invite accepted.")).catch((e) => toast(e.message, true));
+    history.replaceState(null, "", location.pathname);
+  }
+  renderNav();
+  await loadRooms();
+  workspace();
+  const billing = new URLSearchParams(location.search).get("billing");
+  if (billing === "success") { toast("Thanks! Your Pro plan starts as soon as Stripe confirms the payment."); history.replaceState(null, "", "/"); }
+}
+
+$("btn-settings").onclick = settingsModal;
+$("btn-upgrade").onclick = planModal;
+$("plan").onclick = planModal;
+$("btn-rooms").onclick = roomsModal;
+$("btn-admin").onclick = adminModal;
+$("btn-out").onclick = signOut;
+waves();
+boot();
