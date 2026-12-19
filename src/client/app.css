@@ -69,3 +69,47 @@ dialog .close{margin-top:16px}
 .ok{color:var(--green)}.bad{color:var(--red)}
 @media (max-width:640px){.hero{margin:16px auto}.hero h1{font-size:27px}.q{max-width:100%}nav button{padding:8px 10px}}
 @media (prefers-reduced-motion:reduce){#waves{display:none}}
+/* model picker */
+.picker>summary{cursor:pointer;list-style:none;display:flex;gap:8px;align-items:center;padding:2px 0 8px;font-size:15px}
+.picker>summary::-webkit-details-marker{display:none}
+.picker>summary::after{content:"▾";margin-left:auto;color:var(--muted)}
+.picker[open]>summary::after{content:"▴"}
+/* composer */
+.composer .card{padding:12px}
+.composer textarea{min-height:52px;max-height:40vh;resize:none;border-radius:12px}
+.composer .tools{margin-top:8px;justify-content:space-between}
+.composer .tools>*{flex:0 0 auto;display:flex;gap:6px;flex-wrap:wrap}
+.composer .tools button{padding:8px 12px}
+.composer .usage,.composer .hint{margin-top:6px}
+.composer.drop .card{border-color:var(--cyan);box-shadow:0 0 0 2px rgba(34,228,255,.25)}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
+.chip{display:inline-flex;align-items:center;gap:6px;max-width:100%;border:1px solid var(--line);background:var(--panel2);border-radius:10px;padding:4px 6px 4px 4px;font-size:13px;color:var(--text);text-decoration:none}
+.chip img{width:28px;height:28px;object-fit:cover;border-radius:6px}
+.chip .ext{min-width:28px;height:28px;display:grid;place-items:center;border-radius:6px;background:#0a2a33;color:var(--cyan);font:600 10px ui-monospace,monospace;text-transform:uppercase}
+.chip .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:180px}
+.chip .x{border:0;background:none;padding:0 4px;font-size:18px;line-height:1;color:var(--muted)}
+.atts{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.thumb img{display:block;width:96px;height:96px;object-fit:cover;border-radius:10px;border:1px solid var(--line)}
+/* answers */
+.a .txt p{margin:6px 0}.a .txt h3,.a .txt h4{margin:10px 0 4px;font-size:15px}
+.a .txt ul,.a .txt ol{margin:6px 0;padding-left:22px}.a .txt li{margin:2px 0}
+.a .txt a{color:var(--cyan);overflow-wrap:anywhere}
+.a .txt{white-space:normal}.a .txt p{white-space:pre-wrap}
+code.ic{background:#0b141a;border:1px solid var(--line);border-radius:5px;padding:0 4px}
+.code{position:relative}.code .tiny{position:absolute;top:6px;right:6px}
+button.tiny{padding:3px 8px;font-size:12px;border-radius:7px}
+.a .actions{display:flex;justify-content:flex-end;margin-top:6px;opacity:.7}
+.a.thinking .dots{display:flex;gap:5px;padding:10px 0}
+.a.thinking .dots i{width:7px;height:7px;border-radius:50%;background:var(--c);animation:pulse 1.2s infinite ease-in-out}
+.a.thinking .dots i:nth-child(2){animation-delay:.15s}.a.thinking .dots i:nth-child(3){animation-delay:.3s}
+@keyframes pulse{0%,80%,100%{opacity:.2;transform:scale(.8)}40%{opacity:1;transform:scale(1)}}
+.a.fail .txt a{color:var(--cyan)}
+@media (max-width:640px){.composer .hint{display:none}.answers{grid-template-columns:1fr}}
+/* keep wide code and links inside their cards */
+.answers>*,.a,.q{min-width:0}
+.a pre{max-width:100%}
+.composer .tools{flex-wrap:nowrap}
+.composer .tools .left{flex:1 1 auto;min-width:0}
+.composer .tools .left button{padding:7px 10px;font-size:14px}
+.composer .tools .right button{padding:9px 18px}
+.code pre{padding-right:64px}

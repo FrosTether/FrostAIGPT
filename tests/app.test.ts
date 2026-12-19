@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
-import { handle, type Env } from "../src/app.ts";
+import { handle, githubRawUrl, type Env } from "../src/app.ts";
 import type { D1Like } from "../lib/billing.ts";
 import { createSoundKey, challengeMessage, sign, b64, type Identity } from "../lib/fotr.ts";
 
@@ -13,7 +13,7 @@ const assets = { html: "<html>app</html>", js: "/*js*/", css: "/*css*/" };
 
 function d1(): D1Like {
   const db = new DatabaseSync(":memory:");
-  for (const f of ["0001_base.sql", "0002_freemium_multiuser.sql", "0003_fotr_auth.sql"]) db.exec(readFileSync(new URL(`../db/${f}`, import.meta.url), "utf8"));
+  for (const f of ["0001_base.sql", "0002_freemium_multiuser.sql", "0003_fotr_auth.sql", "0004_attachments.sql"]) db.exec(readFileSync(new URL(`../db/${f}`, import.meta.url), "utf8"));
   return {
     prepare: (sql) => ({
       bind: (...v) => {
@@ -30,23 +30,25 @@ function d1(): D1Like {
 
 // Fake providers. Records which key paid for each call.
 function fakeFetch() {
-  const calls: { url: string; key: string | null }[] = [];
+  const calls: { url: string; key: string | null; body: any }[] = [];
   const f = (async (url: string, init: any = {}) => {
     const h = init.headers ?? {};
     const key = h.authorization?.replace("Bearer ", "") ?? h["x-api-key"] ?? h["x-goog-api-key"] ?? null;
-    calls.push({ url, key });
+    calls.push({ url, key, body: init.body ? JSON.parse(init.body) : null });
     if (key === "bad-key-000000") return new Response(JSON.stringify({ error: { message: "invalid key" } }), { status: 401 });
     if (url.endsWith("/models")) return Response.json({ data: [{ id: "m1" }, { id: "m2" }] });
     if (url.includes("api.openai.com/v1/responses")) {
       if (globalThis.__failOpenAI) return new Response("{}", { status: 400 });
+      if (globalThis.__credits429) return new Response(JSON.stringify({ error: { message: "You have no credits remaining." } }), { status: 429 });
       return Response.json({ model: "m1", output_text: "openai says hi", usage: { input_tokens: 100, output_tokens: 50 } });
     }
-    if (url.includes("api.anthropic.com/v1/messages")) return Response.json({ model: "m1", content: [{ type: "text", text: "claude says hi" }], usage: { input_tokens: 100, output_tokens: 50 } });
+    if (url.includes("api.anthropic.com/v1/messages")) return Response.json({ model: "m1", content: [{ type: "text", text: globalThis.__labelled ? "[Claude] claude says hi" : "claude says hi" }], usage: { input_tokens: 100, output_tokens: 50 } });
+    if (url === "https://raw.githubusercontent.com/FrosTether/frost-qore/main/README.md") return new Response("# frost-qore\nhello");
     return new Response("not found", { status: 404 });
   }) as unknown as typeof fetch;
   return { f, calls };
 }
-declare global { var __failOpenAI: boolean | undefined; }
+declare global { var __failOpenAI: boolean | undefined; var __credits429: boolean | undefined; var __labelled: boolean | undefined; }
 
 class Browser {
   cookie = "";
@@ -297,4 +299,84 @@ test("paste mode adds an outside answer to the conversation", async () => {
   assert.equal((await s.ob.req("/api/paste", { body: { room: "private", source: "ChatGPT", text: "pasted answer" } })).status, 200);
   const posts = (await s.ob.req("/api/posts?room=private")).json.posts;
   assert.equal(posts[0].author, "ChatGPT (pasted)");
+});
+
+// ---------- uploads, GitHub import, clearer failures ----------
+const PNG_1PX = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+test("attached text files and images reach every model; later turns keep the text but not the image", async () => {
+  const s = await setup();
+  const providers = [{ id: "openai", model: "m1" }, { id: "anthropic", model: "m1" }];
+  const attachments = [{ name: "app.ts", mime: "text/plain", data: "export const x = 1;" }, { name: "shot.png", mime: "image/png", data: PNG_1PX }];
+  const r = await s.ob.req("/api/ask", { body: { room: "private", prompt: "what's wrong?", requestId: uuid(), providers, attachments } });
+  assert.deepEqual(r.json.results.map((x: any) => x.ok), [true, true]);
+  const oa = s.calls.find((c) => c.url.includes("/responses"))!.body;
+  const last = oa.input[oa.input.length - 1];
+  assert.equal(last.content[1].type, "input_image");
+  assert.match(last.content[1].image_url, /^data:image\/png;base64,/);
+  assert.match(last.content[0].text, /\[Attached file: app\.ts\][\s\S]*export const x = 1;/);
+  assert.match(oa.instructions, /This question was sent to: GPT, Claude\./);
+  const an = s.calls.find((c) => c.url.includes("/messages"))!.body;
+  assert.equal(an.messages.at(-1).content[0].type, "image");
+  assert.equal(an.messages.at(-1).content[0].source.media_type, "image/png");
+
+  await s.ob.req("/api/ask", { body: { room: "private", prompt: "and now?", requestId: uuid(), providers: [providers[0]] } });
+  const oa2 = s.calls.filter((c) => c.url.includes("/responses")).at(-1)!.body;
+  const flat = JSON.stringify(oa2.input);
+  assert.match(flat, /export const x = 1;/);
+  assert.match(flat, /Image attached earlier: shot\.png/);
+  assert.doesNotMatch(flat, /input_image/);
+});
+
+test("attachments: listed with posts, served only to people who can see the room", async () => {
+  const s = await setup();
+  await s.ob.req("/api/ask", { body: { room: "private", prompt: "see pic", requestId: uuid(), providers: [{ id: "openai", model: "m1" }], attachments: [{ name: "shot.png", mime: "image/png", data: PNG_1PX }, { name: "notes.md", mime: "text/markdown", data: "# hi" }] } });
+  const posts = (await s.ob.req("/api/posts?room=private")).json;
+  assert.equal(posts.attachments.length, 2);
+  assert.equal(posts.attachments[0].data, undefined);
+  const img = posts.attachments.find((a: any) => a.kind === "image");
+  const got = await s.ob.req(`/api/file/${img.id}`, { noHeader: true });
+  assert.equal(got.res.headers.get("content-type"), "image/png");
+  assert.match(got.res.headers.get("content-security-policy") ?? "", /sandbox/);
+  const alice = await member(s, 3, "Alice");
+  assert.equal((await alice.req(`/api/file/${img.id}`, { noHeader: true })).status, 404);
+  const anon = new Browser(s.env, s.deps);
+  assert.equal((await anon.req(`/api/file/${img.id}`, { noHeader: true })).status, 401);
+  const txt = posts.attachments.find((a: any) => a.kind === "text");
+  const t = await s.ob.req(`/api/file/${txt.id}`, { noHeader: true });
+  assert.match(t.res.headers.get("content-type") ?? "", /^text\/plain/);
+});
+
+test("bad uploads are refused before any model is called", async () => {
+  const s = await setup();
+  const base = { room: "private", prompt: "x", providers: [{ id: "openai", model: "m1" }] };
+  const tooMany = Array.from({ length: 7 }, (_, i) => ({ name: `f${i}.txt`, mime: "text/plain", data: "a" }));
+  assert.equal((await s.ob.req("/api/ask", { body: { ...base, requestId: uuid(), attachments: tooMany } })).status, 400);
+  assert.equal((await s.ob.req("/api/ask", { body: { ...base, requestId: uuid(), attachments: [{ name: "b.bin", mime: "application/octet-stream", data: "a\u0000b" }] } })).status, 400);
+  assert.equal((await s.ob.req("/api/ask", { body: { ...base, requestId: uuid(), attachments: [{ name: "big.png", mime: "image/png", data: "A".repeat(1_400_004) }] } })).status, 400);
+  assert.equal((await s.ob.req("/api/ask", { body: { ...base, requestId: uuid(), attachments: [{ name: "x.png", mime: "image/png", data: "not base64!" }] } })).status, 400);
+  assert.equal(s.calls.filter((c) => c.url.includes("/responses")).length, 0);
+});
+
+test("out-of-credits errors explain what to do; models don't echo their own name tag", async () => {
+  const s = await setup();
+  globalThis.__credits429 = true;
+  globalThis.__labelled = true;
+  const r = await s.ob.req("/api/ask", { body: { room: "private", prompt: "q", requestId: uuid(), providers: [{ id: "openai", model: "m1" }, { id: "anthropic", model: "m1" }] } });
+  globalThis.__credits429 = false;
+  globalThis.__labelled = false;
+  assert.match(r.json.results[0].message, /out of credits or over its quota[\s\S]*platform\.openai\.com/);
+  assert.equal(r.json.results[1].text, "claude says hi");
+});
+
+test("GitHub import: public file links only", async () => {
+  assert.equal(githubRawUrl("https://github.com/FrosTether/frost-qore/blob/main/README.md"), "https://raw.githubusercontent.com/FrosTether/frost-qore/main/README.md");
+  assert.equal(githubRawUrl("github.com/a/b/blob/main/src/x.ts"), "https://raw.githubusercontent.com/a/b/main/src/x.ts");
+  for (const bad of ["https://evil.com/a/b/blob/main/x", "https://github.com/a/b/tree/main/x", "https://github.com/a/../blob/main/x", "http://github.com/a/b/blob/main/x", "https://user:pw@github.com/a/b/blob/main/x"]) assert.equal(githubRawUrl(bad), null, bad);
+  const s = await setup();
+  const ok = await s.ob.req("/api/import/github", { body: { url: "https://github.com/FrosTether/frost-qore/blob/main/README.md" } });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.json.name, "README.md");
+  assert.match(ok.json.text, /frost-qore/);
+  assert.equal((await s.ob.req("/api/import/github", { body: { url: "https://example.com/x" } })).status, 400);
 });

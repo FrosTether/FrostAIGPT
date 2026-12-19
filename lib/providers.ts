@@ -4,7 +4,8 @@
 
 import type { ProviderId } from "./plans.ts";
 
-export interface Turn { role: "user" | "assistant"; text: string; author?: string }
+export interface Img { mime: "image/png" | "image/jpeg" | "image/webp"; data: string } // base64
+export interface Turn { role: "user" | "assistant"; text: string; author?: string; images?: Img[] }
 
 export interface AskInput {
   model: string;
@@ -51,7 +52,10 @@ export const ADAPTERS: Record<ProviderId, Adapter> = {
         {
           model: i.model,
           instructions: i.system,
-          input: i.history.map((t) => ({ role: t.role, content: t.text })),
+          input: i.history.map((t) =>
+            t.role === "user" && t.images?.length
+              ? { role: "user", content: [{ type: "input_text", text: t.text }, ...t.images.map((m) => ({ type: "input_image", image_url: `data:${m.mime};base64,${m.data}` }))] }
+              : { role: t.role, content: t.text }),
           max_output_tokens: i.maxOutputTokens,
           store: false,
         },
@@ -86,7 +90,10 @@ export const ADAPTERS: Record<ProviderId, Adapter> = {
           model: i.model,
           system: i.system,
           max_tokens: i.maxOutputTokens,
-          messages: mergeRoles(i.history).map((t) => ({ role: t.role, content: t.text })),
+          messages: mergeRoles(i.history).map((t) =>
+            t.images?.length
+              ? { role: t.role, content: [...t.images.map((m) => ({ type: "image", source: { type: "base64", media_type: m.mime, data: m.data } })), { type: "text", text: t.text }] }
+              : { role: t.role, content: t.text }),
         },
         { "x-api-key": key, "anthropic-version": "2023-06-01" },
       ),
@@ -115,7 +122,13 @@ export const ADAPTERS: Record<ProviderId, Adapter> = {
         {
           model: i.model,
           max_tokens: i.maxOutputTokens,
-          messages: [{ role: "system", content: i.system }, ...i.history.map((t) => ({ role: t.role, content: t.text }))],
+          messages: [
+            { role: "system", content: i.system },
+            ...i.history.map((t) =>
+              t.role === "user" && t.images?.length
+                ? { role: "user", content: [{ type: "text", text: t.text }, ...t.images.map((m) => ({ type: "image_url", image_url: { url: `data:${m.mime};base64,${m.data}` } }))] }
+                : { role: t.role, content: t.text }),
+          ],
         },
         { authorization: `Bearer ${key}` },
       ),
@@ -140,7 +153,10 @@ export const ADAPTERS: Record<ProviderId, Adapter> = {
       init: json(
         {
           systemInstruction: { parts: [{ text: i.system }] },
-          contents: mergeRoles(i.history).map((t) => ({ role: t.role === "assistant" ? "model" : "user", parts: [{ text: t.text }] })),
+          contents: mergeRoles(i.history).map((t) => ({
+            role: t.role === "assistant" ? "model" : "user",
+            parts: [{ text: t.text }, ...(t.images ?? []).map((m) => ({ inlineData: { mimeType: m.mime, data: m.data } }))],
+          })),
           generationConfig: { maxOutputTokens: i.maxOutputTokens },
         },
         { "x-goog-api-key": key },
@@ -170,8 +186,10 @@ export function mergeRoles(history: Turn[]): Turn[] {
   for (const t of history) {
     const label = t.author ? `[${t.author}] ` : "";
     const last = out[out.length - 1];
-    if (last && last.role === t.role) last.text += `\n\n${label}${t.text}`;
-    else out.push({ role: t.role, text: `${label}${t.text}` });
+    if (last && last.role === t.role) {
+      last.text += `\n\n${label}${t.text}`;
+      if (t.images?.length) last.images = [...(last.images ?? []), ...t.images];
+    } else out.push({ role: t.role, text: `${label}${t.text}`, ...(t.images?.length ? { images: [...t.images] } : {}) });
   }
   if (out[0]?.role === "assistant") out.unshift({ role: "user", text: "(conversation so far)" });
   return out;
@@ -252,4 +270,27 @@ export async function ask(provider: ProviderId, key: string, input: AskInput, o:
 export async function listModels(provider: ProviderId, key: string, o: CallOpts = {}): Promise<string[]> {
   const a = ADAPTERS[provider];
   return a.parseModels(await send(provider, key, a.listModels(key), { ...o, retries: 0 }));
+}
+
+const BILLING: Record<ProviderId, [string, string]> = {
+  openai: ["OpenAI", "platform.openai.com/settings/organization/billing"],
+  anthropic: ["Anthropic", "console.anthropic.com/settings/billing"],
+  xai: ["xAI", "console.x.ai"],
+  gemini: ["Google", "aistudio.google.com/apikey"],
+};
+
+/** Turn a provider failure into a plain next step for the person. */
+export function explainFailure(provider: ProviderId, e: { status?: number | null; message?: string }): string {
+  const label = ADAPTERS[provider].label;
+  const [company, url] = BILLING[provider];
+  const raw = String(e.message ?? "");
+  if (e.status === 429 && /credit|quota|billing|balance|exceeded|spend/i.test(raw)) {
+    return `${label} is out of credits or over its quota on the API key it used. ${company} bills that key's owner separately from any chat subscription. Add credits or turn on billing at https://${url}, then press Retry.`;
+  }
+  if (e.status === 429) return `${label} is rate-limiting this key right now. Wait a minute, then press Retry.`;
+  if (e.status === 401 || e.status === 403) return `${label} rejected the API key. Replace it under Keys, then press Retry.`;
+  if (e.status === 404) return `${label} doesn't recognise that model on this key. Pick another model, then ask again.`;
+  if (e.status === 400 && /image|vision|modal/i.test(raw)) return `${label}'s chosen model can't read images. Pick a vision model or remove the image, then ask again.`;
+  if (/timed out/.test(raw)) return `${label} took too long to answer. Press Retry.`;
+  return raw.slice(0, 300) || `${label} failed. Press Retry.`;
 }

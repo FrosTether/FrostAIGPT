@@ -7,7 +7,7 @@
 
 import { PLANS, resolvePlan, checkAsk, checkFeature, ownerIds, type Plan, type ProviderId, type Subscription } from "../lib/plans.ts";
 import { chooseKey, claim, settle, priceOf, costCents, monthStart, ENV_KEY, type D1Like } from "../lib/billing.ts";
-import { ADAPTERS, ask, listModels, type Turn } from "../lib/providers.ts";
+import { ADAPTERS, ask, listModels, explainFailure, type Turn, type Img } from "../lib/providers.ts";
 import { seal, open } from "../lib/vault.ts";
 import { siteAccess, roomAccess, redeemInvite, sha256Hex } from "../lib/access.ts";
 import { handleBilling, enabledProcessors, type PayEnv } from "../lib/payments.ts";
@@ -37,9 +37,19 @@ const MAX_OUTPUT_TOKENS = 2_000;
 const HISTORY_POSTS = 60;
 const MODEL_RE = /^[A-Za-z0-9._:\/-]{1,100}$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const MAX_FILES = 6;
+const MAX_IMAGES = 4;
+const MAX_TEXT_FILE = 200_000; // characters
+const MAX_TEXT_TOTAL = 400_000;
+const MAX_IMAGE_B64 = 1_400_000; // about 1 MB of image
+const MAX_ASK_BODY = 8_000_000;
+const IMAGE_MIME = ["image/png", "image/jpeg", "image/webp"] as const;
+const LABEL_PREFIX = /^\s*\[(?:GPT|Claude|Grok|Gemini)[^\]\n]{0,40}\]\s*/;
 const SYSTEM_PROMPT =
   "You are one of several AI engineers working together in FrozenGPT, a shared engineering workspace by Finux. " +
-  "Answer the latest question directly and concretely. Answers from other models may appear in the conversation, labelled in brackets. " +
+  "Answer the latest question directly and concretely. Earlier answers from other models may appear in the conversation, labelled with their names in brackets; " +
+  "don't start your own reply with your name or a bracketed label. Only speak for yourself: never guess whether another model is connected, active or about to reply. " +
+  "Files the user attached appear inside the question as [Attached file: name] blocks, and images are attached directly. " +
   "Never claim to have run code, commands or deployments yourself.";
 
 // ---------- helpers ----------
@@ -58,10 +68,10 @@ function json(status: number, body: unknown, headers: Record<string, string> = {
 }
 const err = (status: number, error: string, extra: Record<string, unknown> = {}) => json(status, { error, ...extra });
 const randHex = (n: number) => [...crypto.getRandomValues(new Uint8Array(n))].map((b) => b.toString(16).padStart(2, "0")).join("");
-async function body<T>(req: Request): Promise<Partial<T>> {
+async function body<T>(req: Request, max = 200_000): Promise<Partial<T>> {
   try {
     const t = await req.text();
-    if (t.length > 200_000) return {};
+    if (t.length > max) return {};
     const v = JSON.parse(t);
     return v && typeof v === "object" ? v : {};
   } catch {
@@ -155,7 +165,7 @@ type ProviderOutcome =
 
 async function runProvider(args: {
   db: D1Like; env: Env; plan: Plan; user: User; room: string; requestId: string; kind: "answer" | "review";
-  pick: ProviderPick; history: Turn[]; promptChars: number; deps: Deps; now: number; retryFailed?: boolean;
+  pick: ProviderPick; history: Turn[]; promptChars: number; deps: Deps; now: number; retryFailed?: boolean; system?: string;
 }): Promise<ProviderOutcome> {
   const { db, env, plan, user, room, requestId, kind, pick, deps, now } = args;
   const base = { provider: pick.id, model: pick.model };
@@ -191,9 +201,9 @@ async function runProvider(args: {
   }
   // ask → save → settle
   try {
-    const r = await ask(pick.id, choice.key, { model: pick.model, system: SYSTEM_PROMPT, history: args.history, maxOutputTokens: MAX_OUTPUT_TOKENS },
+    const r = await ask(pick.id, choice.key, { model: pick.model, system: args.system ?? SYSTEM_PROMPT, history: args.history, maxOutputTokens: MAX_OUTPUT_TOKENS },
       { fetchImpl: deps.fetchImpl, timeoutMs: 90_000 });
-    const text = r.text.trim() || "(empty answer)";
+    const text = r.text.replace(LABEL_PREFIX, "").trim() || "(empty answer)";
     await db.prepare(
       `INSERT OR IGNORE INTO posts (owner, repo, room, author, body, sent, request_id, kind, provider, model) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).bind(user.id, room, label, text, now, requestId, kind, pick.id, r.model).run();
@@ -207,26 +217,82 @@ async function runProvider(args: {
     return { ...base, ok: true, postId: saved!.id, text, sponsored: choice.sponsored, costCents: cost };
   } catch (e: any) {
     await settle(db, { userId: user.id, requestId, provider: pick.id }, { ok: false });
-    return { ...base, ok: false, code: "provider_error", message: String(e?.message ?? `${label} failed`).slice(0, 300) };
+    return { ...base, ok: false, code: "provider_error", message: explainFailure(pick.id, { status: e?.status, message: e?.message }) };
   }
 }
 
-function toTurns(posts: Awaited<ReturnType<typeof roomPosts>>, names: Map<string, string>): Turn[] {
-  return posts.map((p) =>
-    p.kind === "question"
-      ? { role: "user" as const, text: p.body, author: names.get(p.owner) ?? "user" }
-      : { role: "assistant" as const, text: p.body, author: p.kind === "review" ? `${p.author} review` : p.author },
-  );
+interface AttRow { id: number; owner: string; request_id: string; name: string; mime: string; kind: "text" | "image"; size: number; data?: string }
+
+/** Attachments for the given questions, scoped the same way as the posts they belong to. */
+async function attachmentsFor(db: D1Like, userId: string, room: string, requestIds: string[], withData: boolean): Promise<AttRow[]> {
+  const ids = [...new Set(requestIds.filter(Boolean))].slice(-90); // D1 allows 100 bound parameters
+  if (!ids.length) return [];
+  const cols = `id, owner, request_id, name, mime, kind, size${withData ? ", data" : ""}`;
+  const marks = ids.map(() => "?").join(",");
+  const r = room === "private"
+    ? await db.prepare(`SELECT ${cols} FROM attachments WHERE owner=? AND room='private' AND request_id IN (${marks}) ORDER BY id`).bind(userId, ...ids).all<AttRow>()
+    : await db.prepare(`SELECT ${cols} FROM attachments WHERE room=? AND request_id IN (${marks}) ORDER BY id`).bind(room, ...ids).all<AttRow>();
+  return r.results;
+}
+
+function toTurns(posts: Awaited<ReturnType<typeof roomPosts>>, names: Map<string, string>, atts: AttRow[] = [], currentRequest = ""): Turn[] {
+  return posts.map((p) => {
+    if (p.kind !== "question") return { role: "assistant" as const, text: p.body, author: p.kind === "review" ? `${p.author} review` : p.author };
+    const mine = atts.filter((a) => a.request_id === p.request_id && a.owner === p.owner);
+    let text = p.body;
+    const images: Img[] = [];
+    for (const a of mine) {
+      if (a.kind === "text") text += `\n\n[Attached file: ${a.name}]\n\`\`\`\n${a.data ?? ""}\n\`\`\``;
+      else if (p.request_id === currentRequest && a.data) images.push({ mime: a.mime as Img["mime"], data: a.data });
+      else text += `\n\n[Image attached earlier: ${a.name}]`;
+    }
+    return { role: "user" as const, text, author: names.get(p.owner) ?? "user", ...(images.length ? { images } : {}) };
+  });
+}
+
+interface InAtt { name: string; mime: string; data: string }
+function cleanName(v: unknown): string {
+  return (typeof v === "string" ? v : "").replace(/[\u0000-\u001f<>"\\/]/g, "").trim().slice(0, 120) || "file";
+}
+/** Validate uploaded files. Text arrives as UTF-8 text, images as base64. */
+function parseAttachments(v: unknown): { ok: true; files: { name: string; mime: string; kind: "text" | "image"; data: string; size: number }[] } | { ok: false; error: string } {
+  if (v == null) return { ok: true, files: [] };
+  if (!Array.isArray(v)) return { ok: false, error: "Bad attachments." };
+  if (v.length > MAX_FILES) return { ok: false, error: `Attach up to ${MAX_FILES} files per question.` };
+  const files: { name: string; mime: string; kind: "text" | "image"; data: string; size: number }[] = [];
+  let textTotal = 0;
+  const seen = new Set<string>();
+  for (const raw of v as Partial<InAtt>[]) {
+    let name = cleanName(raw?.name);
+    for (let n = 2; seen.has(name); n++) name = `${cleanName(raw?.name)} (${n})`;
+    seen.add(name);
+    const mime = typeof raw?.mime === "string" ? raw.mime.toLowerCase() : "";
+    const data = typeof raw?.data === "string" ? raw.data : "";
+    if ((IMAGE_MIME as readonly string[]).includes(mime)) {
+      if (!/^[A-Za-z0-9+/]+={0,2}$/.test(data) || data.length > MAX_IMAGE_B64) return { ok: false, error: `${name} is too big. Images can be up to about 1 MB.` };
+      files.push({ name, mime, kind: "image", data, size: Math.floor((data.length * 3) / 4) });
+    } else {
+      if (data.includes("\u0000")) return { ok: false, error: `${name} looks like a binary file. Attach text, code or images.` };
+      if (data.length > MAX_TEXT_FILE) return { ok: false, error: `${name} is too long. Text files can be up to ${MAX_TEXT_FILE.toLocaleString()} characters.` };
+      textTotal += data.length;
+      files.push({ name, mime: "text/plain", kind: "text", data, size: new TextEncoder().encode(data).length });
+    }
+  }
+  if (files.filter((f) => f.kind === "image").length > MAX_IMAGES) return { ok: false, error: `Attach up to ${MAX_IMAGES} images per question.` };
+  if (textTotal > MAX_TEXT_TOTAL) return { ok: false, error: "Those files are too long together. Attach fewer or shorter files." };
+  return { ok: true, files };
 }
 
 async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: Deps, now: number): Promise<Response> {
-  const b = await body<{ room: string; prompt: string; requestId: string; providers: ProviderPick[]; crossReview: boolean; retry: boolean }>(req);
+  const b = await body<{ room: string; prompt: string; requestId: string; providers: ProviderPick[]; crossReview: boolean; retry: boolean; attachments: InAtt[] }>(req, MAX_ASK_BODY);
   const room = normRoom(b.room);
   const prompt = typeof b.prompt === "string" ? b.prompt.trim() : "";
   const requestId = str(b.requestId, 40);
   if (!room) return err(400, "Unknown room.");
   if (!prompt || prompt.length > MAX_PROMPT) return err(400, `Write a question up to ${MAX_PROMPT.toLocaleString()} characters.`);
   if (!UUID_RE.test(requestId)) return err(400, "Missing request ID. Refresh the page.");
+  const parsed = parseAttachments(b.attachments);
+  if (!parsed.ok) return err(400, parsed.error);
   const picks: ProviderPick[] = [];
   for (const p of Array.isArray(b.providers) ? b.providers : []) {
     if (!p || !PROVIDERS.includes(p.id as ProviderId) || typeof p.model !== "string" || !MODEL_RE.test(p.model)) return err(400, "Unknown model.");
@@ -246,18 +312,26 @@ async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: D
   });
   if (!gate.ok) return err(gate.code === "upgrade_required" ? 402 : 429, gate.message, { code: gate.code });
 
-  // Save the question once per request ID.
+  // Save the files and the question once per request ID.
+  for (const f of parsed.files) {
+    await db.prepare(`INSERT OR IGNORE INTO attachments (owner, room, request_id, name, mime, kind, size, data, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .bind(user.id, room, requestId, f.name, f.mime, f.kind, f.size, f.data, now).run();
+  }
   await db.prepare(
     `INSERT OR IGNORE INTO posts (owner, repo, room, author, body, sent, request_id, kind) VALUES (?, NULL, ?, ?, ?, ?, ?, 'question')`,
   ).bind(user.id, room, user.name, prompt, now, requestId).run();
 
   const posts = await roomPosts(db, user.id, room, plan, now, HISTORY_POSTS);
   const names = await nameMap(db, posts.map((p) => p.owner));
-  const history = toTurns(posts.filter((p) => !(p.request_id === requestId && p.kind !== "question")), names);
-  const promptChars = history.reduce((n, t) => n + t.text.length, SYSTEM_PROMPT.length);
+  const kept = posts.filter((p) => !(p.request_id === requestId && p.kind !== "question"));
+  const atts = await attachmentsFor(db, user.id, room, kept.filter((p) => p.kind === "question").map((p) => p.request_id ?? ""), true);
+  const history = toTurns(kept, names, atts, requestId);
+  const askedNames = picks.map((p) => ADAPTERS[p.id].label).join(", ");
+  const system = `${SYSTEM_PROMPT} This question was sent to: ${askedNames}.`;
+  const promptChars = history.reduce((n, t) => n + t.text.length + (t.images?.length ?? 0) * 1500 * 3, system.length);
 
   const settled = await Promise.allSettled(picks.map((pick) =>
-    runProvider({ db, env, plan, user, room, requestId, kind: "answer", pick, history, promptChars, deps, now, retryFailed: !!b.retry })));
+    runProvider({ db, env, plan, user, room, requestId, kind: "answer", pick, history, promptChars, deps, now, retryFailed: !!b.retry, system })));
   const results: ProviderOutcome[] = settled.map((s, i) =>
     s.status === "fulfilled" ? s.value : { provider: picks[i].id, model: picks[i].model, ok: false, code: "internal", message: "Something went wrong with this model." });
 
@@ -273,7 +347,7 @@ async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: D
     ];
     const chars = reviewHistory.reduce((n, t) => n + t.text.length, SYSTEM_PROMPT.length);
     const rs = await Promise.allSettled(answered.map((a) =>
-      runProvider({ db, env, plan, user, room, requestId: `${requestId}:review`, kind: "review", pick: { id: a.provider, model: a.model }, history: reviewHistory, promptChars: chars, deps, now })));
+      runProvider({ db, env, plan, user, room, requestId: `${requestId}:review`, kind: "review", pick: { id: a.provider, model: a.model }, history: reviewHistory, promptChars: chars, deps, now, system })));
     reviews = rs.map((s, i) =>
       s.status === "fulfilled" ? s.value : { provider: answered[i].provider, model: answered[i].model, ok: false, code: "internal", message: "Review failed." });
   }
@@ -322,6 +396,11 @@ export async function handle(req: Request, rawEnv: Env, assets: Assets, deps: De
 
   // Payment webhooks authenticate by signature, not by session or header.
   if (path.startsWith("/api/billing/webhook/")) return handleBilling(req, env, db, null, deps.fetchImpl ?? fetch);
+
+  // Attached files load in <img> tags and links, which can't send the X-Finux header.
+  // They're read-only and checked against the session cookie (SameSite=Strict) and room access.
+  const fileMatch = req.method === "GET" ? path.match(/^\/api\/file\/(\d{1,12})$/) : null;
+  if (fileMatch) return serveFile(req, env, db, Number(fileMatch[1]), now);
 
   // Every other API call must come from our own page.
   if (req.headers.get("x-finux") !== "build") return err(403, "Forbidden.");
@@ -431,7 +510,30 @@ export async function handle(req: Request, rawEnv: Env, assets: Assets, deps: De
       const plan = await loadPlan(db, env, user.id, now);
       const posts = await roomPosts(db, user.id, room, plan, now, 200);
       const names = await nameMap(db, posts.map((p) => p.owner));
-      return json(200, { posts: posts.map((p) => ({ ...p, ownerName: names.get(p.owner) ?? null })) });
+      const atts = await attachmentsFor(db, user.id, room, posts.filter((p) => p.kind === "question").map((p) => p.request_id ?? ""), false);
+      return json(200, {
+        posts: posts.map((p) => ({ ...p, ownerName: names.get(p.owner) ?? null })),
+        attachments: atts.map(({ id, owner, request_id, name, mime, kind, size }) => ({ id, owner, request_id, name, mime, kind, size })),
+      });
+    }
+
+    if (req.method === "POST" && path === "/api/import/github") {
+      const { url: u } = await body<{ url: string }>(req);
+      const raw = githubRawUrl(str(u, 500));
+      if (!raw) return err(400, "Paste a link to a file on GitHub, like github.com/owner/repo/blob/main/src/app.ts.");
+      try {
+        const ctl = new AbortController();
+        const timer = setTimeout(() => ctl.abort(), 15_000);
+        const res = await (deps.fetchImpl ?? fetch)(raw, { signal: ctl.signal, redirect: "error" }).finally(() => clearTimeout(timer));
+        if (res.status === 404) return err(404, "GitHub couldn't find that file. Private repos aren't supported yet.");
+        if (!res.ok) return err(502, `GitHub answered HTTP ${res.status}.`);
+        const text = await res.text();
+        if (text.length > MAX_TEXT_FILE) return err(400, `That file is longer than ${MAX_TEXT_FILE.toLocaleString()} characters.`);
+        if (text.includes("\u0000")) return err(400, "That's a binary file. Import text or code files.");
+        return json(200, { name: cleanName(raw.split("/").pop()), text, source: raw });
+      } catch {
+        return err(502, "Couldn't reach GitHub. Try again.");
+      }
     }
 
     if (req.method === "POST" && path === "/api/paste") {
@@ -575,4 +677,42 @@ export async function handle(req: Request, rawEnv: Env, assets: Assets, deps: De
     console.error("request failed", path, e?.message);
     return err(500, "Server error. Try again.");
   }
+}
+
+// ---------- files ----------
+async function serveFile(req: Request, env: Env, db: D1Like, id: number, now: number): Promise<Response> {
+  const user = await currentUser(req, db, now);
+  if (!user || !(await siteAccess(db, env, user.id))) return new Response("Sign in first.", { status: 401, headers: SECURITY_HEADERS });
+  const a = await db.prepare(`SELECT owner, room, name, mime, kind, data FROM attachments WHERE id=?`).bind(id)
+    .first<{ owner: string; room: string; name: string; mime: string; kind: string; data: string }>();
+  const allowed = a && (a.room === "private" ? a.owner === user.id : (await roomAccess(db, user.id, a.room)) !== "none");
+  if (!a || !allowed) return new Response("Not found", { status: 404, headers: SECURITY_HEADERS });
+  const headers = {
+    ...SECURITY_HEADERS,
+    "cache-control": "private, max-age=3600",
+    "content-security-policy": "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox",
+    "content-disposition": `inline; filename*=UTF-8''${encodeURIComponent(a.name)}`,
+  };
+  if (a.kind === "image") {
+    const bytes = Uint8Array.from(atob(a.data), (c) => c.charCodeAt(0));
+    return new Response(bytes, { headers: { ...headers, "content-type": a.mime } });
+  }
+  return new Response(a.data, { headers: { ...headers, "content-type": "text/plain; charset=utf-8" } });
+}
+
+/** github.com/o/r/blob/ref/path or raw.githubusercontent.com/o/r/ref/path → raw URL; anything else → null. */
+export function githubRawUrl(input: string): string | null {
+  let u: URL;
+  try { u = new URL(input.startsWith("http") ? input : `https://${input}`); } catch { return null; }
+  if (u.protocol !== "https:" || u.username || u.password || u.port) return null;
+  const seg = u.pathname.split("/").filter(Boolean);
+  const okPart = (x: string | undefined) => !!x && /^[A-Za-z0-9._-]{1,100}$/.test(x) && x !== "." && x !== "..";
+  const okPath = (xs: string[]) => xs.length > 0 && xs.every((x) => /^[A-Za-z0-9._@+%-]{1,200}$/.test(x) && x !== "." && x !== "..");
+  if (u.hostname === "github.com" && seg[2] === "blob" && okPart(seg[0]) && okPart(seg[1]) && okPart(seg[3]) && okPath(seg.slice(4))) {
+    return `https://raw.githubusercontent.com/${seg[0]}/${seg[1]}/${seg[3]}/${seg.slice(4).join("/")}`;
+  }
+  if (u.hostname === "raw.githubusercontent.com" && okPart(seg[0]) && okPart(seg[1]) && okPart(seg[2]) && okPath(seg.slice(3))) {
+    return `https://raw.githubusercontent.com/${seg.slice(0, 3).join("/")}/${seg.slice(3).join("/")}`;
+  }
+  return null;
 }

@@ -30,11 +30,19 @@ Each model call runs `siteAccess → roomAccess → resolvePlan → checkAsk →
 
 Payments: **Stripe only** (card subscriptions + customer portal). BTCPay code in `lib/payments.ts` is switched off in `src/app.ts` (`stripeOnly`) regardless of configuration.
 
+## Files and GitHub
+
+- **Attach** text and code files (up to 200,000 characters each) and screenshots (PNG, JPEG or WebP, shrunk on the device to under 1 MB), up to 6 files per question. You can drag them in, paste them, or pick them.
+- Text files go to every model inside the question and stay in the conversation's context. Images go to every model with the question they were attached to; later turns see only `[Image attached earlier: name]`.
+- **GitHub:** paste a link to a file in a public repo, and its text is attached the same way.
+- Files are stored in D1 (`attachments`) and served at `/api/file/:id`, only to people who can see the room.
+- PDFs aren't supported yet.
+
 ## Configuration (Worker settings)
 
 | Name | Kind | Notes |
 |---|---|---|
-| `DB` | D1 binding | migrations in `db/` (0001, 0002, 0003, applied in order) |
+| `DB` | D1 binding | migrations in `db/` (0001–0004, applied in order) |
 | `FINUX_VAULT` | secret | 32-byte hex; encrypts saved API keys. Never regenerate it. |
 | `OWNER_USER_IDS` | var | comma-separated `fk_…` account IDs |
 | `MODEL_PRICES` | var | JSON, cents per million tokens: `{"openai:<model>":[in,out]}` |
@@ -48,7 +56,7 @@ Stripe webhook: `POST /api/billing/webhook/stripe` (events `customer.subscriptio
 
 ```
 npm install
-npm test        # 44 tests: 26 freemium modules + fOTR + the Worker's routes against SQLite
+npm test        # 49 tests: freemium modules, fOTR, and the Worker's routes against SQLite
 npm run typecheck
 npm run build   # dist/worker.js
 ```

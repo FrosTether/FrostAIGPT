@@ -93,7 +93,9 @@ let room = "private";
 const modelChoice: Partial<Record<ProviderId, string>> = JSON.parse(localStorage.getItem("fz_models") ?? "{}");
 const enabled: Partial<Record<ProviderId, boolean>> = JSON.parse(localStorage.getItem("fz_enabled") ?? '{"openai":true,"anthropic":true}');
 const modelCache: Partial<Record<ProviderId, string[]>> = {};
-let lastAsk: { prompt: string; requestId: string; providers: { id: ProviderId; model: string }[]; crossReview: boolean } | null = null;
+interface Att { name: string; mime: string; data: string; kind: "text" | "image"; size: number; preview?: string }
+let lastAsk: { prompt: string; requestId: string; providers: { id: ProviderId; model: string }[]; crossReview: boolean; attachments: Att[] } | null = null;
+let pending: Att[] = [];
 
 // ---------- auth views ----------
 function inviteFromHash(): string {
@@ -300,64 +302,242 @@ function providerPanel(p: (typeof PROVIDERS)[number]): HTMLElement {
   return h("div", { className: "prov", style: `--c:${p.color}` }, h("header", {}, h("label", {}, box, p.label), h("small", { className: "ok" }, "key ✓")), sel, note);
 }
 
-function renderText(text: string): Node[] {
-  // Plain text with fenced code blocks; never interpreted as HTML.
+// ---------- safe rich text ----------
+// Answers are rendered with DOM nodes only, never innerHTML: fenced code, headings,
+// lists, **bold**, `code` and http(s) links.
+function inline(text: string): Node[] {
   const out: Node[] = [];
-  const parts = text.split(/```[^\n]*\n?/);
-  parts.forEach((part, i) => {
+  const re = /(`[^`\n]+`|\*\*[^*\n]+\*\*|https?:\/\/[^\s<>()"']+[^\s<>()"'.,;:!?])/g;
+  let last = 0;
+  for (const m of text.matchAll(re)) {
+    if (m.index! > last) out.push(document.createTextNode(text.slice(last, m.index)));
+    const t = m[0];
+    if (t.startsWith("`")) out.push(h("code", { className: "ic" }, t.slice(1, -1)));
+    else if (t.startsWith("**")) out.push(h("strong", {}, t.slice(2, -2)));
+    else out.push(h("a", { href: t, target: "_blank", rel: "noopener noreferrer" }, t));
+    last = m.index! + t.length;
+  }
+  if (last < text.length) out.push(document.createTextNode(text.slice(last)));
+  return out;
+}
+
+function renderProse(block: string): Node[] {
+  const out: Node[] = [];
+  let list: HTMLElement | null = null;
+  let para: string[] = [];
+  const flush = () => { if (para.length) { out.push(h("p", {}, ...inline(para.join("\n")))); para = []; } };
+  for (const line of block.split("\n")) {
+    const head = line.match(/^(#{1,4})\s+(.*)$/);
+    const item = line.match(/^\s*(?:[-*•]|\d+[.)])\s+(.*)$/);
+    if (head) { flush(); list = null; out.push(h(head[1].length <= 2 ? "h3" : "h4", {}, ...inline(head[2]))); }
+    else if (item) {
+      flush();
+      if (!list) { list = h(/^\s*\d/.test(line) ? "ol" : "ul"); out.push(list); }
+      list.append(h("li", {}, ...inline(item[1])));
+    } else if (!line.trim()) { flush(); list = null; }
+    else { list = null; para.push(line); }
+  }
+  flush();
+  return out;
+}
+
+function renderText(text: string): Node[] {
+  const out: Node[] = [];
+  text.split(/```[^\n]*\n?/).forEach((part, i) => {
     if (!part) return;
-    out.push(i % 2 ? h("pre", {}, h("code", {}, part.replace(/\n$/, ""))) : h("div", { className: "txt" }, part));
+    if (i % 2) {
+      const code = part.replace(/\n$/, "");
+      const copy = h("button", { className: "ghost tiny", type: "button" }, "Copy");
+      copy.onclick = () => copyText(code);
+      out.push(h("div", { className: "code" }, copy, h("pre", {}, h("code", {}, code))));
+    } else out.push(h("div", { className: "txt" }, ...renderProse(part)));
   });
   return out;
 }
 
+function copyText(t: string) {
+  navigator.clipboard.writeText(t).then(() => toast("Copied."), () => toast("Couldn't copy.", true));
+}
+
+// ---------- attachments ----------
+const TEXT_EXT = /\.(txt|md|markdown|json|jsonc|ya?ml|toml|ini|cfg|conf|env\.example|csv|tsv|log|xml|html?|css|scss|less|js|mjs|cjs|jsx|ts|tsx|vue|svelte|py|rb|go|rs|java|kt|kts|swift|c|h|cc|cpp|hpp|cs|php|sh|bash|zsh|fish|ps1|sql|graphql|proto|lua|r|dart|scala|ex|exs|erl|hs|ml|nim|zig|sol|tf|gradle|dockerfile|makefile|gitignore|lock)$/i;
+const MAX_FILES = 6, MAX_IMAGES = 4, MAX_TEXT = 200_000, MAX_IMG_BYTES = 1_000_000;
+
+function isText(f: File) { return f.type.startsWith("text/") || /json|xml|yaml|javascript|typescript|x-sh|sql/.test(f.type) || TEXT_EXT.test(f.name) || /^(Dockerfile|Makefile|README|LICENSE)$/i.test(f.name); }
+
+function b64FromBuffer(buf: ArrayBuffer): string {
+  const bytes = new Uint8Array(buf);
+  let s = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+
+/** Shrinks big photos on the device so they fit the 1 MB limit and upload quickly. */
+async function prepareImage(f: File): Promise<Att> {
+  const ok = ["image/png", "image/jpeg", "image/webp"];
+  if (ok.includes(f.type) && f.size <= MAX_IMG_BYTES) {
+    const data = b64FromBuffer(await f.arrayBuffer());
+    return { name: f.name || "image", mime: f.type, data, kind: "image", size: f.size, preview: `data:${f.type};base64,${data}` };
+  }
+  const bmp = await createImageBitmap(f);
+  for (const max of [1600, 1200, 900]) {
+    const scale = Math.min(1, max / Math.max(bmp.width, bmp.height));
+    const c = document.createElement("canvas");
+    c.width = Math.round(bmp.width * scale); c.height = Math.round(bmp.height * scale);
+    c.getContext("2d")!.drawImage(bmp, 0, 0, c.width, c.height);
+    const blob: Blob = await new Promise((r) => c.toBlob((b) => r(b!), "image/jpeg", 0.85));
+    if (blob.size <= MAX_IMG_BYTES) {
+      const data = b64FromBuffer(await blob.arrayBuffer());
+      return { name: (f.name || "image").replace(/\.\w+$/, "") + ".jpg", mime: "image/jpeg", data, kind: "image", size: blob.size, preview: `data:image/jpeg;base64,${data}` };
+    }
+  }
+  throw new Error(`${f.name} is too big even after shrinking.`);
+}
+
+async function addFiles(files: FileList | File[]) {
+  for (const f of Array.from(files)) {
+    try {
+      if (pending.length >= MAX_FILES) { toast(`Up to ${MAX_FILES} files per question.`, true); break; }
+      if (f.type.startsWith("image/")) {
+        if (pending.filter((a) => a.kind === "image").length >= MAX_IMAGES) { toast(`Up to ${MAX_IMAGES} images per question.`, true); continue; }
+        pending.push(await prepareImage(f));
+      } else if (isText(f)) {
+        const text = await f.text();
+        if (text.includes("\u0000")) { toast(`${f.name} looks like a binary file.`, true); continue; }
+        if (text.length > MAX_TEXT) { toast(`${f.name} is too long (max ${MAX_TEXT.toLocaleString()} characters).`, true); continue; }
+        pending.push({ name: f.name, mime: "text/plain", data: text, kind: "text", size: f.size });
+      } else toast(`${f.name}: attach text, code or images (PNG, JPEG, WebP). PDFs aren't supported yet.`, true);
+    } catch (e: any) { toast(e.message ?? `Couldn't read ${f.name}.`, true); }
+  }
+  renderChips();
+}
+
+function renderChips() {
+  const box = document.getElementById("chips");
+  if (!box) return;
+  box.replaceChildren(...pending.map((a, i) => {
+    const x = h("button", { className: "x", type: "button", "aria-label": `Remove ${a.name}` }, "×");
+    x.onclick = () => { pending.splice(i, 1); renderChips(); };
+    return h("span", { className: "chip" }, a.preview ? h("img", { src: a.preview, alt: "" }) : h("span", { className: "ext" }, (a.name.split(".").pop() ?? "txt").slice(0, 4)), h("span", { className: "nm" }, a.name), x);
+  }));
+  box.hidden = !pending.length;
+}
+
+function githubModal() {
+  const url = h("input", { type: "url", placeholder: "https://github.com/owner/repo/blob/main/path/file.ts", autocomplete: "off" });
+  const go = h("button", { className: "primary" }, "Attach file");
+  go.onclick = async () => {
+    go.disabled = true;
+    try {
+      const r = await api<{ name: string; text: string }>("/api/import/github", { body: { url: url.value.trim() } });
+      if (pending.length >= MAX_FILES) throw new Error(`Up to ${MAX_FILES} files per question.`);
+      pending.push({ name: r.name, mime: "text/plain", data: r.text, kind: "text", size: r.text.length });
+      renderChips(); closeModal(); toast(`Attached ${r.name}.`);
+    } catch (e: any) { toast(e.message, true); } finally { go.disabled = false; }
+  };
+  modal(h("h2", {}, "Attach from GitHub"), h("p", { className: "small muted" }, "Paste a link to a file in a public GitHub repo. Its text is attached to your next question for every model."), url, h("div", { style: "margin-top:10px" }, go));
+}
+
+function modelSummary(): string {
+  const on = PROVIDERS.filter((p) => enabled[p.id]).map((p) => p.label);
+  return on.length ? on.join(" · ") : "none picked";
+}
+
 function workspace() {
   const panels = h("div", { className: "providers" }, ...PROVIDERS.map(providerPanel));
+  const summary = h("span", { className: "muted" }, modelSummary());
+  panels.addEventListener("change", () => (summary.textContent = modelSummary()));
+  const picker = h("details", { className: "picker", open: localStorage.getItem("fz_picker_closed") ? false : innerWidth > 700 },
+    h("summary", {}, h("b", {}, "Models "), summary), panels);
+  picker.addEventListener("toggle", () => (picker.open ? localStorage.removeItem("fz_picker_closed") : localStorage.setItem("fz_picker_closed", "1")));
   const cross = h("input", { type: "checkbox", disabled: !me!.plan.crossReview });
-  const prompt = h("textarea", { placeholder: "Ask your AI team an engineering question…", maxLength: 20000 });
+  const prompt = h("textarea", { placeholder: "Ask your AI team an engineering question…", maxLength: 20000, rows: 2 });
   const askBtn = h("button", { className: "primary" }, "Ask");
-  const pasteBtn = h("button", { className: "ghost" }, "Paste an answer");
+  const fileIn = h("input", { type: "file", multiple: true, hidden: true, accept: "image/png,image/jpeg,image/webp,image/*,text/*,.md,.json,.yml,.yaml,.toml,.ts,.tsx,.js,.py,.rs,.go,.java,.kt,.c,.h,.cpp,.cs,.sh,.sql,.html,.css,.log,.csv" });
+  const attachBtn = h("button", { className: "ghost", type: "button", title: "Attach files or images", "aria-label": "Attach files" }, "📎 Attach");
+  const ghBtn = h("button", { className: "ghost", type: "button", title: "Attach a file from GitHub" }, "GitHub");
+  const pasteBtn = h("button", { className: "ghost", type: "button", title: "Paste an answer from another AI" }, "Paste");
+  const chips = h("div", { id: "chips", className: "chips", hidden: true });
   const usage = h("div", { className: "small muted" });
   const u = me!.usage;
-  if (me!.owner) usage.textContent = "Owner: no limits. Server keys pay for models that have them.";
+  if (me!.owner) usage.textContent = "Owner: no limits. Your saved keys pay for your calls.";
   else if (me!.plan.id === "pro" && u.sponsoredLimitCents) {
     usage.append(`Included usage: ${money(u.sponsoredSpentCents)} of ${money(u.sponsoredLimitCents)} this month`,
       h("div", { className: "meter" }, h("i", { style: `width:${Math.min(100, (u.sponsoredSpentCents / u.sponsoredLimitCents) * 100)}%` })));
-  } else usage.textContent = `Free plan: ${me!.plan.maxProvidersPerAsk} models per question with your own keys. ${u.asksLastHour}/${me!.plan.asksPerHour} questions this hour.`;
+  } else usage.textContent = `Free: ${me!.plan.maxProvidersPerAsk} models per question with your own keys · ${u.asksLastHour}/${me!.plan.asksPerHour} this hour`;
+
+  const grow = () => { prompt.style.height = "auto"; prompt.style.height = Math.min(prompt.scrollHeight, innerHeight * 0.4) + "px"; };
+  prompt.addEventListener("input", grow);
+  prompt.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); askBtn.click(); } });
+  prompt.addEventListener("paste", (e) => {
+    const files = [...(e.clipboardData?.files ?? [])];
+    if (files.length) { e.preventDefault(); addFiles(files); }
+  });
+  attachBtn.onclick = () => fileIn.click();
+  fileIn.onchange = () => { if (fileIn.files) addFiles(fileIn.files); fileIn.value = ""; };
+  ghBtn.onclick = githubModal;
+  pasteBtn.onclick = () => pasteModal();
 
   askBtn.onclick = async () => {
     const text = prompt.value.trim();
-    if (!text) return;
+    if (!text) return toast(pending.length ? "Add a question to go with your files." : "Type a question first.", true);
     const providers = PROVIDERS.filter((p) => enabled[p.id]).map((p) => ({ id: p.id, model: (modelChoice[p.id] ?? "").trim() }));
-    if (!providers.length) return toast("Pick at least one model.", true);
-    if (providers.some((p) => !p.model)) return toast("Choose a model for each provider you ticked.", true);
+    if (!providers.length) { picker.open = true; return toast("Pick at least one model.", true); }
+    if (providers.some((p) => !p.model)) { picker.open = true; return toast("Choose a model for each provider you ticked.", true); }
     // One request ID per question; reused if the same question is sent again.
-    if (!lastAsk || lastAsk.prompt !== text || JSON.stringify(lastAsk.providers) !== JSON.stringify(providers)) {
-      lastAsk = { prompt: text, requestId: crypto.randomUUID(), providers, crossReview: cross.checked };
+    const sig = JSON.stringify([text, providers, pending.map((a) => [a.name, a.size])]);
+    if (!lastAsk || (lastAsk as any).sig !== sig) {
+      lastAsk = { prompt: text, requestId: crypto.randomUUID(), providers, crossReview: cross.checked, attachments: [...pending] };
+      (lastAsk as any).sig = sig;
     }
-    await runAsk(lastAsk, askBtn, () => { prompt.value = ""; });
+    await runAsk(lastAsk, askBtn, () => { prompt.value = ""; grow(); pending = []; renderChips(); });
   };
-  pasteBtn.onclick = () => pasteModal();
+
+  const composer = h("section", { className: "composer" }, h("div", { className: "card" },
+    chips, prompt,
+    h("div", { className: "row tools" }, h("div", { className: "left" }, attachBtn, ghBtn, pasteBtn), h("div", { className: "right" }, askBtn)),
+    usage,
+    h("div", { className: "small muted hint" }, "Ctrl/⌘ + Enter to send · drop or paste files and screenshots")));
+  composer.addEventListener("dragover", (e) => { e.preventDefault(); composer.classList.add("drop"); });
+  composer.addEventListener("dragleave", () => composer.classList.remove("drop"));
+  composer.addEventListener("drop", (e) => { e.preventDefault(); composer.classList.remove("drop"); if (e.dataTransfer?.files.length) addFiles(e.dataTransfer.files); });
+
   $("view").replaceChildren(
-    h("section", { className: "card" }, panels,
+    h("section", { className: "card" }, picker,
       h("label", { className: "check" }, cross, h("span", {}, "Cross-review: each model checks the others' answers", me!.plan.crossReview ? "" : " (Pro)"))),
     h("div", { id: "feed", className: "feed" }),
-    h("section", { className: "composer" }, h("div", { className: "card" }, prompt, h("div", { className: "row", style: "margin-top:10px" }, usage, h("div", { style: "flex:0 0 auto;display:flex;gap:8px" }, pasteBtn, askBtn)))),
+    composer, fileIn,
   );
+  renderChips();
   loadFeed();
+}
+
+function thinkingGroup(a: NonNullable<typeof lastAsk>): HTMLElement {
+  return h("div", { id: "thinking" },
+    h("div", { className: "q" }, h("span", { className: "who" }, "You"), a.prompt,
+      a.attachments.length ? h("div", { className: "atts" }, ...a.attachments.map((f) => h("span", { className: "chip" }, f.name))) : null),
+    h("div", { className: "answers", style: "margin-top:8px" }, ...a.providers.map((p) => {
+      const pr = PROVIDERS.find((x) => x.id === p.id)!;
+      return h("article", { className: "a thinking", style: `--c:${pr.color}` }, h("div", { className: "who" }, h("span", {}, pr.label), h("small", {}, p.model)), h("div", { className: "dots" }, h("i"), h("i"), h("i")));
+    })));
 }
 
 async function runAsk(a: NonNullable<typeof lastAsk>, btn: HTMLButtonElement | null, done: () => void, retry = false) {
   if (btn) { btn.disabled = true; btn.textContent = "Thinking…"; }
+  const feed = $("feed");
+  if (feed && !retry) { feed.querySelector(".empty")?.remove(); feed.append(thinkingGroup(a)); feed.lastElementChild?.scrollIntoView({ block: "end", behavior: "smooth" }); }
   try {
-    const r = await api<{ results: any[]; reviews: any[] }>("/api/ask", { body: { room, prompt: a.prompt, requestId: a.requestId, providers: a.providers, crossReview: a.crossReview, retry } });
+    const r = await api<{ results: any[]; reviews: any[] }>("/api/ask", {
+      body: { room, prompt: a.prompt, requestId: a.requestId, providers: a.providers, crossReview: a.crossReview, retry, attachments: a.attachments.map(({ name, mime, data }) => ({ name, mime, data })) },
+    });
     done();
     const failed = [...r.results, ...r.reviews].filter((x) => !x.ok);
-    if (failed.length) toast(failed.map((f) => f.message).join(" · "), true);
+    if (failed.length) toast(`${failed.length} model${failed.length > 1 ? "s" : ""} couldn't answer. Details are in the conversation.`, true);
     await loadFeed(r.results.filter((x) => !x.ok), a);
     me = await api<Me>("/api/me");
     renderNav();
   } catch (e: any) {
+    document.getElementById("thinking")?.remove();
     toast(e.message, true);
     if (e.code === "upgrade_required") planModal();
   } finally {
@@ -365,11 +545,19 @@ async function runAsk(a: NonNullable<typeof lastAsk>, btn: HTMLButtonElement | n
   }
 }
 
+function attachmentView(list: any[]): HTMLElement | null {
+  if (!list.length) return null;
+  return h("div", { className: "atts" }, ...list.map((f) =>
+    f.kind === "image"
+      ? h("a", { href: `/api/file/${f.id}`, target: "_blank", rel: "noopener", className: "thumb", title: f.name }, h("img", { src: `/api/file/${f.id}`, alt: f.name, loading: "lazy" }))
+      : h("a", { href: `/api/file/${f.id}`, target: "_blank", rel: "noopener", className: "chip" }, h("span", { className: "ext" }, (f.name.split(".").pop() ?? "txt").slice(0, 4)), h("span", { className: "nm" }, f.name))));
+}
+
 async function loadFeed(failures: any[] = [], ask: typeof lastAsk = null) {
   const feed = $("feed");
   if (!feed) return;
-  let posts: any[];
-  try { ({ posts } = await api<{ posts: any[] }>(`/api/posts?room=${encodeURIComponent(room)}`)); }
+  let posts: any[], attachments: any[];
+  try { ({ posts, attachments = [] } = await api<{ posts: any[]; attachments: any[] }>(`/api/posts?room=${encodeURIComponent(room)}`)); }
   catch (e: any) { feed.replaceChildren(h("p", { className: "bad" }, e.message)); return; }
   const groups: { q?: any; answers: any[] }[] = [];
   for (const p of posts) {
@@ -377,20 +565,26 @@ async function loadFeed(failures: any[] = [], ask: typeof lastAsk = null) {
     else if (p.request_id && groups[groups.length - 1].q?.request_id !== p.request_id && p.kind !== "paste") groups.push({ answers: [p] });
     else groups[groups.length - 1].answers.push(p);
   }
-  if (!groups.length) feed.replaceChildren(h("p", { className: "muted", style: "text-align:center" }, "No questions yet. Ask your first one below."));
+  if (!groups.length) feed.replaceChildren(h("p", { className: "muted empty", style: "text-align:center" }, "No questions yet. Ask your first one below. You can attach code, text files and screenshots."));
   else feed.replaceChildren(...groups.map((g) => {
     const last = ask && g.q?.request_id === ask.requestId;
-    const answerEls = g.answers.map((a) => h("article", { className: "a" + (a.kind === "review" ? " review" : ""), style: `--c:${LABEL_COLOR[a.author] ?? "var(--cyan)"}` },
-      h("div", { className: "who" }, h("span", {}, a.kind === "review" ? `${a.author} review` : a.author), h("small", {}, a.model ?? new Date(a.sent).toLocaleString())),
-      ...renderText(a.body)));
+    const answerEls = g.answers.map((a) => {
+      const copy = h("button", { className: "ghost tiny", type: "button", title: "Copy answer" }, "Copy");
+      copy.onclick = () => copyText(a.body);
+      return h("article", { className: "a" + (a.kind === "review" ? " review" : ""), style: `--c:${LABEL_COLOR[a.author] ?? "var(--cyan)"}` },
+        h("div", { className: "who" }, h("span", {}, a.kind === "review" ? `${a.author} review` : a.author), h("small", {}, a.model ?? new Date(a.sent).toLocaleString())),
+        ...renderText(a.body),
+        h("div", { className: "actions" }, copy));
+    });
     if (last) for (const f of failures) {
       const retry = h("button", { className: "danger", style: "margin-top:8px" }, "Retry");
       retry.onclick = () => runAsk({ ...ask!, providers: ask!.providers.filter((p) => p.id === f.provider), crossReview: false }, retry, () => {}, true);
       const label = PROVIDERS.find((p) => p.id === f.provider)?.label ?? f.provider;
-      answerEls.push(h("article", { className: "a fail" }, h("div", { className: "who" }, h("span", {}, `${label} failed`)), h("div", { className: "txt" }, f.message), retry));
+      answerEls.push(h("article", { className: "a fail" }, h("div", { className: "who" }, h("span", {}, `${label} couldn't answer`)), h("div", { className: "txt" }, h("p", {}, ...inline(f.message))), retry));
     }
+    const files = g.q ? attachments.filter((f) => f.request_id === g.q.request_id && f.owner === g.q.owner) : [];
     return h("div", {},
-      g.q ? h("div", { className: "q" }, h("span", { className: "who" }, g.q.ownerName ?? "You"), g.q.body) : null,
+      g.q ? h("div", { className: "q" }, h("span", { className: "who" }, g.q.ownerName ?? "You"), g.q.body, attachmentView(files)) : null,
       answerEls.length ? h("div", { className: "answers", style: "margin-top:8px" }, ...answerEls) : null);
   }));
   feed.lastElementChild?.scrollIntoView({ block: "end" });
