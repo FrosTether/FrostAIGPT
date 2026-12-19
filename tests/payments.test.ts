@@ -165,3 +165,18 @@ test("processors stay off until configured; portal explains prepaid crypto", asy
   const p = await handleBilling(new Request("https://x/api/billing/portal", { method: "POST" }), ENV, db, "alice");
   assert.equal(p.status, 400);
 });
+
+test("Stripe checkout: an active Pro user can't subscribe twice; a returning customer is reused", async () => {
+  const { db, raw } = d1();
+  let seen: any = null;
+  const f = (async (url: string, init: any) => { seen = { url, init }; return new Response(JSON.stringify({ url: "https://checkout.stripe.com/s" })); }) as any;
+  const now = Date.now();
+  raw.prepare(`INSERT INTO subscriptions (user_id, plan, status, current_period_end, provider, customer_ref, last_event_at, updated) VALUES ('alice','pro','active',?,'stripe','cus_9',0,0)`).run(now + 86_400_000);
+  const dup = await handleBilling(new Request("https://x/api/billing/checkout", { method: "POST", body: '{"processor":"stripe"}' }), ENV, db, "alice", f);
+  assert.equal(dup.status, 409);
+  assert.equal(seen, null);
+  raw.prepare(`UPDATE subscriptions SET status='canceled' WHERE user_id='alice'`).run();
+  const again = await handleBilling(new Request("https://x/api/billing/checkout", { method: "POST", body: '{"processor":"stripe"}' }), ENV, db, "alice", f);
+  assert.equal(again.status, 200);
+  assert.equal(new URLSearchParams((seen as any).init.body).get("customer"), "cus_9");
+});

@@ -8,7 +8,7 @@
 // The owner never pays and can't be downgraded by a webhook.
 
 import type { D1Like } from "./billing.ts";
-import { PLANS, ownerIds } from "./plans.ts";
+import { PLANS, ownerIds, resolvePlan } from "./plans.ts";
 
 export type ProcessorId = "stripe" | "btcpay";
 
@@ -223,9 +223,20 @@ export async function handleBilling(req: Request, env: PayEnv, db: D1Like, userI
   if (req.method === "POST" && path === "/checkout") {
     const { processor } = (await req.json().catch(() => ({}))) as { processor?: ProcessorId };
     if (!processor || !procs.includes(processor)) return reply(400, { error: "Payment method not available." });
+    const current = await db
+      .prepare(`SELECT plan, status, current_period_end, provider, customer_ref FROM subscriptions WHERE user_id=?`)
+      .bind(userId)
+      .first<{ plan: string; status: string; current_period_end: number; provider: string; customer_ref: string | null }>();
+    // A second checkout would start a second subscription and charge twice.
+    if (current && resolvePlan(userId, env, { plan: current.plan, status: current.status, currentPeriodEnd: current.current_period_end } as any).id === "pro") {
+      return reply(409, { error: "You're already on Pro. Use Manage plan to change or cancel it." });
+    }
     try {
       if (processor === "stripe") {
+        // Reuse the Stripe customer from an earlier subscription so their history and card stay in one place.
+        const who: Record<string, string> = current?.provider === "stripe" && current.customer_ref ? { customer: current.customer_ref } : {};
         const s = await stripePost(env, "checkout/sessions", {
+          ...who,
           mode: "subscription",
           "line_items[0][price]": env.STRIPE_PRICE_PRO!,
           "line_items[0][quantity]": "1",

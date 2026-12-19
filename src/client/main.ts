@@ -730,7 +730,17 @@ async function boot() {
   await loadRooms();
   workspace();
   const billing = new URLSearchParams(location.search).get("billing");
-  if (billing === "success") { toast("Thanks! Your Pro plan starts as soon as Stripe confirms the payment."); history.replaceState(null, "", "/"); }
+  if (billing === "success") {
+    history.replaceState(null, "", "/");
+    toast("Thanks! Waiting for Stripe to confirm the payment…");
+    // The webhook usually lands within seconds; check for up to a minute.
+    for (let i = 0; i < 20 && me.plan.id !== "pro"; i++) {
+      await new Promise((r) => setTimeout(r, 3000));
+      try { me = await api<Me>("/api/me"); } catch { /* keep waiting */ }
+    }
+    if (me.plan.id === "pro") { renderNav(); workspace(); toast("You're on Pro now."); }
+    else toast("Payment received. Pro will switch on as soon as Stripe confirms it; refresh in a minute.");
+  }
 }
 
 $("btn-settings").onclick = settingsModal;
