@@ -191,3 +191,19 @@ em.admin{font-style:normal;font-size:10.5px;font-weight:700;letter-spacing:.5px;
 h3.sub{font-size:14px;color:var(--muted);font-weight:600;margin:14px 0 6px}
 .models.chain .prov header input[type=checkbox]{display:none}
 .answer.final{border:1px solid transparent;border-radius:18px;padding:12px 14px;background:linear-gradient(var(--panel),var(--panel)) padding-box,var(--grad) border-box}
+
+/* admins + live voice conference */
+.admin-toggle{font-size:10.5px;font-weight:700;letter-spacing:.5px;text-transform:uppercase;padding:1px 8px;border-radius:999px;background:transparent;border:1px dashed var(--line2);color:var(--muted);line-height:1.6}
+.admin-toggle.on{background:var(--grad);border:1px solid transparent;color:#fff}
+.models.chain .admin-toggle{display:none}
+.voice-stage{display:flex;flex-direction:column;align-items:center;gap:10px;padding:18px 0 8px;text-align:center}
+.voice-mic{width:96px;height:96px;border-radius:50%;border:0;background:var(--grad);display:grid;place-items:center;box-shadow:0 8px 30px rgba(124,120,255,.35)}
+.voice-mic svg{width:40px;height:40px;fill:none;stroke:#fff;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.voice-mic[data-state=listening]{animation:ring 1.4s infinite}
+.voice-mic[data-state=thinking]{opacity:.7}
+.voice-mic[data-state=speaking]{filter:saturate(1.4)}
+@keyframes ring{0%{box-shadow:0 0 0 0 rgba(155,114,203,.6)}100%{box-shadow:0 0 0 22px rgba(155,114,203,0)}}
+.voice-status{font-weight:600;margin:0}
+.voice-heard{min-height:1.5em;margin:0;max-width:100%}
+@media (prefers-reduced-motion:reduce){.voice-mic[data-state=listening]{animation:none;outline:3px solid #9b72cb}}
+.prov .note a{color:var(--ice)}

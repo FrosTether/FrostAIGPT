@@ -310,6 +310,13 @@ test("pass-off chain: a failed step is skipped and the chain carries on", async 
   } finally { globalThis.__failOpenAI = false; }
 });
 
+test("any model can be an admin: the person's pick gives the final word", async () => {
+  const s = await setup({ META_API_KEY: "owner-meta-key" } as any);
+  const r = await s.ob.req("/api/ask", { body: { room: "private", prompt: "q", requestId: uuid(), crossReview: true, admins: ["meta", "bogus"],
+    providers: [{ id: "openai", model: "m1" }, { id: "anthropic", model: "m1" }, { id: "meta", model: "m1" }] } });
+  assert.deepEqual(r.json.reviews.map((x: any) => x.provider), ["meta"]);
+});
+
 test("review falls back to every model when no admin answered", async () => {
   const s = await setup({ META_API_KEY: "owner-meta-key", XAI_API_KEY: "owner-xai-key" } as any);
   const r = await s.ob.req("/api/ask", { body: { room: "private", prompt: "q", requestId: uuid(), crossReview: true, providers: [{ id: "meta", model: "m1" }, { id: "xai", model: "m1" }] } });

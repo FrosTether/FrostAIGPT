@@ -32,7 +32,7 @@ export interface Assets { html: string; js: string; css: string; sw?: string; ma
 export interface Deps { fetchImpl?: typeof fetch; now?: () => number }
 
 const PROVIDERS: ProviderId[] = ["openai", "anthropic", "xai", "gemini", "meta"];
-/** Claude and GPT lead the team: they give the final word in admin review (Jacob, Dec 19). */
+/** Default admins (Jacob, Dec 19): they give the final word in admin review. People can pick any of the five. */
 export const ADMIN_PROVIDERS: ProviderId[] = ["anthropic", "openai"];
 const SESSION_DAYS = 30;
 const CHALLENGE_MS = 120_000;
@@ -63,7 +63,7 @@ const SECURITY_HEADERS: Record<string, string> = {
   "x-content-type-options": "nosniff",
   "referrer-policy": "no-referrer",
   "x-frame-options": "DENY",
-  "permissions-policy": "camera=(), microphone=(), geolocation=()",
+  "permissions-policy": "camera=(), microphone=(self), geolocation=()",
   "strict-transport-security": "max-age=31536000",
 };
 function json(status: number, body: unknown, headers: Record<string, string> = {}): Response {
@@ -294,7 +294,7 @@ function parseAttachments(v: unknown): { ok: true; files: { name: string; mime: 
 }
 
 async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: Deps, now: number): Promise<Response> {
-  const b = await body<{ room: string; prompt: string; requestId: string; providers: (ProviderPick & { role?: string })[]; crossReview: boolean; retry: boolean; attachments: InAtt[]; mode?: string }>(req, MAX_ASK_BODY);
+  const b = await body<{ room: string; prompt: string; requestId: string; providers: (ProviderPick & { role?: string })[]; crossReview: boolean; retry: boolean; attachments: InAtt[]; mode?: string; admins?: unknown }>(req, MAX_ASK_BODY);
   const chain = b.mode === "chain";
   const room = normRoom(b.room);
   const prompt = typeof b.prompt === "string" ? b.prompt.trim() : "";
@@ -358,7 +358,9 @@ async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: D
   let reviews: ProviderOutcome[] = [];
   const answered = results.filter((r): r is Extract<ProviderOutcome, { ok: true }> => r.ok);
   if (b.crossReview && answered.length >= 2) {
-    const admins = answered.filter((a) => ADMIN_PROVIDERS.includes(a.provider));
+    // The person picks the admins (any of the five); Claude and GPT if they didn't say.
+    const picked = Array.isArray(b.admins) ? PROVIDERS.filter((id) => (b.admins as unknown[]).includes(id)) : ADMIN_PROVIDERS;
+    const admins = answered.filter((a) => picked.includes(a.provider));
     const reviewers = admins.length ? admins : answered;
     const reviewPrompt = admins.length
       ? "You are an admin of this AI team. Read the team's answers above to the latest question, point out mistakes, risks and anything missing, then give the team's final answer briefly."

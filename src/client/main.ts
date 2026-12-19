@@ -2,17 +2,32 @@
 import { createSoundKey, openSoundKey, challengeMessage, sign, b64, SoundKeyError, type Identity } from "../../lib/fotr.ts";
 
 type ProviderId = "openai" | "anthropic" | "xai" | "gemini" | "meta";
-// Claude and GPT are the team's admins: in admin review they give the final word.
-const PROVIDERS: { id: ProviderId; label: string; color: string; admin?: boolean }[] = [
-  { id: "anthropic", label: "Claude", color: "var(--anthropic)", admin: true },
-  { id: "openai", label: "GPT", color: "var(--openai)", admin: true },
+const PROVIDERS: { id: ProviderId; label: string; color: string }[] = [
+  { id: "anthropic", label: "Claude", color: "var(--anthropic)" },
+  { id: "openai", label: "GPT", color: "var(--openai)" },
   { id: "xai", label: "Grok", color: "var(--xai)" },
   { id: "gemini", label: "Gemini", color: "var(--gemini)" },
   { id: "meta", label: "Muse", color: "var(--meta)" },
 ];
 const LABEL_COLOR: Record<string, string> = Object.fromEntries(PROVIDERS.map((p) => [p.label, p.color]));
-const ADMIN_LABELS = new Set(PROVIDERS.filter((p) => p.admin).map((p) => p.label));
-const adminTag = (p: { admin?: boolean }) => (p.admin ? h("em", { className: "admin", title: "Admin: gives the final word in admin review" }, "admin") : null);
+// Admins give the final word in admin review. Claude and GPT by default; any of the five can be picked.
+let adminIds: ProviderId[] = (() => {
+  try { const v = JSON.parse(localStorage.getItem("fz_admins") ?? "null"); if (Array.isArray(v)) return v.filter((id) => PROVIDERS.some((p) => p.id === id)); } catch {}
+  return ["anthropic", "openai"];
+})();
+const isAdminLabel = (label: string) => PROVIDERS.some((p) => p.label === label && adminIds.includes(p.id));
+const adminNames = () => PROVIDERS.filter((p) => adminIds.includes(p.id)).map((p) => p.label).join(" and ") || "every model";
+function adminTag(p: { id: ProviderId }) {
+  const on = adminIds.includes(p.id);
+  const b = h("button", { type: "button", className: "admin-toggle" + (on ? " on" : ""), "aria-pressed": String(on), title: on ? "Admin: gives the final word. Tap to remove." : "Make this AI an admin" }, on ? "admin" : "+ admin");
+  b.onclick = (e) => {
+    e.preventDefault(); e.stopPropagation();
+    adminIds = on ? adminIds.filter((x) => x !== p.id) : [...adminIds, p.id];
+    localStorage.setItem("fz_admins", JSON.stringify(adminIds));
+    modelSheet();
+  };
+  return b;
+}
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, any> = {}, ...kids: (Node | string | null | false | undefined)[]): HTMLElementTagNameMap[K] {
@@ -83,7 +98,7 @@ const ROLE_IDEAS = ["Draft a plan", "Write the code", "Find bugs and fix them", 
 const saveChain = () => { localStorage.setItem("fz_chain", JSON.stringify(chainSteps)); localStorage.setItem("fz_mode", askMode); };
 const modelCache: Partial<Record<ProviderId, string[]>> = {};
 interface Att { name: string; mime: string; data: string; kind: "text" | "image"; size: number; preview?: string }
-let lastAsk: { prompt: string; requestId: string; providers: { id: ProviderId; model: string; role?: string }[]; crossReview: boolean; attachments: Att[]; mode?: "chain" } | null = null;
+let lastAsk: { prompt: string; requestId: string; providers: { id: ProviderId; model: string; role?: string }[]; crossReview: boolean; attachments: Att[]; mode?: "chain"; admins?: ProviderId[] } | null = null;
 let pending: Att[] = [];
 
 // ---------- auth views ----------
@@ -341,7 +356,7 @@ function modelSheet() {
     team ? null : chainBuilder(),
     team ? null : h("h3", { className: "sub" }, "Model versions"),
     h("div", { className: "models" + (team ? "" : " chain") }, ...PROVIDERS.map(providerPanel)),
-    team ? h("label", { className: "check" }, cross, h("span", {}, "Admin review: Claude and GPT read the team's answers and give the final word", me!.plan.crossReview ? "" : " (Pro)")) : null,
+    team ? h("label", { className: "check" }, cross, h("span", {}, `Admin review: ${adminNames()} read the team's answers and give the final word`, me!.plan.crossReview ? "" : " (Pro)")) : null,
     usage].filter(Boolean) as Node[]));
 }
 
@@ -526,7 +541,7 @@ function workspace() {
   const fileIn = h("input", { type: "file", multiple: true, hidden: true, accept: "image/png,image/jpeg,image/webp,image/*,text/*,.md,.json,.yml,.yaml,.toml,.ts,.tsx,.js,.py,.rs,.go,.java,.kt,.c,.h,.cpp,.cs,.sh,.sql,.html,.css,.log,.csv" });
   const menu = h("div", { className: "menu", hidden: true });
   const mi = (label: string, fn: () => void) => { const b = h("button", { type: "button" }, label); b.onclick = () => { menu.hidden = true; fn(); }; return b; };
-  menu.append(mi("📎  Files and photos", () => fileIn.click()), mi("🐙  File from GitHub", githubModal), mi("📋  Paste an answer from another AI", pasteModal), mi("🧊  Choose models", modelSheet));
+  menu.append(mi("📎  Files and photos", () => fileIn.click()), mi("🐙  File from GitHub", githubModal), mi("📋  Paste an answer from another AI", pasteModal), mi("🧊  Choose models", modelSheet), mi("🎙  Live voice conference", voiceConference));
   plus.onclick = (e) => { e.stopPropagation(); menu.hidden = !menu.hidden; };
   document.addEventListener("click", () => (menu.hidden = true), { once: true });
   const chips = h("div", { id: "chips", className: "chips", hidden: true });
@@ -550,7 +565,7 @@ function workspace() {
     if (!providers.length || providers.some((p) => !p.model)) { modelSheet(); return toast(providers.length ? (chain ? "Add a key and pick a model version for each step." : "Choose a model for each AI you ticked.") : "Pick at least one model.", true); }
     const sig = JSON.stringify([room, text, providers, chain, pending.map((a) => [a.name, a.size])]);
     if (!lastAsk || (lastAsk as any).sig !== sig) {
-      lastAsk = { prompt: text, requestId: crypto.randomUUID(), providers, crossReview: !chain && crossReview && me!.plan.crossReview, attachments: [...pending], ...(chain ? { mode: "chain" as const } : {}) };
+      lastAsk = { prompt: text, requestId: crypto.randomUUID(), providers, crossReview: !chain && crossReview && me!.plan.crossReview, attachments: [...pending], admins: [...adminIds], ...(chain ? { mode: "chain" as const } : {}) };
       (lastAsk as any).sig = sig;
     }
     await runAsk(lastAsk, send, () => { prompt.value = ""; grow(); pending = []; renderChips(); });
@@ -566,6 +581,7 @@ function workspace() {
     h("div", { id: "feed", className: "feed" }),
     h("section", { className: "composer" }, h("div", { className: "wrap" }, menu, box), foot), fileIn));
   (window as any).__prompt = prompt;
+  (window as any).__send = send;
   renderChips();
   loadFeed();
 }
@@ -592,6 +608,122 @@ function thinkingTurn(a: NonNullable<typeof lastAsk>): HTMLElement {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+type Spoken = { label: string; text: string; review: boolean; final: boolean };
+function emitAnswered(a: NonNullable<typeof lastAsk>, answers: Spoken[], error?: string) {
+  dispatchEvent(new CustomEvent("fz:answered", { detail: { requestId: a.requestId, answers, error } }));
+}
+
+// ---------- live voice conference ----------
+// Talk to the team: the browser turns your speech into text, the picked AIs answer
+// (side by side, admin review or a pass-off chain), and each answer is read out in
+// its own voice. Hands-free keeps the floor going round until you press Stop.
+const VOICE_PITCH: Record<string, number> = { Claude: 1, GPT: 0.9, Grok: 0.8, Gemini: 1.15, Muse: 1.25 };
+function speakable(text: string): string {
+  return text
+    .replace(/```[\s\S]*?```/g, " (code is on screen) ")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/[#*_>|~]+/g, " ")
+    .replace(/https?:\/\/\S+/g, " a link ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+function speak(label: string, text: string): Promise<void> {
+  return new Promise((resolve) => {
+    if (!("speechSynthesis" in window)) return resolve();
+    const voices = speechSynthesis.getVoices().filter((v) => v.lang.startsWith((navigator.language || "en").slice(0, 2)));
+    const idx = PROVIDERS.findIndex((p) => p.label === label);
+    const u = new SpeechSynthesisUtterance(`${label}. ${speakable(text)}`);
+    if (voices.length) u.voice = voices[Math.max(0, idx) % voices.length];
+    u.pitch = VOICE_PITCH[label] ?? 1;
+    u.rate = 1.05;
+    u.onend = () => resolve();
+    u.onerror = () => resolve();
+    speechSynthesis.speak(u);
+  });
+}
+
+function voiceConference() {
+  const SR: any = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+  if (!SR || !("speechSynthesis" in window)) {
+    return modal(h("h2", {}, "Live voice conference"), h("p", {}, "This browser can't do live speech yet. Open FrozenGPT in Chrome or Edge (Android, Windows, Mac) or Safari on a recent iPhone."));
+  }
+  let live = true;
+  let rec: any = null;
+  const status = h("p", { className: "voice-status" }, "Tap the mic and start talking.");
+  const heard = h("p", { className: "voice-heard muted" }, "");
+  const mic = h("button", { type: "button", className: "voice-mic", "aria-label": "Talk" });
+  mic.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3"/></svg>';
+  const hands = h("input", { type: "checkbox", checked: localStorage.getItem("fz_handsfree") !== "0" });
+  hands.onchange = () => localStorage.setItem("fz_handsfree", hands.checked ? "1" : "0");
+  const stop = h("button", { type: "button", className: "danger" }, "End conference");
+  const who = h("p", { className: "small muted" }, `On the call: ${modelSummary()}.`);
+
+  const setState = (s: "idle" | "listening" | "thinking" | "speaking", text: string) => { mic.dataset.state = s; status.textContent = text; };
+  const listen = () => {
+    if (!live) return;
+    speechSynthesis.cancel();
+    rec = new SR();
+    rec.lang = navigator.language || "en-US";
+    rec.interimResults = true;
+    rec.continuous = false;
+    let finalText = "";
+    rec.onresult = (e: any) => {
+      let interim = "";
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        if (e.results[i].isFinal) finalText += e.results[i][0].transcript;
+        else interim += e.results[i][0].transcript;
+      }
+      heard.textContent = (finalText + " " + interim).trim();
+    };
+    rec.onerror = (e: any) => { if (e.error === "not-allowed" || e.error === "service-not-allowed") setState("idle", "Microphone access is off. Allow the mic for this site, then tap again."); };
+    rec.onend = () => {
+      rec = null;
+      const text = finalText.trim();
+      if (!live) return;
+      if (!text) return setState("idle", "Didn't catch that. Tap the mic to talk.");
+      setState("thinking", `Asking ${modelSummary()}…`);
+      const p = (window as any).__prompt as HTMLTextAreaElement;
+      p.value = text;
+      p.dispatchEvent(new Event("input"));
+      ((window as any).__send as HTMLButtonElement).click();
+    };
+    setState("listening", "Listening…");
+    heard.textContent = "";
+    rec.start();
+  };
+  const onAnswered = async (e: Event) => {
+    if (!live) return;
+    const { answers, error } = (e as CustomEvent).detail as { answers: Spoken[]; error?: string };
+    if (error) { setState("idle", error); return; }
+    // The final word first: the admins' verdict, or the last step of a pass-off chain.
+    const final = answers.filter((x) => x.review || x.final);
+    const queue = final.length ? final : answers;
+    for (const x of queue) {
+      if (!live) return;
+      setState("speaking", `${x.label} is speaking…`);
+      await speak(x.label, x.text);
+    }
+    if (!live) return;
+    if (hands.checked) listen(); else setState("idle", "Tap the mic to talk again.");
+  };
+  addEventListener("fz:answered", onAnswered);
+  mic.onclick = () => { if (rec) rec.stop(); else listen(); };
+  const end = () => {
+    live = false;
+    try { rec?.abort(); } catch {}
+    speechSynthesis.cancel();
+    removeEventListener("fz:answered", onAnswered);
+  };
+  stop.onclick = () => { end(); closeModal(); };
+  ($("modal") as HTMLDialogElement).addEventListener("close", end, { once: true });
+  speechSynthesis.getVoices(); // starts loading voices on some browsers
+  modal(h("h2", {}, "Live voice conference"), who, h("div", { className: "voice-stage" }, mic, status, heard),
+    h("label", { className: "check" }, hands, h("span", {}, "Hands-free: listen again after the answers are read out")),
+    h("p", { className: "small muted" }, "Answers also appear in the chat. Speech is turned into text by your browser."),
+    stop);
+}
+
 /** Resolves once every picked model's answer for this question is saved (checked from 10 s on). */
 async function answersSaved(a: NonNullable<typeof lastAsk>, askRoom: string): Promise<void> {
   await sleep(10_000);
@@ -615,22 +747,30 @@ async function runAsk(a: NonNullable<typeof lastAsk>, btn: HTMLButtonElement | n
   const askRoom = room;
   try {
     const askP = api<{ results: any[]; reviews: any[] }>("/api/ask", {
-      body: { room, prompt: a.prompt, requestId: a.requestId, providers: a.providers, crossReview: a.crossReview, retry, mode: a.mode, attachments: a.attachments.map(({ name, mime, data }) => ({ name, mime, data })) },
+      body: { room, prompt: a.prompt, requestId: a.requestId, providers: a.providers, crossReview: a.crossReview, retry, mode: a.mode, admins: a.admins, attachments: a.attachments.map(({ name, mime, data }) => ({ name, mime, data })) },
     });
     // Phones often drop a long request when the screen locks or the app is switched,
     // which used to leave "thinking…" forever even though the answers were saved.
     // So also watch the saved answers, and show them as soon as they're all there.
     const r = await Promise.race([askP, answersSaved(a, askRoom).then(() => null)]);
     done();
-    if (r) await loadFeed(r.results.filter((x) => !x.ok), a);
-    else {
+    if (r) {
+      await loadFeed(r.results.filter((x) => !x.ok), a);
+      emitAnswered(a, [...r.results, ...r.reviews].filter((x) => x.ok).map((x) => ({ label: PROVIDERS.find((p) => p.id === x.provider)?.label ?? x.provider, text: x.text, review: r.reviews.includes(x), final: a.mode === "chain" && x === r.results[r.results.length - 1] })));
+    } else {
       if (room === askRoom) await loadFeed([], a);
+      try {
+        const { posts } = await api<{ posts: any[] }>(`/api/posts?room=${encodeURIComponent(askRoom)}`);
+        const mine = posts.filter((p) => p.request_id === a.requestId && p.kind !== "question");
+        emitAnswered(a, mine.map((p, i) => ({ label: p.author, text: p.body, review: p.kind === "review", final: p.kind === "pass" && i === mine.length - 1 })));
+      } catch { emitAnswered(a, []); }
       askP.then((late) => { if (room === askRoom) loadFeed(late.results.filter((x) => !x.ok), a); }).catch(() => {});
     }
     me = await api<Me>("/api/me");
     renderNav();
   } catch (e: any) {
     document.getElementById("thinking")?.remove();
+    emitAnswered(a, [], e.message);
     toast(e.message, true);
     if (e.code === "upgrade_required") planModal();
   } finally {
@@ -685,7 +825,7 @@ async function loadFeed(failures: any[] = [], ask: typeof lastAsk = null) {
     const labels: { label: string; color: string }[] = [];
     const passes = g.answers.filter((a) => a.kind === "pass");
     const items = g.answers.map((a) => {
-      const verdict = a.kind === "review" && ADMIN_LABELS.has(a.author);
+      const verdict = a.kind === "review" && isAdminLabel(a.author);
       const step = a.kind === "pass" ? passes.indexOf(a) + 1 : 0;
       const label = step ? `${step}. ${a.author}${step === passes.length ? " ✓" : ""}` : a.kind === "review" ? (verdict ? `♊\uFE0E ${a.author} verdict` : `${a.author} review`) : a.author;
       const color = LABEL_COLOR[a.author] ?? "var(--ice)";
@@ -693,7 +833,7 @@ async function loadFeed(failures: any[] = [], ask: typeof lastAsk = null) {
       const copy = h("button", { type: "button" }, "Copy");
       copy.onclick = () => copyText(a.body);
       return h("div", { className: "answer" + (a.kind === "review" ? " review" : "") + (verdict ? " verdict" : "") + (step && step === passes.length ? " final" : ""), style: `--c:${color}` },
-        h("div", { className: "who" }, h("span", { className: "dot" }), label, verdict ? h("em", { className: "admin" }, "final word") : step ? h("em", { className: "admin" }, step === passes.length ? "final answer" : `step ${step} of ${passes.length}`) : a.kind !== "review" && ADMIN_LABELS.has(a.author) ? h("em", { className: "admin" }, "admin") : null, h("small", {}, a.model ?? "")),
+        h("div", { className: "who" }, h("span", { className: "dot" }), label, verdict ? h("em", { className: "admin" }, "final word") : step ? h("em", { className: "admin" }, step === passes.length ? "final answer" : `step ${step} of ${passes.length}`) : a.kind !== "review" && isAdminLabel(a.author) ? h("em", { className: "admin" }, "admin") : null, h("small", {}, a.model ?? "")),
         ...renderText(a.body), h("div", { className: "actions" }, copy));
     });
     if (last) for (const f of failures) {
@@ -758,7 +898,7 @@ function planModal() {
       row("Models per question", (x) => String(x.maxProvidersPerAsk)),
       row("Your own API keys", () => "✓"),
       row("Included model usage", (x) => (x.sponsoredCentsPerMonth ? `${money(x.sponsoredCentsPerMonth)}/mo` : "–")),
-      row("Admin review (Claude + GPT)", (x) => yes(x.crossReview)),
+      row("Admin review", (x) => yes(x.crossReview)),
       row("Team rooms", (x) => (x.maxOwnedTeamRooms ? String(x.maxOwnedTeamRooms) : "Join only")),
       row("Questions per hour", (x) => String(x.asksPerHour)),
       row("History kept", (x) => (x.historyDays ? `${x.historyDays} days` : "Forever"))),
