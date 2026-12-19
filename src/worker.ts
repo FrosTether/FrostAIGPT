@@ -6,8 +6,14 @@ import html from "virtual:html";
 import js from "virtual:js";
 // @ts-ignore
 import css from "virtual:css";
+// @ts-ignore
+import sw from "virtual:sw";
+// @ts-ignore
+import manifest from "virtual:manifest";
+// @ts-ignore
+import icons from "virtual:icons";
 
-const assets = { html: html as string, js: js as string, css: css as string };
+const assets = { html: html as string, js: js as string, css: css as string, sw: sw as string, manifest: manifest as string, icons: JSON.parse(icons as string) as Record<string, string> };
 
 export default {
   fetch(req: Request, env: Env): Promise<Response> {

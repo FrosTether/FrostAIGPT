@@ -12,6 +12,7 @@ const PROVIDERS: { id: ProviderId; label: string; color: string; admin?: boolean
 ];
 const LABEL_COLOR: Record<string, string> = Object.fromEntries(PROVIDERS.map((p) => [p.label, p.color]));
 const ADMIN_LABELS = new Set(PROVIDERS.filter((p) => p.admin).map((p) => p.label));
+const adminTag = (p: { admin?: boolean }) => (p.admin ? h("em", { className: "admin", title: "Admin: gives the final word in admin review" }, "admin") : null);
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, any> = {}, ...kids: (Node | string | null | false | undefined)[]): HTMLElementTagNameMap[K] {
@@ -56,32 +57,6 @@ function modal(...content: Node[]) {
 }
 const closeModal = () => ($("modal") as HTMLDialogElement).close();
 
-// ---------- background waves ----------
-function waves() {
-  const c = $<HTMLCanvasElement>("waves");
-  const g = c.getContext("2d")!;
-  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  let t = 0;
-  const draw = () => {
-    const w = (c.width = innerWidth * devicePixelRatio), hh = (c.height = 220 * devicePixelRatio);
-    g.clearRect(0, 0, w, hh);
-    for (const [color, amp, freq, speed, off] of [["#4f8cff", 26, 1.6, 1, 0], ["#9b72cb", 18, 2.3, -1.4, 1.7], ["#d96570", 10, 4.1, 2, 3.1]] as const) {
-      g.beginPath();
-      g.strokeStyle = color;
-      g.globalAlpha = 0.7;
-      g.lineWidth = 1.6 * devicePixelRatio;
-      for (let x = 0; x <= w; x += 4) {
-        const y = hh * 0.45 + Math.sin((x / w) * Math.PI * 2 * freq + t * speed + off) * amp * devicePixelRatio * Math.sin((x / w) * Math.PI);
-        x ? g.lineTo(x, y) : g.moveTo(x, y);
-      }
-      g.stroke();
-    }
-    t += 0.012;
-    requestAnimationFrame(draw);
-  };
-  draw();
-}
-
 // ---------- state ----------
 interface Me {
   user: { id: string; name: string }; member: boolean; owner: boolean;
@@ -106,8 +81,14 @@ function inviteFromHash(): string {
   return m ? m[1] : "";
 }
 
+function chrome(signedIn: boolean) {
+  for (const id of ["btn-menu", "model-pill", "btn-new"]) $(id).hidden = !signedIn;
+  $("brand").hidden = signedIn;
+  if (!signedIn) closeDrawer();
+}
+
 function authView() {
-  $("nav").hidden = true;
+  chrome(false);
   const invite = inviteFromHash();
   const tabIn = h("button", { type: "button", role: "tab", "aria-selected": invite ? "false" : "true" }, "Sign in");
   const tabNew = h("button", { type: "button", role: "tab", "aria-selected": invite ? "true" : "false" }, "Create sound key");
@@ -121,9 +102,9 @@ function authView() {
   tabNew.onclick = () => show("new");
   $("view").replaceChildren(
     h("section", { className: "hero" },
-      h("h1", {}, "Five AI engineers. ", h("span", {}, "One sound key.")),
+      h("h1", {}, "Five AIs. ", h("span", {}, "One frozen chat.")),
       h("p", { className: "muted" }, "FrozenGPT puts GPT, Claude, Grok, Gemini and Muse in one workspace. You sign in with an fOTR sound key: a small audio file that holds your identity, locked with your passphrase. There's no password on our server to steal, because the server only ever sees your public key."),
-      h("div", { className: "card" }, h("div", { className: "tabs", role: "tablist" }, tabIn, tabNew), pane),
+      h("div", { className: "card" }, h("div", { className: "tabs-auth", role: "tablist" }, tabIn, tabNew), pane),
       h("p", { className: "small muted" }, "fOTR sound keys use your browser's built-in encryption (ECDSA P-256, AES-256-GCM, PBKDF2). The design hasn't had an independent security audit yet."),
     ),
   );
@@ -224,7 +205,7 @@ function saveKeyStep(id: Identity, wav: ArrayBuffer) {
 }
 
 function pendingView() {
-  $("nav").hidden = true;
+  chrome(false);
   const inv = h("input", { type: "text", placeholder: "Invite code", value: inviteFromHash() });
   const redeem = h("button", { className: "primary" }, "Use invite");
   redeem.onclick = async () => {
@@ -252,31 +233,50 @@ async function signOut() {
   authView();
 }
 
-// ---------- main workspace ----------
+// ---------- shell: drawer, chats, model picker ----------
 function money(c: number) { return `$${(c / 100).toFixed(2)}`; }
+const newChatId = () => "chat:" + [...crypto.getRandomValues(new Uint8Array(8))].map((b) => b.toString(16).padStart(2, "0")).join("");
+
+function openDrawer() { $("drawer").hidden = false; $("scrim").hidden = false; loadRooms(); }
+function closeDrawer() { $("drawer").hidden = true; $("scrim").hidden = true; }
 
 function renderNav() {
   if (!me) return;
-  $("nav").hidden = false;
+  chrome(true);
   const plan = $("plan");
-  plan.textContent = me.plan.label;
-  plan.className = "badge" + (me.owner ? " owner" : "");
-  plan.title = me.owner ? "Owner: no limits" : `${me.usage.asksLastHour}/${me.plan.asksPerHour} questions this hour`;
+  plan.textContent = me.owner ? "Owner · no limits" : `${me.plan.label} plan · ${me.usage.asksLastHour}/${me.plan.asksPerHour} this hour`;
   $("btn-upgrade").hidden = me.owner || me.plan.id === "pro";
   $("btn-admin").hidden = !me.owner;
+  $("model-names").textContent = modelSummary();
+}
+
+function openRoom(r: string) {
+  room = r;
+  lastAsk = null;
+  closeDrawer();
+  workspace();
 }
 
 async function loadRooms() {
-  const sel = $<HTMLSelectElement>("room");
-  const { rooms } = await api<{ rooms: { id: string; name: string; role: string }[] }>("/api/rooms");
-  sel.replaceChildren(h("option", { value: "private" }, "My workspace"), ...rooms.map((r) => h("option", { value: `team:${r.id}` }, `${r.name} (${r.role})`)));
-  if (![...sel.options].some((o) => o.value === room)) room = "private";
-  sel.value = room;
-  sel.onchange = () => { room = sel.value; loadFeed(); };
-}
-
-function adminTag(p: (typeof PROVIDERS)[number]) {
-  return p.admin ? h("em", { className: "admin", title: "Admin: gives the final word in admin review" }, "admin") : null;
+  const [{ chats }, { rooms }] = await Promise.all([
+    api<{ chats: { room: string; title: string }[] }>("/api/chats"),
+    api<{ rooms: { id: string; name: string; role: string }[] }>("/api/rooms"),
+  ]).catch((e) => { toast(e.message, true); return [{ chats: [] }, { rooms: [] }] as any; });
+  const item = (r: string, title: string, deletable: boolean) => {
+    const open = h("button", { title }, title);
+    open.onclick = () => openRoom(r);
+    const del = deletable ? h("button", { className: "del", "aria-label": `Delete ${title}`, title: "Delete chat" }, "✕") : null;
+    if (del) del.onclick = async () => {
+      if (!confirm(`Delete "${title}"? This can't be undone.`)) return;
+      await api(`/api/chats/${encodeURIComponent(r)}`, { method: "DELETE" }).catch((e) => toast(e.message, true));
+      if (room === r) { room = newChatId(); workspace(); }
+      loadRooms();
+    };
+    return h("div", { className: "chat-item" + (r === room ? " active" : "") }, open, del);
+  };
+  $("chat-list").replaceChildren(...(chats.length ? chats.map((c: any) => item(c.room, c.title, true)) : [h("p", { className: "muted small", style: "padding:0 10px" }, "Your chats show up here.")]));
+  $("team-wrap").hidden = !rooms.length;
+  $("team-list").replaceChildren(...rooms.map((r: any) => item(`team:${r.id}`, `# ${r.name}`, false)));
 }
 
 function providerPanel(p: (typeof PROVIDERS)[number]): HTMLElement {
@@ -284,16 +284,17 @@ function providerPanel(p: (typeof PROVIDERS)[number]): HTMLElement {
   const box = h("input", { type: "checkbox", checked: !!enabled[p.id] });
   const sel = h("select", { "aria-label": `${p.label} model` });
   const note = h("div", { className: "note" });
-  box.onchange = () => { enabled[p.id] = box.checked; localStorage.setItem("fz_enabled", JSON.stringify(enabled)); };
+  box.onchange = () => { enabled[p.id] = box.checked; localStorage.setItem("fz_enabled", JSON.stringify(enabled)); $("model-names").textContent = modelSummary(); };
   sel.onchange = () => { modelChoice[p.id] = sel.value; localStorage.setItem("fz_models", JSON.stringify(modelChoice)); };
   const fill = (models: string[]) => {
     sel.replaceChildren(...models.map((m) => h("option", { value: m }, m)));
     if (modelChoice[p.id] && models.includes(modelChoice[p.id]!)) sel.value = modelChoice[p.id]!;
     else if (models[0]) { sel.value = models[0]; modelChoice[p.id] = models[0]; }
   };
+  const head = h("header", {}, h("label", {}, box, h("span", { className: "swatch" }), p.label, adminTag(p)), hasKey ? h("small", { className: "ok" }, "key ✓") : null);
   if (!hasKey) {
     note.append("No key yet. ", Object.assign(h("a", { href: "#" }, "Add your key"), { onclick: (e: Event) => { e.preventDefault(); settingsModal(); } }), ".");
-    return h("div", { className: "prov", style: `--c:${p.color}` }, h("header", {}, h("label", {}, box, p.label, adminTag(p))), note);
+    return h("div", { className: "prov", style: `--c:${p.color}` }, head, note);
   }
   if (modelCache[p.id]) fill(modelCache[p.id]!);
   else {
@@ -303,7 +304,22 @@ function providerPanel(p: (typeof PROVIDERS)[number]): HTMLElement {
       fill(modelCache[p.id]!);
     }).catch((e) => { sel.replaceChildren(h("option", {}, "Couldn't load")); note.textContent = e.message; });
   }
-  return h("div", { className: "prov", style: `--c:${p.color}` }, h("header", {}, h("label", {}, box, p.label, adminTag(p)), h("small", { className: "ok" }, "key ✓")), sel, note);
+  return h("div", { className: "prov", style: `--c:${p.color}` }, head, sel, note);
+}
+
+let crossReview = false;
+function modelSheet() {
+  const cross = h("input", { type: "checkbox", checked: crossReview && me!.plan.crossReview, disabled: !me!.plan.crossReview });
+  cross.onchange = () => (crossReview = cross.checked);
+  const u = me!.usage;
+  const usage = h("p", { className: "small muted" });
+  if (me!.owner) usage.textContent = "Owner: no limits. Your saved keys pay for your calls.";
+  else if (me!.plan.id === "pro" && u.sponsoredLimitCents) usage.append(`Included usage: ${money(u.sponsoredSpentCents)} of ${money(u.sponsoredLimitCents)} this month`, h("div", { className: "meter" }, h("i", { style: `width:${Math.min(100, (u.sponsoredSpentCents / u.sponsoredLimitCents) * 100)}%` })));
+  else usage.textContent = `Free plan: up to ${me!.plan.maxProvidersPerAsk} models per question, with your own keys.`;
+  modal(h("h2", {}, "Models"), h("p", { className: "small muted" }, "Tick the AIs that should answer. Each one replies in its own tab."),
+    h("div", { className: "models" }, ...PROVIDERS.map(providerPanel)),
+    h("label", { className: "check" }, cross, h("span", {}, "Admin review: Claude and GPT read the team's answers and give the final word", me!.plan.crossReview ? "" : " (Pro)")),
+    usage);
 }
 
 // ---------- safe rich text ----------
@@ -444,99 +460,92 @@ function githubModal() {
 
 function modelSummary(): string {
   const on = PROVIDERS.filter((p) => enabled[p.id]).map((p) => p.label);
-  return on.length ? on.join(" · ") : "none picked";
+  return on.length ? on.join(" · ") : "pick models";
 }
 
+const SUGGESTIONS = ["Review this code for bugs", "Explain this error", "Write a Cloudflare Worker that…", "Compare two approaches"];
+const FLAKE = '<svg class="flake" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M4.9 6l14.2 12M19.1 6L4.9 18M12 2l-2 2m2-2l2 2M12 22l-2-2m2 2l2-2M4.9 6l.4 2.7M4.9 6l2.7-.4M19.1 18l-.4-2.7m.4 2.7l-2.7.4M19.1 6l-2.7-.4m2.7.4l-.4 2.7M4.9 18l2.7.4M4.9 18l.4-2.7"/></svg>';
+
 function workspace() {
-  const panels = h("div", { className: "providers" }, ...PROVIDERS.map(providerPanel));
-  const summary = h("span", { className: "muted" }, modelSummary());
-  panels.addEventListener("change", () => (summary.textContent = modelSummary()));
-  const picker = h("details", { className: "picker", open: localStorage.getItem("fz_picker_closed") ? false : innerWidth > 700 },
-    h("summary", {}, h("b", {}, "Models "), summary), panels);
-  picker.addEventListener("toggle", () => (picker.open ? localStorage.removeItem("fz_picker_closed") : localStorage.setItem("fz_picker_closed", "1")));
-  const cross = h("input", { type: "checkbox", disabled: !me!.plan.crossReview });
-  const prompt = h("textarea", { placeholder: "Ask your AI team an engineering question…", maxLength: 20000, rows: 2 });
-  const askBtn = h("button", { className: "primary" }, "Ask");
+  renderNav();
+  const prompt = h("textarea", { placeholder: "Message FrozenGPT", maxLength: 20000, rows: 1, "aria-label": "Message" });
+  const send = h("button", { className: "round send", "aria-label": "Send", disabled: true });
+  send.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>';
+  const plus = h("button", { className: "round plus", type: "button", "aria-label": "Add files and more" });
+  plus.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
   const fileIn = h("input", { type: "file", multiple: true, hidden: true, accept: "image/png,image/jpeg,image/webp,image/*,text/*,.md,.json,.yml,.yaml,.toml,.ts,.tsx,.js,.py,.rs,.go,.java,.kt,.c,.h,.cpp,.cs,.sh,.sql,.html,.css,.log,.csv" });
-  const attachBtn = h("button", { className: "ghost", type: "button", title: "Attach files or images", "aria-label": "Attach files" }, "📎 Attach");
-  const ghBtn = h("button", { className: "ghost", type: "button", title: "Attach a file from GitHub" }, "GitHub");
-  const pasteBtn = h("button", { className: "ghost", type: "button", title: "Paste an answer from another AI" }, "Paste");
+  const menu = h("div", { className: "menu", hidden: true });
+  const mi = (label: string, fn: () => void) => { const b = h("button", { type: "button" }, label); b.onclick = () => { menu.hidden = true; fn(); }; return b; };
+  menu.append(mi("📎  Files and photos", () => fileIn.click()), mi("🐙  File from GitHub", githubModal), mi("📋  Paste an answer from another AI", pasteModal), mi("🧊  Choose models", modelSheet));
+  plus.onclick = (e) => { e.stopPropagation(); menu.hidden = !menu.hidden; };
+  document.addEventListener("click", () => (menu.hidden = true), { once: true });
   const chips = h("div", { id: "chips", className: "chips", hidden: true });
-  const usage = h("div", { className: "small muted" });
-  const u = me!.usage;
-  if (me!.owner) usage.textContent = "Owner: no limits. Your saved keys pay for your calls.";
-  else if (me!.plan.id === "pro" && u.sponsoredLimitCents) {
-    usage.append(`Included usage: ${money(u.sponsoredSpentCents)} of ${money(u.sponsoredLimitCents)} this month`,
-      h("div", { className: "meter" }, h("i", { style: `width:${Math.min(100, (u.sponsoredSpentCents / u.sponsoredLimitCents) * 100)}%` })));
-  } else usage.textContent = `Free: ${me!.plan.maxProvidersPerAsk} models per question with your own keys · ${u.asksLastHour}/${me!.plan.asksPerHour} this hour`;
 
-  const grow = () => { prompt.style.height = "auto"; prompt.style.height = Math.min(prompt.scrollHeight, innerHeight * 0.4) + "px"; };
+  const grow = () => { prompt.style.height = "auto"; prompt.style.height = Math.min(prompt.scrollHeight, innerHeight * 0.4) + "px"; send.disabled = !prompt.value.trim(); };
   prompt.addEventListener("input", grow);
-  prompt.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); askBtn.click(); } });
-  prompt.addEventListener("paste", (e) => {
-    const files = [...(e.clipboardData?.files ?? [])];
-    if (files.length) { e.preventDefault(); addFiles(files); }
+  prompt.addEventListener("keydown", (e) => {
+    const desktop = matchMedia("(pointer:fine)").matches;
+    if (e.key === "Enter" && ((desktop && !e.shiftKey) || e.ctrlKey || e.metaKey)) { e.preventDefault(); send.click(); }
   });
-  attachBtn.onclick = () => fileIn.click();
+  prompt.addEventListener("paste", (e) => { const files = [...(e.clipboardData?.files ?? [])]; if (files.length) { e.preventDefault(); addFiles(files); } });
   fileIn.onchange = () => { if (fileIn.files) addFiles(fileIn.files); fileIn.value = ""; };
-  ghBtn.onclick = githubModal;
-  pasteBtn.onclick = () => pasteModal();
 
-  askBtn.onclick = async () => {
+  send.onclick = async () => {
     const text = prompt.value.trim();
-    if (!text) return toast(pending.length ? "Add a question to go with your files." : "Type a question first.", true);
+    if (!text) return;
     const providers = PROVIDERS.filter((p) => enabled[p.id]).map((p) => ({ id: p.id, model: (modelChoice[p.id] ?? "").trim() }));
-    if (!providers.length) { picker.open = true; return toast("Pick at least one model.", true); }
-    if (providers.some((p) => !p.model)) { picker.open = true; return toast("Choose a model for each provider you ticked.", true); }
-    // One request ID per question; reused if the same question is sent again.
-    const sig = JSON.stringify([text, providers, pending.map((a) => [a.name, a.size])]);
+    if (!providers.length || providers.some((p) => !p.model)) { modelSheet(); return toast(providers.length ? "Choose a model for each AI you ticked." : "Pick at least one model.", true); }
+    const sig = JSON.stringify([room, text, providers, pending.map((a) => [a.name, a.size])]);
     if (!lastAsk || (lastAsk as any).sig !== sig) {
-      lastAsk = { prompt: text, requestId: crypto.randomUUID(), providers, crossReview: cross.checked, attachments: [...pending] };
+      lastAsk = { prompt: text, requestId: crypto.randomUUID(), providers, crossReview: crossReview && me!.plan.crossReview, attachments: [...pending] };
       (lastAsk as any).sig = sig;
     }
-    await runAsk(lastAsk, askBtn, () => { prompt.value = ""; grow(); pending = []; renderChips(); });
+    await runAsk(lastAsk, send, () => { prompt.value = ""; grow(); pending = []; renderChips(); });
   };
 
-  const composer = h("section", { className: "composer" }, h("div", { className: "card" },
-    chips, prompt,
-    h("div", { className: "row tools" }, h("div", { className: "left" }, attachBtn, ghBtn, pasteBtn), h("div", { className: "right" }, askBtn)),
-    usage,
-    h("div", { className: "small muted hint" }, "Ctrl/⌘ + Enter to send · drop or paste files and screenshots")));
-  composer.addEventListener("dragover", (e) => { e.preventDefault(); composer.classList.add("drop"); });
-  composer.addEventListener("dragleave", () => composer.classList.remove("drop"));
-  composer.addEventListener("drop", (e) => { e.preventDefault(); composer.classList.remove("drop"); if (e.dataTransfer?.files.length) addFiles(e.dataTransfer.files); });
+  const box = h("div", { className: "box" }, chips, h("div", { className: "row" }, plus, prompt, send));
+  box.addEventListener("dragover", (e) => { e.preventDefault(); box.classList.add("drop"); });
+  box.addEventListener("dragleave", () => box.classList.remove("drop"));
+  box.addEventListener("drop", (e) => { e.preventDefault(); box.classList.remove("drop"); if (e.dataTransfer?.files.length) addFiles(e.dataTransfer.files); });
+  const foot = h("div", { className: "foot" }, room.startsWith("team:") ? "Team room: everyone here sees this chat." : "AIs can make mistakes. Check important code.");
 
-  $("view").replaceChildren(
-    h("section", { className: "card" }, picker,
-      h("label", { className: "check" }, cross, h("span", {}, "Admin review: Claude and GPT read the team's answers and give the final word", me!.plan.crossReview ? "" : " (Pro)"))),
+  $("view").replaceChildren(h("div", { className: "chat" },
     h("div", { id: "feed", className: "feed" }),
-    composer, fileIn,
-  );
+    h("section", { className: "composer" }, h("div", { className: "wrap" }, menu, box), foot), fileIn));
+  (window as any).__prompt = prompt;
   renderChips();
   loadFeed();
 }
 
-function thinkingGroup(a: NonNullable<typeof lastAsk>): HTMLElement {
-  return h("div", { id: "thinking" },
-    h("div", { className: "q" }, h("span", { className: "who" }, "You"), a.prompt,
-      a.attachments.length ? h("div", { className: "atts" }, ...a.attachments.map((f) => h("span", { className: "chip" }, f.name))) : null),
-    h("div", { className: "answers", style: "margin-top:8px" }, ...a.providers.map((p) => {
+function emptyState(): HTMLElement {
+  const flake = h("div"); flake.innerHTML = FLAKE;
+  return h("div", { className: "empty" }, flake.firstElementChild!, h("h1", {}, "What are we building?"),
+    h("p", { className: "muted" }, `${modelSummary()} will answer. Tap the model name above to change.`),
+    h("div", { className: "suggest" }, ...SUGGESTIONS.map((t) => {
+      const b = h("button", {}, t);
+      b.onclick = () => { const p = (window as any).__prompt as HTMLTextAreaElement; p.value = t.replace("…", " "); p.focus(); p.dispatchEvent(new Event("input")); };
+      return b;
+    })));
+}
+
+function thinkingTurn(a: NonNullable<typeof lastAsk>): HTMLElement {
+  return h("div", { id: "thinking", style: "display:flex;flex-direction:column;gap:10px" },
+    h("div", { className: "turn-q" }, a.prompt, a.attachments.length ? h("div", { className: "atts" }, ...a.attachments.map((f) => h("span", { className: "chip" }, f.name))) : null),
+    h("div", { className: "turn-a" }, ...a.providers.map((p) => {
       const pr = PROVIDERS.find((x) => x.id === p.id)!;
-      return h("article", { className: "a thinking", style: `--c:${pr.color}` }, h("div", { className: "who" }, h("span", {}, pr.label), h("small", {}, p.model)), h("div", { className: "dots" }, h("i"), h("i"), h("i")));
+      return h("div", { className: "answer", style: `--c:${pr.color}` }, h("div", { className: "who" }, h("span", { className: "dot" }), pr.label, h("small", {}, "thinking…")), h("div", { className: "dots" }, h("i"), h("i"), h("i")));
     })));
 }
 
 async function runAsk(a: NonNullable<typeof lastAsk>, btn: HTMLButtonElement | null, done: () => void, retry = false) {
-  if (btn) { btn.disabled = true; btn.textContent = "Thinking…"; }
+  if (btn) btn.disabled = true;
   const feed = $("feed");
-  if (feed && !retry) { feed.querySelector(".empty")?.remove(); feed.append(thinkingGroup(a)); feed.lastElementChild?.scrollIntoView({ block: "end", behavior: "smooth" }); }
+  if (feed && !retry) { feed.querySelector(".empty")?.remove(); feed.append(thinkingTurn(a)); feed.lastElementChild?.scrollIntoView({ block: "end", behavior: "smooth" }); }
   try {
     const r = await api<{ results: any[]; reviews: any[] }>("/api/ask", {
       body: { room, prompt: a.prompt, requestId: a.requestId, providers: a.providers, crossReview: a.crossReview, retry, attachments: a.attachments.map(({ name, mime, data }) => ({ name, mime, data })) },
     });
     done();
-    const failed = [...r.results, ...r.reviews].filter((x) => !x.ok);
-    if (failed.length) toast(`${failed.length} model${failed.length > 1 ? "s" : ""} couldn't answer. Details are in the conversation.`, true);
     await loadFeed(r.results.filter((x) => !x.ok), a);
     me = await api<Me>("/api/me");
     renderNav();
@@ -545,7 +554,7 @@ async function runAsk(a: NonNullable<typeof lastAsk>, btn: HTMLButtonElement | n
     toast(e.message, true);
     if (e.code === "upgrade_required") planModal();
   } finally {
-    if (btn) { btn.disabled = false; btn.textContent = "Ask"; }
+    if (btn) btn.disabled = false;
   }
 }
 
@@ -557,10 +566,28 @@ function attachmentView(list: any[]): HTMLElement | null {
       : h("a", { href: `/api/file/${f.id}`, target: "_blank", rel: "noopener", className: "chip" }, h("span", { className: "ext" }, (f.name.split(".").pop() ?? "txt").slice(0, 4)), h("span", { className: "nm" }, f.name))));
 }
 
+/** One answer, or tabs when several AIs answered the same question. */
+function answersView(items: HTMLElement[], labels: { label: string; color: string }[]): HTMLElement {
+  if (items.length <= 1) return h("div", { className: "turn-a" }, ...items);
+  // The admins' final word opens first; the team's individual answers sit in the other tabs.
+  const order = items.map((_, i) => i).sort((a, b) => Number(items[b].classList.contains("verdict")) - Number(items[a].classList.contains("verdict")));
+  items = order.map((i) => items[i]); labels = order.map((i) => labels[i]);
+  const panes = items.map((el, i) => { el.hidden = i !== 0; return el; });
+  const tabs = h("div", { className: "tabs", role: "tablist" }, ...labels.map((l, i) => {
+    const b = h("button", { role: "tab", "aria-selected": String(i === 0), style: `--c:${l.color}` }, l.label);
+    b.onclick = () => {
+      tabs.querySelectorAll("button").forEach((x, k) => x.setAttribute("aria-selected", String(k === i)));
+      panes.forEach((p, k) => (p.hidden = k !== i));
+    };
+    return b;
+  }));
+  return h("div", { className: "turn-a" }, tabs, ...panes);
+}
+
 async function loadFeed(failures: any[] = [], ask: typeof lastAsk = null) {
   const feed = $("feed");
   if (!feed) return;
-  let posts: any[], attachments: any[];
+  let posts: any[] = [], attachments: any[] = [];
   try { ({ posts, attachments = [] } = await api<{ posts: any[]; attachments: any[] }>(`/api/posts?room=${encodeURIComponent(room)}`)); }
   catch (e: any) { feed.replaceChildren(h("p", { className: "bad" }, e.message)); return; }
   const groups: { q?: any; answers: any[] }[] = [];
@@ -569,28 +596,32 @@ async function loadFeed(failures: any[] = [], ask: typeof lastAsk = null) {
     else if (p.request_id && groups[groups.length - 1].q?.request_id !== p.request_id && p.kind !== "paste") groups.push({ answers: [p] });
     else groups[groups.length - 1].answers.push(p);
   }
-  if (!groups.length) feed.replaceChildren(h("p", { className: "muted empty", style: "text-align:center" }, "No questions yet. Ask your first one below. You can attach code, text files and screenshots."));
-  else feed.replaceChildren(...groups.map((g) => {
+  if (!groups.length) { feed.replaceChildren(emptyState()); return; }
+  feed.replaceChildren(...groups.map((g) => {
     const last = ask && g.q?.request_id === ask.requestId;
-    const answerEls = g.answers.map((a) => {
-      const copy = h("button", { className: "ghost tiny", type: "button", title: "Copy answer" }, "Copy");
-      copy.onclick = () => copyText(a.body);
+    const labels: { label: string; color: string }[] = [];
+    const items = g.answers.map((a) => {
       const verdict = a.kind === "review" && ADMIN_LABELS.has(a.author);
-      return h("article", { className: "a" + (a.kind === "review" ? " review" : "") + (verdict ? " verdict" : ""), style: `--c:${LABEL_COLOR[a.author] ?? "var(--cyan)"}` },
-        h("div", { className: "who" }, h("span", {}, a.kind === "review" ? (verdict ? `♊\uFE0E ${a.author} · admin verdict` : `${a.author} review`) : a.author, ADMIN_LABELS.has(a.author) && a.kind !== "review" ? h("em", { className: "admin" }, "admin") : null), h("small", {}, a.model ?? new Date(a.sent).toLocaleString())),
-        ...renderText(a.body),
-        h("div", { className: "actions" }, copy));
+      const label = a.kind === "review" ? (verdict ? `♊\uFE0E ${a.author} verdict` : `${a.author} review`) : a.author;
+      const color = LABEL_COLOR[a.author] ?? "var(--ice)";
+      labels.push({ label, color });
+      const copy = h("button", { type: "button" }, "Copy");
+      copy.onclick = () => copyText(a.body);
+      return h("div", { className: "answer" + (a.kind === "review" ? " review" : "") + (verdict ? " verdict" : ""), style: `--c:${color}` },
+        h("div", { className: "who" }, h("span", { className: "dot" }), label, verdict ? h("em", { className: "admin" }, "final word") : a.kind !== "review" && ADMIN_LABELS.has(a.author) ? h("em", { className: "admin" }, "admin") : null, h("small", {}, a.model ?? "")),
+        ...renderText(a.body), h("div", { className: "actions" }, copy));
     });
     if (last) for (const f of failures) {
-      const retry = h("button", { className: "danger", style: "margin-top:8px" }, "Retry");
+      const pr = PROVIDERS.find((p) => p.id === f.provider);
+      const retry = h("button", { className: "danger tiny", style: "margin-top:6px" }, "Retry");
       retry.onclick = () => runAsk({ ...ask!, providers: ask!.providers.filter((p) => p.id === f.provider), crossReview: false }, retry, () => {}, true);
-      const label = PROVIDERS.find((p) => p.id === f.provider)?.label ?? f.provider;
-      answerEls.push(h("article", { className: "a fail" }, h("div", { className: "who" }, h("span", {}, `${label} couldn't answer`)), h("div", { className: "txt" }, h("p", {}, ...inline(f.message))), retry));
+      labels.push({ label: `${pr?.label ?? f.provider} ⚠`, color: "var(--red)" });
+      items.push(h("div", { className: "answer fail" }, h("div", { className: "who" }, `${pr?.label ?? f.provider} couldn't answer`), h("div", { className: "txt" }, h("p", {}, ...inline(f.message))), retry));
     }
     const files = g.q ? attachments.filter((f) => f.request_id === g.q.request_id && f.owner === g.q.owner) : [];
-    return h("div", {},
-      g.q ? h("div", { className: "q" }, h("span", { className: "who" }, g.q.ownerName ?? "You"), g.q.body, attachmentView(files)) : null,
-      answerEls.length ? h("div", { className: "answers", style: "margin-top:8px" }, ...answerEls) : null);
+    return h("div", { style: "display:flex;flex-direction:column;gap:10px" },
+      g.q ? h("div", { className: "turn-q" }, room.startsWith("team:") ? h("span", { className: "who" }, g.q.ownerName ?? "") : null, g.q.body, attachmentView(files)) : null,
+      items.length ? answersView(items, labels) : null);
   }));
   feed.lastElementChild?.scrollIntoView({ block: "end" });
 }
@@ -666,7 +697,7 @@ async function roomsModal() {
   const repo = h("input", { type: "text", placeholder: "GitHub repo (optional), e.g. FrosTether/FrostAIGPT", maxLength: 120 });
   const create = h("button", { className: "primary" }, "Create team room");
   create.onclick = async () => {
-    try { const r = await api<{ room: { id: string } }>("/api/rooms", { body: { name: name.value, repo: repo.value } }); room = `team:${r.room.id}`; await loadRooms(); roomsModal(); loadFeed(); }
+    try { const r = await api<{ room: { id: string } }>("/api/rooms", { body: { name: name.value, repo: repo.value } }); closeModal(); openRoom(`team:${r.room.id}`); }
     catch (e: any) { toast(e.message, true); if (e.code === "upgrade_required") planModal(); }
   };
   const list = rooms.map((r) => {
@@ -731,8 +762,7 @@ async function boot() {
     await api("/api/invites/redeem", { body: { token: inviteFromHash() } }).then(() => toast("Invite accepted.")).catch((e) => toast(e.message, true));
     history.replaceState(null, "", location.pathname);
   }
-  renderNav();
-  await loadRooms();
+  room = newChatId();
   workspace();
   const billing = new URLSearchParams(location.search).get("billing");
   if (billing === "success") {
@@ -743,16 +773,39 @@ async function boot() {
       await new Promise((r) => setTimeout(r, 3000));
       try { me = await api<Me>("/api/me"); } catch { /* keep waiting */ }
     }
-    if (me.plan.id === "pro") { renderNav(); workspace(); toast("You're on Pro now."); }
+    if (me.plan.id === "pro") { workspace(); toast("You're on Pro now."); }
     else toast("Payment received. Pro will switch on as soon as Stripe confirms it; refresh in a minute.");
   }
 }
 
+// ---------- installable app ----------
+let installPrompt: any = null;
+addEventListener("beforeinstallprompt", (e: Event) => {
+  e.preventDefault();
+  installPrompt = e;
+  $("btn-install").hidden = false;
+});
+addEventListener("appinstalled", () => { installPrompt = null; $("btn-install").hidden = true; toast("FrozenGPT is installed. Open it from your home screen."); });
+$("btn-install").onclick = async () => {
+  if (!installPrompt) return;
+  installPrompt.prompt();
+  await installPrompt.userChoice.catch(() => null);
+  installPrompt = null;
+  $("btn-install").hidden = true;
+};
+if ("serviceWorker" in navigator) addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
+
+$("btn-menu").onclick = openDrawer;
+$("btn-close").onclick = closeDrawer;
+$("scrim").onclick = closeDrawer;
+$("btn-new").onclick = () => openRoom(newChatId());
+$("btn-new2").onclick = () => openRoom(newChatId());
+$("model-pill").onclick = modelSheet;
+for (const id of ["btn-settings", "btn-rooms", "btn-admin", "plan", "btn-upgrade", "btn-install"]) $(id).addEventListener("click", closeDrawer);
 $("btn-settings").onclick = settingsModal;
 $("btn-upgrade").onclick = planModal;
 $("plan").onclick = planModal;
 $("btn-rooms").onclick = roomsModal;
 $("btn-admin").onclick = adminModal;
 $("btn-out").onclick = signOut;
-waves();
 boot();

@@ -1,13 +1,23 @@
 // Bundles the browser app and the Worker into dist/worker.js.
 import { build } from "esbuild";
 import { readFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 
 const root = new URL("..", import.meta.url).pathname;
 const client = await build({ entryPoints: [root + "src/client/main.ts"], bundle: true, format: "iife", target: "es2022", minify: true, write: false });
+const css = readFileSync(root + "src/client/app.css", "utf8");
+const buildId = createHash("sha256").update(client.outputFiles[0].text + css).digest("hex").slice(0, 12);
+const icon = (n) => readFileSync(root + `src/client/icons/${n}`).toString("base64");
 const virtuals = {
   "virtual:html": readFileSync(root + "src/client/index.html", "utf8"),
-  "virtual:css": readFileSync(root + "src/client/app.css", "utf8"),
+  "virtual:css": css,
   "virtual:js": client.outputFiles[0].text,
+  "virtual:sw": readFileSync(root + "src/client/sw.js", "utf8").replace("__BUILD__", buildId),
+  "virtual:manifest": readFileSync(root + "src/client/manifest.webmanifest", "utf8"),
+  "virtual:icons": JSON.stringify({
+    "/icon-192.png": icon("icon-192.png"), "/icon-512.png": icon("icon-512.png"),
+    "/icon-maskable-512.png": icon("icon-maskable-512.png"), "/apple-touch-icon.png": icon("apple-touch-icon.png"),
+  }),
 };
 mkdirSync(root + "dist", { recursive: true });
 await build({
