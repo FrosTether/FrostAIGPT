@@ -400,3 +400,26 @@ test("installable app: manifest, service worker, icons; Android app link only wh
   const bad = new Browser({ ...s.env, ANDROID_PACKAGE: "tech.finux.frozengpt", ANDROID_CERT_SHA256: "nope" }, s.deps);
   assert.equal((await bad.req("/.well-known/assetlinks.json", { noHeader: true })).status, 404);
 });
+
+test("private chats: separate conversations, listed newest first, private to their owner, deletable", async () => {
+  const s = await setup();
+  const ask = (b: Browser, room: string, prompt: string) => b.req("/api/ask", { body: { room, prompt, requestId: uuid(), providers: [{ id: "anthropic", model: "m1" }] } });
+  const a = "chat:" + "a".repeat(16), b = "chat:" + "b".repeat(16);
+  assert.equal((await ask(s.ob, a, "first chat question")).status, 200);
+  assert.equal((await ask(s.ob, b, "second chat question")).status, 200);
+  assert.equal((await ask(s.ob, "chat:nothex", "x")).status, 400);
+  const list = (await s.ob.req("/api/chats")).json.chats;
+  assert.deepEqual(list.map((c: any) => c.title), ["second chat question", "first chat question"]);
+  const inA = (await s.ob.req(`/api/posts?room=${a}`)).json.posts;
+  assert.ok(inA.every((p: any) => p.room === a));
+  // Someone else using the same chat id sees nothing of the owner's chat.
+  const alice = await member(s, 4, "Alice");
+  assert.equal((await alice.req(`/api/posts?room=${a}`)).json.posts.length, 0);
+  assert.equal((await alice.req("/api/chats")).json.chats.length, 0);
+  await alice.req(`/api/chats/${a}`, { method: "DELETE" });
+  assert.equal((await s.ob.req(`/api/posts?room=${a}`)).json.posts.length, 2);
+  // Owner deletes their own chat.
+  assert.equal((await s.ob.req(`/api/chats/${a}`, { method: "DELETE" })).status, 200);
+  assert.equal((await s.ob.req(`/api/posts?room=${a}`)).json.posts.length, 0);
+  assert.deepEqual((await s.ob.req("/api/chats")).json.chats.map((c: any) => c.title), ["second chat question"]);
+});

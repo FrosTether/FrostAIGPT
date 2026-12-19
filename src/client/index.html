@@ -2,10 +2,10 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#000000">
-<title>FrozenGPT · Finux</title>
-<meta name="description" content="GPT, Claude, Grok and Gemini in one engineering workspace.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<meta name="theme-color" content="#05080c">
+<title>FrozenGPT</title>
+<meta name="description" content="GPT, Claude, Grok and Gemini in one simple chat.">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="FrozenGPT">
@@ -16,19 +16,41 @@
 <link rel="stylesheet" href="/app.css">
 </head>
 <body>
-<canvas id="waves" aria-hidden="true"></canvas>
-<header class="top">
-  <div class="brand"><span class="logo">Frozen<b>GPT</b></span><span class="by">by Finux</span> <button id="btn-install" class="accent tiny" hidden>Install app</button></div>
-  <nav id="nav" hidden>
-    <select id="room" aria-label="Room"></select>
-    <span id="plan" class="badge"></span>
-    <button id="btn-upgrade" class="accent" hidden>Upgrade</button>
-    <button id="btn-settings">Keys</button>
-    <button id="btn-rooms">Rooms</button>
-    <button id="btn-admin" hidden>Admin</button>
-    <button id="btn-out" class="ghost">Sign out</button>
-  </nav>
+<header class="bar">
+  <button id="btn-menu" class="icon" aria-label="Open menu" hidden>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10"/></svg>
+  </button>
+  <button id="model-pill" class="pill" hidden aria-haspopup="dialog"><span class="logo">Frozen<b>GPT</b></span><span id="model-names" class="names"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg></button>
+  <span id="brand" class="logo">Frozen<b>GPT</b></span>
+  <span class="spacer"></span>
+  <button id="btn-new" class="icon" aria-label="New chat" hidden>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+  </button>
 </header>
+
+<aside id="drawer" aria-label="Menu" hidden>
+  <div class="drawer-top">
+    <span class="logo">Frozen<b>GPT</b></span>
+    <button id="btn-close" class="icon" aria-label="Close menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </div>
+  <button id="btn-new2" class="new-chat">＋ New chat</button>
+  <div class="drawer-label">Chats</div>
+  <nav id="chat-list" class="chat-list"></nav>
+  <div id="team-wrap" hidden>
+    <div class="drawer-label">Team rooms</div>
+    <nav id="team-list" class="chat-list"></nav>
+  </div>
+  <div class="drawer-foot">
+    <button id="btn-install" hidden>Install app</button>
+    <button id="btn-settings">API keys</button>
+    <button id="btn-rooms">Team rooms</button>
+    <button id="btn-admin" hidden>Admin</button>
+    <button id="plan" class="plan-row"></button>
+    <button id="btn-upgrade" class="accent" hidden>Upgrade to Pro</button>
+    <button id="btn-out" class="quiet">Sign out</button>
+  </div>
+</aside>
+<div id="scrim" hidden></div>
 
 <main id="view"></main>
 
