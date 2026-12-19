@@ -272,6 +272,44 @@ test("owner admin review: Claude and GPT give the final word, other models only 
   assert.ok(r.json.reviews.every((x: any) => x.ok));
 });
 
+test("pass-off chain: models run in order, each sees the earlier steps, the last gives the final answer", async () => {
+  const s = await setup({ META_API_KEY: "owner-meta-key" } as any);
+  const requestId = uuid();
+  const ask = (retry = false) => s.ob.req("/api/ask", { body: { room: "private", prompt: "build it", requestId, mode: "chain", retry,
+    providers: [{ id: "anthropic", model: "m1", role: "Draft a plan" }, { id: "openai", model: "m1", role: "Write the code" }, { id: "meta", model: "m1" }] } });
+  const r = await ask();
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.json.results.map((x: any) => [x.provider, x.ok]), [["anthropic", true], ["openai", true], ["meta", true]]);
+  assert.deepEqual(r.json.reviews, []);
+  const order = s.calls.filter((c) => !c.url.endsWith("/models")).map((c) => c.url);
+  assert.ok(order[0].includes("anthropic") && order[1].includes("openai") && order[2].includes("meta.ai"));
+  const gpt = JSON.stringify(s.calls.find((c) => c.url.includes("openai.com/v1/responses"))!.body);
+  assert.ok(gpt.includes("claude says hi"), "step 2 sees step 1's work");
+  assert.ok(gpt.includes("Write the code"), "step 2 gets its job");
+  const muse = JSON.stringify(s.calls.find((c) => c.url.includes("api.meta.ai"))!.body);
+  assert.ok(muse.includes("claude says hi") && muse.includes("openai says hi"), "the last step sees every earlier step");
+  assert.ok(muse.includes("last step"));
+  const posts = (await s.ob.req("/api/posts?room=private")).json.posts.filter((p: any) => p.request_id === requestId && p.kind === "pass");
+  assert.deepEqual(posts.map((p: any) => p.author), ["Claude", "GPT", "Muse"]);
+  // Retrying the same chain doesn't call (or charge) the finished steps again.
+  const before = s.calls.length;
+  const again = await ask(true);
+  assert.ok(again.json.results.every((x: any) => x.ok && x.repeated));
+  assert.equal(s.calls.length, before);
+});
+
+test("pass-off chain: a failed step is skipped and the chain carries on", async () => {
+  const s = await setup({ META_API_KEY: "owner-meta-key" } as any);
+  globalThis.__failOpenAI = true;
+  try {
+    const r = await s.ob.req("/api/ask", { body: { room: "private", prompt: "q", requestId: uuid(), mode: "chain",
+      providers: [{ id: "openai", model: "m1" }, { id: "anthropic", model: "m1" }, { id: "meta", model: "m1" }] } });
+    assert.deepEqual(r.json.results.map((x: any) => x.ok), [false, true, true]);
+    const muse = JSON.stringify(s.calls.find((c) => c.url.includes("api.meta.ai"))!.body);
+    assert.ok(muse.includes("claude says hi"));
+  } finally { globalThis.__failOpenAI = false; }
+});
+
 test("review falls back to every model when no admin answered", async () => {
   const s = await setup({ META_API_KEY: "owner-meta-key", XAI_API_KEY: "owner-xai-key" } as any);
   const r = await s.ob.req("/api/ask", { body: { room: "private", prompt: "q", requestId: uuid(), crossReview: true, providers: [{ id: "meta", model: "m1" }, { id: "xai", model: "m1" }] } });

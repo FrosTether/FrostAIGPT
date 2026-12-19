@@ -70,9 +70,20 @@ let me: Me | null = null;
 let room = "private";
 const modelChoice: Partial<Record<ProviderId, string>> = JSON.parse(localStorage.getItem("fz_models") ?? "{}");
 const enabled: Partial<Record<ProviderId, boolean>> = JSON.parse(localStorage.getItem("fz_enabled") ?? '{"openai":true,"anthropic":true}');
+// Pass-off builder (FrostAIGPT network): models answer one after another, each building on the last.
+let askMode: "team" | "chain" = localStorage.getItem("fz_mode") === "chain" ? "chain" : "team";
+let chainSteps: { id: ProviderId; role: string }[] = (() => {
+  try {
+    const v = JSON.parse(localStorage.getItem("fz_chain") ?? "null");
+    if (Array.isArray(v) && v.length) return v.filter((s: any) => PROVIDERS.some((p) => p.id === s?.id)).map((s: any) => ({ id: s.id, role: String(s.role ?? "").slice(0, 200) }));
+  } catch {}
+  return [{ id: "anthropic", role: "Draft a plan" }, { id: "openai", role: "Write the code" }, { id: "gemini", role: "Find bugs and fix them" }];
+})();
+const ROLE_IDEAS = ["Draft a plan", "Write the code", "Find bugs and fix them", "Critique and find gaps", "Make it simpler", "Write tests", "Give the final answer"];
+const saveChain = () => { localStorage.setItem("fz_chain", JSON.stringify(chainSteps)); localStorage.setItem("fz_mode", askMode); };
 const modelCache: Partial<Record<ProviderId, string[]>> = {};
 interface Att { name: string; mime: string; data: string; kind: "text" | "image"; size: number; preview?: string }
-let lastAsk: { prompt: string; requestId: string; providers: { id: ProviderId; model: string }[]; crossReview: boolean; attachments: Att[] } | null = null;
+let lastAsk: { prompt: string; requestId: string; providers: { id: ProviderId; model: string; role?: string }[]; crossReview: boolean; attachments: Att[]; mode?: "chain" } | null = null;
 let pending: Att[] = [];
 
 // ---------- auth views ----------
@@ -316,10 +327,48 @@ function modelSheet() {
   if (me!.owner) usage.textContent = "Owner: no limits. Your saved keys pay for your calls.";
   else if (me!.plan.id === "pro" && u.sponsoredLimitCents) usage.append(`Included usage: ${money(u.sponsoredSpentCents)} of ${money(u.sponsoredLimitCents)} this month`, h("div", { className: "meter" }, h("i", { style: `width:${Math.min(100, (u.sponsoredSpentCents / u.sponsoredLimitCents) * 100)}%` })));
   else usage.textContent = `Free plan: up to ${me!.plan.maxProvidersPerAsk} models per question, with your own keys.`;
-  modal(h("h2", {}, "Models"), h("p", { className: "small muted" }, "Tick the AIs that should answer. Each one replies in its own tab."),
-    h("div", { className: "models" }, ...PROVIDERS.map(providerPanel)),
-    h("label", { className: "check" }, cross, h("span", {}, "Admin review: Claude and GPT read the team's answers and give the final word", me!.plan.crossReview ? "" : " (Pro)")),
-    usage);
+  const toggle = h("div", { className: "seg", role: "tablist" },
+    ...([["team", "Side by side"], ["chain", "Pass-off chain"]] as const).map(([id, label]) => {
+      const b = h("button", { type: "button", role: "tab", "aria-selected": String(askMode === id) }, label);
+      b.onclick = () => { askMode = id; saveChain(); $("model-names").textContent = modelSummary(); modelSheet(); };
+      return b;
+    }));
+  const team = askMode === "team";
+  modal(...([h("h2", {}, "Models"), toggle,
+    team
+      ? h("p", { className: "small muted" }, "Tick the AIs that should answer. Each one replies in its own tab.")
+      : h("p", { className: "small muted" }, "The FrostAIGPT network: each AI does its job, then passes its work to the next. The last one gives the final answer."),
+    team ? null : chainBuilder(),
+    team ? null : h("h3", { className: "sub" }, "Model versions"),
+    h("div", { className: "models" + (team ? "" : " chain") }, ...PROVIDERS.map(providerPanel)),
+    team ? h("label", { className: "check" }, cross, h("span", {}, "Admin review: Claude and GPT read the team's answers and give the final word", me!.plan.crossReview ? "" : " (Pro)")) : null,
+    usage].filter(Boolean) as Node[]));
+}
+
+function chainBuilder(): HTMLElement {
+  const max = Math.min(PROVIDERS.length, me!.plan.maxProvidersPerAsk);
+  const ideas = h("datalist", { id: "role-ideas" }, ...ROLE_IDEAS.map((r) => h("option", { value: r })));
+  const redraw = () => { saveChain(); $("model-names").textContent = modelSummary(); list.replaceWith(chainBuilder()); };
+  const rows = chainSteps.map((s, i) => {
+    const sel = h("select", { "aria-label": `Step ${i + 1} model` },
+      ...PROVIDERS.filter((p) => p.id === s.id || !chainSteps.some((x) => x.id === p.id)).map((p) => h("option", { value: p.id, selected: p.id === s.id }, p.label)));
+    sel.onchange = () => { s.id = sel.value as ProviderId; redraw(); };
+    const role = h("input", { type: "text", value: s.role, placeholder: i === chainSteps.length - 1 ? "Give the final answer" : "Its job, e.g. Write the code", list: "role-ideas", maxLength: 200, "aria-label": `Step ${i + 1} job` });
+    role.oninput = () => { s.role = role.value; saveChain(); };
+    const up = h("button", { type: "button", className: "tiny", disabled: i === 0, "aria-label": "Move up" }, "↑");
+    up.onclick = () => { [chainSteps[i - 1], chainSteps[i]] = [chainSteps[i], chainSteps[i - 1]]; redraw(); };
+    const down = h("button", { type: "button", className: "tiny", disabled: i === chainSteps.length - 1, "aria-label": "Move down" }, "↓");
+    down.onclick = () => { [chainSteps[i + 1], chainSteps[i]] = [chainSteps[i], chainSteps[i + 1]]; redraw(); };
+    const del = h("button", { type: "button", className: "tiny", disabled: chainSteps.length <= 1, "aria-label": "Remove step" }, "✕");
+    del.onclick = () => { chainSteps.splice(i, 1); redraw(); };
+    const color = PROVIDERS.find((p) => p.id === s.id)!.color;
+    return h("div", { className: "step", style: `--c:${color}` }, h("span", { className: "num" }, String(i + 1)), sel, role, h("span", { className: "moves" }, up, down, del));
+  });
+  const add = h("button", { type: "button", disabled: chainSteps.length >= max }, "＋ Add step");
+  add.onclick = () => { const next = PROVIDERS.find((p) => !chainSteps.some((s) => s.id === p.id)); if (next) { chainSteps.push({ id: next.id, role: "" }); redraw(); } };
+  const list = h("div", { className: "chain-list" }, ideas, ...rows,
+    h("div", { className: "row" }, add, chainSteps.length >= max && max < PROVIDERS.length ? h("small", { className: "muted" }, `${me!.plan.label} allows ${max} steps.`) : null));
+  return list;
 }
 
 // ---------- safe rich text ----------
@@ -459,6 +508,7 @@ function githubModal() {
 }
 
 function modelSummary(): string {
+  if (askMode === "chain") return chainSteps.map((s) => PROVIDERS.find((p) => p.id === s.id)!.label).join(" → ") || "build a chain";
   const on = PROVIDERS.filter((p) => enabled[p.id]).map((p) => p.label);
   return on.length ? on.join(" · ") : "pick models";
 }
@@ -493,11 +543,14 @@ function workspace() {
   send.onclick = async () => {
     const text = prompt.value.trim();
     if (!text) return;
-    const providers = PROVIDERS.filter((p) => enabled[p.id]).map((p) => ({ id: p.id, model: (modelChoice[p.id] ?? "").trim() }));
-    if (!providers.length || providers.some((p) => !p.model)) { modelSheet(); return toast(providers.length ? "Choose a model for each AI you ticked." : "Pick at least one model.", true); }
-    const sig = JSON.stringify([room, text, providers, pending.map((a) => [a.name, a.size])]);
+    const chain = askMode === "chain";
+    const providers = chain
+      ? chainSteps.map((s) => ({ id: s.id, model: (modelChoice[s.id] ?? "").trim(), role: s.role.trim() }))
+      : PROVIDERS.filter((p) => enabled[p.id]).map((p) => ({ id: p.id, model: (modelChoice[p.id] ?? "").trim() }));
+    if (!providers.length || providers.some((p) => !p.model)) { modelSheet(); return toast(providers.length ? (chain ? "Add a key and pick a model version for each step." : "Choose a model for each AI you ticked.") : "Pick at least one model.", true); }
+    const sig = JSON.stringify([room, text, providers, chain, pending.map((a) => [a.name, a.size])]);
     if (!lastAsk || (lastAsk as any).sig !== sig) {
-      lastAsk = { prompt: text, requestId: crypto.randomUUID(), providers, crossReview: crossReview && me!.plan.crossReview, attachments: [...pending] };
+      lastAsk = { prompt: text, requestId: crypto.randomUUID(), providers, crossReview: !chain && crossReview && me!.plan.crossReview, attachments: [...pending], ...(chain ? { mode: "chain" as const } : {}) };
       (lastAsk as any).sig = sig;
     }
     await runAsk(lastAsk, send, () => { prompt.value = ""; grow(); pending = []; renderChips(); });
@@ -537,16 +590,43 @@ function thinkingTurn(a: NonNullable<typeof lastAsk>): HTMLElement {
     })));
 }
 
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Resolves once every picked model's answer for this question is saved (checked from 10 s on). */
+async function answersSaved(a: NonNullable<typeof lastAsk>, askRoom: string): Promise<void> {
+  await sleep(10_000);
+  for (let i = 0; i < 120; i++) {
+    if (document.visibilityState === "visible") {
+      try {
+        const { posts } = await api<{ posts: any[] }>(`/api/posts?room=${encodeURIComponent(askRoom)}`);
+        const got = posts.filter((p) => p.request_id === a.requestId && (p.kind === "answer" || p.kind === "pass")).length;
+        if (got >= a.providers.length) return;
+      } catch { /* offline for a moment: keep watching */ }
+    }
+    await sleep(4_000);
+  }
+  return new Promise(() => {}); // give up quietly; the request itself may still finish
+}
+
 async function runAsk(a: NonNullable<typeof lastAsk>, btn: HTMLButtonElement | null, done: () => void, retry = false) {
   if (btn) btn.disabled = true;
   const feed = $("feed");
   if (feed && !retry) { feed.querySelector(".empty")?.remove(); feed.append(thinkingTurn(a)); feed.lastElementChild?.scrollIntoView({ block: "end", behavior: "smooth" }); }
+  const askRoom = room;
   try {
-    const r = await api<{ results: any[]; reviews: any[] }>("/api/ask", {
-      body: { room, prompt: a.prompt, requestId: a.requestId, providers: a.providers, crossReview: a.crossReview, retry, attachments: a.attachments.map(({ name, mime, data }) => ({ name, mime, data })) },
+    const askP = api<{ results: any[]; reviews: any[] }>("/api/ask", {
+      body: { room, prompt: a.prompt, requestId: a.requestId, providers: a.providers, crossReview: a.crossReview, retry, mode: a.mode, attachments: a.attachments.map(({ name, mime, data }) => ({ name, mime, data })) },
     });
+    // Phones often drop a long request when the screen locks or the app is switched,
+    // which used to leave "thinking…" forever even though the answers were saved.
+    // So also watch the saved answers, and show them as soon as they're all there.
+    const r = await Promise.race([askP, answersSaved(a, askRoom).then(() => null)]);
     done();
-    await loadFeed(r.results.filter((x) => !x.ok), a);
+    if (r) await loadFeed(r.results.filter((x) => !x.ok), a);
+    else {
+      if (room === askRoom) await loadFeed([], a);
+      askP.then((late) => { if (room === askRoom) loadFeed(late.results.filter((x) => !x.ok), a); }).catch(() => {});
+    }
     me = await api<Me>("/api/me");
     renderNav();
   } catch (e: any) {
@@ -572,9 +652,12 @@ function answersView(items: HTMLElement[], labels: { label: string; color: strin
   // The admins' final word opens first; the team's individual answers sit in the other tabs.
   const order = items.map((_, i) => i).sort((a, b) => Number(items[b].classList.contains("verdict")) - Number(items[a].classList.contains("verdict")));
   items = order.map((i) => items[i]); labels = order.map((i) => labels[i]);
-  const panes = items.map((el, i) => { el.hidden = i !== 0; return el; });
+  // In a pass-off chain the tabs stay in step order and the last step's answer opens first.
+  let open = 0;
+  items.forEach((el, i) => { if (el.classList.contains("final")) open = i; });
+  const panes = items.map((el, i) => { el.hidden = i !== open; return el; });
   const tabs = h("div", { className: "tabs", role: "tablist" }, ...labels.map((l, i) => {
-    const b = h("button", { role: "tab", "aria-selected": String(i === 0), style: `--c:${l.color}` }, l.label);
+    const b = h("button", { role: "tab", "aria-selected": String(i === open), style: `--c:${l.color}` }, l.label);
     b.onclick = () => {
       tabs.querySelectorAll("button").forEach((x, k) => x.setAttribute("aria-selected", String(k === i)));
       panes.forEach((p, k) => (p.hidden = k !== i));
@@ -600,21 +683,23 @@ async function loadFeed(failures: any[] = [], ask: typeof lastAsk = null) {
   feed.replaceChildren(...groups.map((g) => {
     const last = ask && g.q?.request_id === ask.requestId;
     const labels: { label: string; color: string }[] = [];
+    const passes = g.answers.filter((a) => a.kind === "pass");
     const items = g.answers.map((a) => {
       const verdict = a.kind === "review" && ADMIN_LABELS.has(a.author);
-      const label = a.kind === "review" ? (verdict ? `♊\uFE0E ${a.author} verdict` : `${a.author} review`) : a.author;
+      const step = a.kind === "pass" ? passes.indexOf(a) + 1 : 0;
+      const label = step ? `${step}. ${a.author}${step === passes.length ? " ✓" : ""}` : a.kind === "review" ? (verdict ? `♊\uFE0E ${a.author} verdict` : `${a.author} review`) : a.author;
       const color = LABEL_COLOR[a.author] ?? "var(--ice)";
       labels.push({ label, color });
       const copy = h("button", { type: "button" }, "Copy");
       copy.onclick = () => copyText(a.body);
-      return h("div", { className: "answer" + (a.kind === "review" ? " review" : "") + (verdict ? " verdict" : ""), style: `--c:${color}` },
-        h("div", { className: "who" }, h("span", { className: "dot" }), label, verdict ? h("em", { className: "admin" }, "final word") : a.kind !== "review" && ADMIN_LABELS.has(a.author) ? h("em", { className: "admin" }, "admin") : null, h("small", {}, a.model ?? "")),
+      return h("div", { className: "answer" + (a.kind === "review" ? " review" : "") + (verdict ? " verdict" : "") + (step && step === passes.length ? " final" : ""), style: `--c:${color}` },
+        h("div", { className: "who" }, h("span", { className: "dot" }), label, verdict ? h("em", { className: "admin" }, "final word") : step ? h("em", { className: "admin" }, step === passes.length ? "final answer" : `step ${step} of ${passes.length}`) : a.kind !== "review" && ADMIN_LABELS.has(a.author) ? h("em", { className: "admin" }, "admin") : null, h("small", {}, a.model ?? "")),
         ...renderText(a.body), h("div", { className: "actions" }, copy));
     });
     if (last) for (const f of failures) {
       const pr = PROVIDERS.find((p) => p.id === f.provider);
       const retry = h("button", { className: "danger tiny", style: "margin-top:6px" }, "Retry");
-      retry.onclick = () => runAsk({ ...ask!, providers: ask!.providers.filter((p) => p.id === f.provider), crossReview: false }, retry, () => {}, true);
+      retry.onclick = () => runAsk(ask!.mode === "chain" ? ask! : { ...ask!, providers: ask!.providers.filter((p) => p.id === f.provider), crossReview: false }, retry, () => {}, true);
       labels.push({ label: `${pr?.label ?? f.provider} ⚠`, color: "var(--red)" });
       items.push(h("div", { className: "answer fail" }, h("div", { className: "who" }, `${pr?.label ?? f.provider} couldn't answer`), h("div", { className: "txt" }, h("p", {}, ...inline(f.message))), retry));
     }

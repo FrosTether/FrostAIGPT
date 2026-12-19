@@ -38,6 +38,7 @@ const SESSION_DAYS = 30;
 const CHALLENGE_MS = 120_000;
 const MAX_PENDING = 200;
 const MAX_PROMPT = 20_000;
+const MAX_ROLE = 200; // characters in one pass-off step's job description
 const MAX_OUTPUT_TOKENS = 2_000;
 const HISTORY_POSTS = 60;
 const MODEL_RE = /^[A-Za-z0-9._:\/-]{1,100}$/;
@@ -173,7 +174,7 @@ type ProviderOutcome =
   | { provider: ProviderId; model: string; ok: false; code: string; message: string };
 
 async function runProvider(args: {
-  db: D1Like; env: Env; plan: Plan; user: User; room: string; requestId: string; kind: "answer" | "review";
+  db: D1Like; env: Env; plan: Plan; user: User; room: string; requestId: string; kind: "answer" | "review" | "pass";
   pick: ProviderPick; history: Turn[]; promptChars: number; deps: Deps; now: number; retryFailed?: boolean; system?: string;
 }): Promise<ProviderOutcome> {
   const { db, env, plan, user, room, requestId, kind, pick, deps, now } = args;
@@ -293,7 +294,8 @@ function parseAttachments(v: unknown): { ok: true; files: { name: string; mime: 
 }
 
 async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: Deps, now: number): Promise<Response> {
-  const b = await body<{ room: string; prompt: string; requestId: string; providers: ProviderPick[]; crossReview: boolean; retry: boolean; attachments: InAtt[] }>(req, MAX_ASK_BODY);
+  const b = await body<{ room: string; prompt: string; requestId: string; providers: (ProviderPick & { role?: string })[]; crossReview: boolean; retry: boolean; attachments: InAtt[]; mode?: string }>(req, MAX_ASK_BODY);
+  const chain = b.mode === "chain";
   const room = normRoom(b.room);
   const prompt = typeof b.prompt === "string" ? b.prompt.trim() : "";
   const requestId = str(b.requestId, 40);
@@ -303,10 +305,12 @@ async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: D
   const parsed = parseAttachments(b.attachments);
   if (!parsed.ok) return err(400, parsed.error);
   const picks: ProviderPick[] = [];
+  const roles: string[] = [];
   for (const p of Array.isArray(b.providers) ? b.providers : []) {
     if (!p || !PROVIDERS.includes(p.id as ProviderId) || typeof p.model !== "string" || !MODEL_RE.test(p.model)) return err(400, "Unknown model.");
     if (picks.some((x) => x.id === p.id)) return err(400, "Pick each provider once.");
     picks.push({ id: p.id as ProviderId, model: p.model });
+    roles.push(typeof p.role === "string" ? p.role.replace(/\s+/g, " ").trim().slice(0, MAX_ROLE) : "");
   }
 
   // roomAccess
@@ -316,7 +320,7 @@ async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: D
   const plan = await loadPlan(db, env, user.id, now);
   const already = await db.prepare(`SELECT 1 AS x FROM usage_ledger WHERE user_id=? AND request_id=? LIMIT 1`).bind(user.id, requestId).first();
   const gate = checkAsk(plan, picks.map((p) => p.id), {
-    crossReview: !!b.crossReview,
+    crossReview: !!b.crossReview && !chain,
     asksInLastHour: already ? 0 : await asksLastHour(db, user.id, now), // a retry of the same question isn't a new ask
   });
   if (!gate.ok) return err(gate.code === "upgrade_required" ? 402 : 429, gate.message, { code: gate.code });
@@ -335,9 +339,13 @@ async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: D
   const kept = posts.filter((p) => !(p.request_id === requestId && p.kind !== "question"));
   const atts = await attachmentsFor(db, user.id, room, kept.filter((p) => p.kind === "question").map((p) => p.request_id ?? ""), true);
   const history = toTurns(kept, names, atts, requestId);
-  const askedNames = picks.map((p) => ADAPTERS[p.id].label).join(", ");
-  const system = `${SYSTEM_PROMPT} This question was sent to: ${askedNames}.`;
+  const askedNames = picks.map((p) => ADAPTERS[p.id].label).join(chain ? " → " : ", ");
+  const system = chain
+    ? `${SYSTEM_PROMPT} This is a FrostAIGPT pass-off chain: ${askedNames}. Each model builds on the work before it and hands a better version to the next.`
+    : `${SYSTEM_PROMPT} This question was sent to: ${askedNames}.`;
   const promptChars = history.reduce((n, t) => n + t.text.length + (t.images?.length ?? 0) * 1500 * 3, system.length);
+
+  if (chain) return json(200, { requestId, results: await runChain({ db, env, plan, user, room, requestId, picks, roles, history, system, deps, now, retry: !!b.retry }), reviews: [] });
 
   const settled = await Promise.allSettled(picks.map((pick) =>
     runProvider({ db, env, plan, user, room, requestId, kind: "answer", pick, history, promptChars, deps, now, retryFailed: !!b.retry, system })));
@@ -367,6 +375,43 @@ async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: D
       s.status === "fulfilled" ? s.value : { provider: reviewers[i].provider, model: reviewers[i].model, ok: false, code: "internal", message: "Review failed." });
   }
   return json(200, { requestId, results, reviews });
+}
+
+/**
+ * Pass-off chain: the models run one after another in the order picked. Each step
+ * sees the question plus every earlier step's work, gets its job (role), and its
+ * answer is handed to the next. The last step gives the final answer. A failed
+ * step is skipped and the chain carries on. On Retry, finished steps return their
+ * saved answer (no new charge), so only the failed steps run again.
+ */
+async function runChain(a: {
+  db: D1Like; env: Env; plan: Plan; user: User; room: string; requestId: string; picks: ProviderPick[]; roles: string[];
+  history: Turn[]; system: string; deps: Deps; now: number; retry: boolean;
+}): Promise<ProviderOutcome[]> {
+  const results: ProviderOutcome[] = [];
+  const handed: Turn[] = [];
+  const n = a.picks.length;
+  for (let i = 0; i < n; i++) {
+    const pick = a.picks[i];
+    const last = i === n - 1;
+    const job = a.roles[i] || (i === 0 ? "Draft the answer." : last ? "Give the final answer." : "Improve the work so far.");
+    const brief = [
+      `Pass-off step ${i + 1} of ${n}. Your job: ${job}`,
+      handed.length ? "The earlier steps' work is above. Build on it, fix what's wrong, and keep what's right." : "You go first.",
+      last ? "You're the last step: give the complete final answer to the question." : `Your answer is handed to ${ADAPTERS[a.picks[i + 1].id].label} next.`,
+    ].join(" ");
+    const history: Turn[] = [...a.history, ...handed, { role: "user", text: brief, author: "FrostAIGPT" }];
+    const promptChars = history.reduce((s, t) => s + t.text.length + (t.images?.length ?? 0) * 1500 * 3, a.system.length);
+    let out: ProviderOutcome;
+    try {
+      out = await runProvider({ db: a.db, env: a.env, plan: a.plan, user: a.user, room: a.room, requestId: a.requestId, kind: "pass", pick, history, promptChars, deps: a.deps, now: a.now + i, retryFailed: a.retry, system: a.system });
+    } catch {
+      out = { provider: pick.id, model: pick.model, ok: false, code: "internal", message: "Something went wrong with this model." };
+    }
+    results.push(out);
+    if (out.ok) handed.push({ role: "assistant", text: out.text, author: `Step ${i + 1}: ${ADAPTERS[pick.id].label}` });
+  }
+  return results;
 }
 
 async function nameMap(db: D1Like, ids: string[]): Promise<Map<string, string>> {

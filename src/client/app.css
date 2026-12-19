@@ -176,3 +176,18 @@ button.primary:hover{filter:brightness(1.08)}
 em.admin{font-style:normal;font-size:10.5px;font-weight:700;letter-spacing:.5px;text-transform:uppercase;padding:1px 7px;border-radius:999px;background:var(--grad);color:#fff}
 .answer.verdict{border:1px solid transparent;border-radius:18px;padding:12px 14px;background:linear-gradient(var(--panel),var(--panel)) padding-box,var(--grad) border-box}
 .answer.verdict .who{color:var(--text)}
+
+/* pass-off builder */
+.seg{display:flex;gap:4px;background:var(--bg2);border:1px solid var(--line);border-radius:999px;padding:3px;margin:4px 0 10px}
+.seg button{flex:1;border:0;background:transparent;color:var(--muted);border-radius:999px;padding:7px 10px}
+.seg button[aria-selected=true]{background:var(--grad);color:#fff}
+.chain-list{display:flex;flex-direction:column;gap:8px;margin:6px 0 4px}
+.step{display:grid;grid-template-columns:26px minmax(90px,120px) 1fr auto;gap:8px;align-items:center;border:1px solid var(--line);border-left:3px solid var(--c);border-radius:14px;padding:8px;background:var(--bg2)}
+.step .num{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;background:var(--c);color:#111;font-weight:700;font-size:13px}
+.step select,.step input{margin:0;padding:8px 10px;font-size:14px;width:100%}
+.step .moves{display:flex;gap:4px}
+.step .moves button{padding:4px 8px}
+@media (max-width:520px){.step{grid-template-columns:26px 1fr auto}.step input{grid-column:2/4;grid-row:2}}
+h3.sub{font-size:14px;color:var(--muted);font-weight:600;margin:14px 0 6px}
+.models.chain .prov header input[type=checkbox]{display:none}
+.answer.final{border:1px solid transparent;border-radius:18px;padding:12px 14px;background:linear-gradient(var(--panel),var(--panel)) padding-box,var(--grad) border-box}
