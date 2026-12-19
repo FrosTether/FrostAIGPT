@@ -38,6 +38,10 @@ Payments: **Stripe only** (card subscriptions + customer portal). BTCPay code in
 - Files are stored in D1 (`attachments`) and served at `/api/file/:id`, only to people who can see the room.
 - PDFs aren't supported yet.
 
+## Install and Android
+
+FrozenGPT is an installable web app: it has a manifest, icons, a service worker that caches the app's own files (never `/api/`), and an Install button. To wrap it as a Play Store app (Trusted Web Activity), follow [docs/ANDROID.md](docs/ANDROID.md); the site's Android app link turns on when `ANDROID_PACKAGE` and `ANDROID_CERT_SHA256` are set.
+
 ## Configuration (Worker settings)
 
 | Name | Kind | Notes |
@@ -49,6 +53,7 @@ Payments: **Stripe only** (card subscriptions + customer portal). BTCPay code in
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `XAI_API_KEY`, `GEMINI_API_KEY` | secrets, optional | used by the owner, and by Pro only for priced models |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_PRO` | secrets | card payments stay off until all three are set |
 | `PUBLIC_URL` | var | e.g. `https://frozengpt.finux.tech` |
+| `ANDROID_PACKAGE`, `ANDROID_CERT_SHA256` | vars, optional | turn on `/.well-known/assetlinks.json` for the Android app |
 
 Stripe webhook: `POST /api/billing/webhook/stripe` (events `customer.subscription.*`).
 
@@ -56,7 +61,7 @@ Stripe webhook: `POST /api/billing/webhook/stripe` (events `customer.subscriptio
 
 ```
 npm install
-npm test        # 49 tests: freemium modules, fOTR, and the Worker's routes against SQLite
+npm test        # 50 tests: freemium modules, fOTR, and the Worker's routes against SQLite
 npm run typecheck
 npm run build   # dist/worker.js
 ```

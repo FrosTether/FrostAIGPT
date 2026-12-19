@@ -9,7 +9,7 @@ import { createSoundKey, challengeMessage, sign, b64, type Identity } from "../l
 
 const HOST = "frozengpt.finux.tech";
 const ITER = 100_000;
-const assets = { html: "<html>app</html>", js: "/*js*/", css: "/*css*/" };
+const assets = { html: "<html>app</html>", js: "/*js*/", css: "/*css*/", sw: "/*sw*/", manifest: '{"name":"FrozenGPT"}', icons: { "/icon-192.png": "iVBORw0KGgo=" } };
 
 function d1(): D1Like {
   const db = new DatabaseSync(":memory:");
@@ -379,4 +379,24 @@ test("GitHub import: public file links only", async () => {
   assert.equal(ok.json.name, "README.md");
   assert.match(ok.json.text, /frost-qore/);
   assert.equal((await s.ob.req("/api/import/github", { body: { url: "https://example.com/x" } })).status, 400);
+});
+
+test("installable app: manifest, service worker, icons; Android app link only when configured", async () => {
+  const s = await setup();
+  const page = await s.ob.req("/");
+  assert.match(page.res.headers.get("content-security-policy") ?? "", /manifest-src 'self'; worker-src 'self'/);
+  const m = await s.ob.req("/manifest.webmanifest", { noHeader: true });
+  assert.equal(m.res.headers.get("content-type"), "application/manifest+json");
+  const sw = await s.ob.req("/sw.js", { noHeader: true });
+  assert.equal(sw.res.headers.get("service-worker-allowed"), "/");
+  const icon = await s.ob.req("/icon-192.png", { noHeader: true });
+  assert.equal(icon.res.headers.get("content-type"), "image/png");
+  assert.equal((await s.ob.req("/.well-known/assetlinks.json", { noHeader: true })).status, 404);
+  const fp = Array.from({ length: 32 }, () => "AB").join(":");
+  const b = new Browser({ ...s.env, ANDROID_PACKAGE: "tech.finux.frozengpt", ANDROID_CERT_SHA256: fp.toLowerCase() }, s.deps);
+  const al = await b.req("/.well-known/assetlinks.json", { noHeader: true });
+  assert.equal(al.json[0].target.package_name, "tech.finux.frozengpt");
+  assert.deepEqual(al.json[0].target.sha256_cert_fingerprints, [fp]);
+  const bad = new Browser({ ...s.env, ANDROID_PACKAGE: "tech.finux.frozengpt", ANDROID_CERT_SHA256: "nope" }, s.deps);
+  assert.equal((await bad.req("/.well-known/assetlinks.json", { noHeader: true })).status, 404);
 });

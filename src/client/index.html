@@ -5,12 +5,20 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#000000">
 <title>FrozenGPT · Finux</title>
+<meta name="description" content="GPT, Claude, Grok and Gemini in one engineering workspace.">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="FrozenGPT">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon-192.png" type="image/png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="stylesheet" href="/app.css">
 </head>
 <body>
 <canvas id="waves" aria-hidden="true"></canvas>
 <header class="top">
-  <div class="brand"><span class="logo">Frozen<b>GPT</b></span><span class="by">by Finux</span></div>
+  <div class="brand"><span class="logo">Frozen<b>GPT</b></span><span class="by">by Finux</span> <button id="btn-install" class="accent tiny" hidden>Install app</button></div>
   <nav id="nav" hidden>
     <select id="room" aria-label="Room"></select>
     <span id="plan" class="badge"></span>

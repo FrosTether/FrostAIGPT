@@ -733,6 +733,23 @@ async function boot() {
   if (billing === "success") { toast("Thanks! Your Pro plan starts as soon as Stripe confirms the payment."); history.replaceState(null, "", "/"); }
 }
 
+// ---------- installable app ----------
+let installPrompt: any = null;
+addEventListener("beforeinstallprompt", (e: Event) => {
+  e.preventDefault();
+  installPrompt = e;
+  $("btn-install").hidden = false;
+});
+addEventListener("appinstalled", () => { installPrompt = null; $("btn-install").hidden = true; toast("FrozenGPT is installed. Open it from your home screen."); });
+$("btn-install").onclick = async () => {
+  if (!installPrompt) return;
+  installPrompt.prompt();
+  await installPrompt.userChoice.catch(() => null);
+  installPrompt = null;
+  $("btn-install").hidden = true;
+};
+if ("serviceWorker" in navigator) addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
+
 $("btn-settings").onclick = settingsModal;
 $("btn-upgrade").onclick = planModal;
 $("plan").onclick = planModal;

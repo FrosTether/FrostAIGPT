@@ -18,6 +18,8 @@ export interface Env extends PayEnv {
   FINUX_VAULT?: string;
   OWNER_USER_IDS?: string;
   MODEL_PRICES?: string;
+  ANDROID_PACKAGE?: string; // e.g. tech.finux.frozengpt
+  ANDROID_CERT_SHA256?: string; // signing certificate fingerprint(s), comma-separated
   OPENAI_API_KEY?: string;
   ANTHROPIC_API_KEY?: string;
   XAI_API_KEY?: string;
@@ -25,7 +27,7 @@ export interface Env extends PayEnv {
   [k: string]: unknown;
 }
 
-export interface Assets { html: string; js: string; css: string }
+export interface Assets { html: string; js: string; css: string; sw?: string; manifest?: string; icons?: Record<string, string> }
 export interface Deps { fetchImpl?: typeof fetch; now?: () => number }
 
 const PROVIDERS: ProviderId[] = ["openai", "anthropic", "xai", "gemini"];
@@ -384,7 +386,7 @@ export async function handle(req: Request, rawEnv: Env, assets: Assets, deps: De
         "content-type": "text/html; charset=utf-8",
         "cache-control": "no-store",
         "content-security-policy":
-          "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+          "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
         ...SECURITY_HEADERS,
       },
     });
@@ -392,6 +394,25 @@ export async function handle(req: Request, rawEnv: Env, assets: Assets, deps: De
   if (req.method === "GET" && path === "/app.js") return new Response(assets.js, { headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-cache", ...SECURITY_HEADERS } });
   if (req.method === "GET" && path === "/app.css") return new Response(assets.css, { headers: { "content-type": "text/css; charset=utf-8", "cache-control": "no-cache", ...SECURITY_HEADERS } });
   if (req.method === "GET" && path === "/health") return json(200, { ok: true });
+
+  // Installable app (PWA) and the Android app link.
+  if (req.method === "GET" && path === "/sw.js" && assets.sw) {
+    return new Response(assets.sw, { headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-cache", "service-worker-allowed": "/", ...SECURITY_HEADERS } });
+  }
+  if (req.method === "GET" && path === "/manifest.webmanifest" && assets.manifest) {
+    return new Response(assets.manifest, { headers: { "content-type": "application/manifest+json", "cache-control": "no-cache", ...SECURITY_HEADERS } });
+  }
+  if (req.method === "GET" && assets.icons?.[path]) {
+    const bytes = Uint8Array.from(atob(assets.icons[path]), (c) => c.charCodeAt(0));
+    return new Response(bytes, { headers: { "content-type": "image/png", "cache-control": "public, max-age=86400", ...SECURITY_HEADERS } });
+  }
+  if (req.method === "GET" && path === "/.well-known/assetlinks.json") {
+    const pkg = env.ANDROID_PACKAGE?.trim();
+    const prints = (env.ANDROID_CERT_SHA256 ?? "").split(",").map((x) => x.trim().toUpperCase()).filter((x) => /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/.test(x));
+    if (!pkg || !/^[a-zA-Z][\w]*(\.[a-zA-Z][\w]*)+$/.test(pkg) || !prints.length) return new Response("Not found", { status: 404, headers: SECURITY_HEADERS });
+    return new Response(JSON.stringify([{ relation: ["delegate_permission/common.handle_all_urls"], target: { namespace: "android_app", package_name: pkg, sha256_cert_fingerprints: prints } }]),
+      { headers: { "content-type": "application/json", "cache-control": "public, max-age=3600", ...SECURITY_HEADERS } });
+  }
   if (!path.startsWith("/api/")) return new Response("Not found", { status: 404 });
 
   // Payment webhooks authenticate by signature, not by session or header.
