@@ -215,25 +215,17 @@ test("the same question sent twice is answered and paid for once", async () => {
   assert.equal(posts.filter((p: any) => p.kind === "answer").length, 1);
 });
 
-test("Pro included usage is capped and reserved up front", async () => {
-  const s = await setup({ MODEL_PRICES: JSON.stringify({ "openai:m1": [100_000, 100_000] }) }); // $1 per 1k tokens: 2k output reserve = $2+
+test("Pro uses only the customer's own keys, never the owner's", async () => {
+  const s = await setup({ MODEL_PRICES: JSON.stringify({ "openai:m1": [100, 400] }) });
   const alice = await member(s, 2, "Alice");
   await s.env.DB.prepare(`INSERT INTO subscriptions (user_id, plan, status, current_period_end, provider, updated) VALUES (?, 'pro', 'active', ?, 'stripe', ?)`)
     .bind((await identity(2)).userId, Date.now() + 86_400_000, Date.now()).run();
   assert.equal((await alice.req("/api/me")).json.plan.id, "pro");
-  const ask = () => alice.req("/api/ask", { body: { room: "private", prompt: "p", requestId: uuid(), providers: [{ id: "openai", model: "m1" }] } });
-  const r1 = await ask();
-  assert.equal(r1.json.results[0].ok, true);
-  assert.equal(r1.json.results[0].sponsored, true);
-  assert.ok(r1.json.results[0].costCents > 0);
-  let exhausted = false;
-  for (let i = 0; i < 40 && !exhausted; i++) exhausted = (await ask()).json.results[0].code === "budget_exhausted";
-  assert.ok(exhausted);
-  const spent = (await alice.req("/api/me")).json.usage.sponsoredSpentCents;
-  assert.ok(spent <= 500, `spent ${spent}`);
-  // unpriced model is refused for included usage
-  const r = await alice.req("/api/ask", { body: { room: "private", prompt: "p", requestId: uuid(), providers: [{ id: "anthropic", model: "m1" }] } });
-  assert.equal(r.json.results[0].code, "unpriced_model");
+  const before = s.calls.length;
+  const r = await alice.req("/api/ask", { body: { room: "private", prompt: "p", requestId: uuid(), providers: [{ id: "openai", model: "m1" }] } });
+  assert.equal(r.json.results[0].ok, false);
+  assert.equal(r.json.results[0].code, "no_key");
+  assert.equal(s.calls.length, before); // no provider call was made on the owner's key
 });
 
 test("tenants are isolated: private rooms, team rooms and keys", async () => {

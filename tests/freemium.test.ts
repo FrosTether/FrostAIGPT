@@ -68,9 +68,17 @@ test("free users never inherit the owner's env keys", async () => {
   assert.equal(owner.ok && owner.key, ENV.OPENAI_API_KEY);
 });
 
-test("Pro sponsored usage: unpriced model refused, budget enforced, owner unlimited", async () => {
+test("Pro never spends the owner's server keys, even for priced models", async () => {
   const db = d1();
-  const base = { db, env: ENV, userId: "bob", plan: PLANS.pro, userKey: null, promptChars: 3000, maxOutputTokens: 1000 };
+  const pro = await chooseKey({ db, env: ENV, userId: "bob", plan: PLANS.pro, userKey: null, provider: "openai", model: "m1", promptChars: 3000, maxOutputTokens: 1000 });
+  assert.equal(!pro.ok && pro.code, "no_key");
+  const byo = await chooseKey({ db, env: ENV, userId: "bob", plan: PLANS.pro, userKey: "sk-bob", provider: "openai", model: "m1", promptChars: 3000, maxOutputTokens: 1000 });
+  assert.deepEqual(byo, { ok: true, key: "sk-bob", sponsored: false, reserveCents: 0 });
+});
+
+test("sponsored budget engine (if a plan ever gets one): unpriced refused, budget enforced", async () => {
+  const db = d1();
+  const base = { db, env: ENV, userId: "bob", plan: { ...PLANS.pro, sponsoredCentsPerMonth: 500 }, userKey: null, promptChars: 3000, maxOutputTokens: 1000 };
   const unpriced = await chooseKey({ ...base, provider: "anthropic", model: "x" });
   assert.equal(!unpriced.ok && unpriced.code, "unpriced_model");
   const c = await chooseKey({ ...base, provider: "openai", model: "m1" });

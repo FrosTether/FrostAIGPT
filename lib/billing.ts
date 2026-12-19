@@ -64,7 +64,7 @@ export async function chooseKey(args: {
   if (plan.id === "owner" && envKey) return { ok: true, key: envKey, sponsored: true, reserveCents: 0 };
 
   if (!(plan.sponsoredCentsPerMonth > 0) || !envKey) {
-    return { ok: false, code: "no_key", message: `Add your own ${provider} API key in Settings, or upgrade to Pro for included usage.` };
+    return { ok: false, code: "no_key", message: `Add your own ${provider} API key in Settings to use this model.` };
   }
   const price = priceOf(env, provider, model);
   if (!price) return { ok: false, code: "unpriced_model", message: "This model isn't available on included usage. Use your own key." };

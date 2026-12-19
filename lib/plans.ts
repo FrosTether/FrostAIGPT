@@ -45,8 +45,8 @@ export const PLANS: Record<PlanId, Plan> = {
     id: "pro",
     label: "Pro",
     priceCents: 1000,
-    // Kept well under the price so a heavy Pro user can never cost more than they pay.
-    sponsoredCentsPerMonth: 500,
+    // Bring your own keys: the owner's server keys are never spent on customers (Jacob, Dec 19).
+    sponsoredCentsPerMonth: 0,
     maxProvidersPerAsk: 4,
     crossReview: true,
     maxOwnedTeamRooms: 10,
