@@ -2,14 +2,16 @@
 import { createSoundKey, openSoundKey, challengeMessage, sign, b64, SoundKeyError, type Identity } from "../../lib/fotr.ts";
 
 type ProviderId = "openai" | "anthropic" | "xai" | "gemini" | "meta";
-const PROVIDERS: { id: ProviderId; label: string; color: string }[] = [
-  { id: "openai", label: "GPT", color: "var(--openai)" },
-  { id: "anthropic", label: "Claude", color: "var(--anthropic)" },
+// Claude and GPT are the team's admins: in admin review they give the final word.
+const PROVIDERS: { id: ProviderId; label: string; color: string; admin?: boolean }[] = [
+  { id: "anthropic", label: "Claude", color: "var(--anthropic)", admin: true },
+  { id: "openai", label: "GPT", color: "var(--openai)", admin: true },
   { id: "xai", label: "Grok", color: "var(--xai)" },
   { id: "gemini", label: "Gemini", color: "var(--gemini)" },
   { id: "meta", label: "Muse", color: "var(--meta)" },
 ];
 const LABEL_COLOR: Record<string, string> = Object.fromEntries(PROVIDERS.map((p) => [p.label, p.color]));
+const ADMIN_LABELS = new Set(PROVIDERS.filter((p) => p.admin).map((p) => p.label));
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, any> = {}, ...kids: (Node | string | null | false | undefined)[]): HTMLElementTagNameMap[K] {
@@ -63,7 +65,7 @@ function waves() {
   const draw = () => {
     const w = (c.width = innerWidth * devicePixelRatio), hh = (c.height = 220 * devicePixelRatio);
     g.clearRect(0, 0, w, hh);
-    for (const [color, amp, freq, speed, off] of [["#22e4ff", 26, 1.6, 1, 0], ["#ff8a1f", 18, 2.3, -1.4, 1.7], ["#22e4ff", 10, 4.1, 2, 3.1]] as const) {
+    for (const [color, amp, freq, speed, off] of [["#4f8cff", 26, 1.6, 1, 0], ["#9b72cb", 18, 2.3, -1.4, 1.7], ["#d96570", 10, 4.1, 2, 3.1]] as const) {
       g.beginPath();
       g.strokeStyle = color;
       g.globalAlpha = 0.7;
@@ -273,6 +275,10 @@ async function loadRooms() {
   sel.onchange = () => { room = sel.value; loadFeed(); };
 }
 
+function adminTag(p: (typeof PROVIDERS)[number]) {
+  return p.admin ? h("em", { className: "admin", title: "Admin: gives the final word in admin review" }, "admin") : null;
+}
+
 function providerPanel(p: (typeof PROVIDERS)[number]): HTMLElement {
   const hasKey = me!.keys.includes(p.id) || me!.serverKeys.includes(p.id);
   const box = h("input", { type: "checkbox", checked: !!enabled[p.id] });
@@ -286,11 +292,8 @@ function providerPanel(p: (typeof PROVIDERS)[number]): HTMLElement {
     else if (models[0]) { sel.value = models[0]; modelChoice[p.id] = models[0]; }
   };
   if (!hasKey) {
-    note.append("No key yet. ", Object.assign(h("a", { href: "#" }, "Add your key"), { onclick: (e: Event) => { e.preventDefault(); settingsModal(); } }),
-      me!.plan.id === "pro" ? " or use included Pro usage on priced models." : ".");
-    const manual = h("input", { type: "text", placeholder: "Model ID", value: modelChoice[p.id] ?? "" });
-    manual.oninput = () => { modelChoice[p.id] = manual.value.trim(); localStorage.setItem("fz_models", JSON.stringify(modelChoice)); };
-    return h("div", { className: "prov", style: `--c:${p.color}` }, h("header", {}, h("label", {}, box, p.label)), me!.plan.id === "pro" ? manual : null, note);
+    note.append("No key yet. ", Object.assign(h("a", { href: "#" }, "Add your key"), { onclick: (e: Event) => { e.preventDefault(); settingsModal(); } }), ".");
+    return h("div", { className: "prov", style: `--c:${p.color}` }, h("header", {}, h("label", {}, box, p.label, adminTag(p))), note);
   }
   if (modelCache[p.id]) fill(modelCache[p.id]!);
   else {
@@ -300,7 +303,7 @@ function providerPanel(p: (typeof PROVIDERS)[number]): HTMLElement {
       fill(modelCache[p.id]!);
     }).catch((e) => { sel.replaceChildren(h("option", {}, "Couldn't load")); note.textContent = e.message; });
   }
-  return h("div", { className: "prov", style: `--c:${p.color}` }, h("header", {}, h("label", {}, box, p.label), h("small", { className: "ok" }, "key ✓")), sel, note);
+  return h("div", { className: "prov", style: `--c:${p.color}` }, h("header", {}, h("label", {}, box, p.label, adminTag(p)), h("small", { className: "ok" }, "key ✓")), sel, note);
 }
 
 // ---------- safe rich text ----------
@@ -505,7 +508,7 @@ function workspace() {
 
   $("view").replaceChildren(
     h("section", { className: "card" }, picker,
-      h("label", { className: "check" }, cross, h("span", {}, "Cross-review: each model checks the others' answers", me!.plan.crossReview ? "" : " (Pro)"))),
+      h("label", { className: "check" }, cross, h("span", {}, "Admin review: Claude and GPT read the team's answers and give the final word", me!.plan.crossReview ? "" : " (Pro)"))),
     h("div", { id: "feed", className: "feed" }),
     composer, fileIn,
   );
@@ -572,8 +575,9 @@ async function loadFeed(failures: any[] = [], ask: typeof lastAsk = null) {
     const answerEls = g.answers.map((a) => {
       const copy = h("button", { className: "ghost tiny", type: "button", title: "Copy answer" }, "Copy");
       copy.onclick = () => copyText(a.body);
-      return h("article", { className: "a" + (a.kind === "review" ? " review" : ""), style: `--c:${LABEL_COLOR[a.author] ?? "var(--cyan)"}` },
-        h("div", { className: "who" }, h("span", {}, a.kind === "review" ? `${a.author} review` : a.author), h("small", {}, a.model ?? new Date(a.sent).toLocaleString())),
+      const verdict = a.kind === "review" && ADMIN_LABELS.has(a.author);
+      return h("article", { className: "a" + (a.kind === "review" ? " review" : "") + (verdict ? " verdict" : ""), style: `--c:${LABEL_COLOR[a.author] ?? "var(--cyan)"}` },
+        h("div", { className: "who" }, h("span", {}, a.kind === "review" ? (verdict ? `♊\uFE0E ${a.author} · admin verdict` : `${a.author} review`) : a.author, ADMIN_LABELS.has(a.author) && a.kind !== "review" ? h("em", { className: "admin" }, "admin") : null), h("small", {}, a.model ?? new Date(a.sent).toLocaleString())),
         ...renderText(a.body),
         h("div", { className: "actions" }, copy));
     });
@@ -638,7 +642,7 @@ function planModal() {
       row("Models per question", (x) => String(x.maxProvidersPerAsk)),
       row("Your own API keys", () => "✓"),
       row("Included model usage", (x) => (x.sponsoredCentsPerMonth ? `${money(x.sponsoredCentsPerMonth)}/mo` : "–")),
-      row("Cross-review", (x) => yes(x.crossReview)),
+      row("Admin review (Claude + GPT)", (x) => yes(x.crossReview)),
       row("Team rooms", (x) => (x.maxOwnedTeamRooms ? String(x.maxOwnedTeamRooms) : "Join only")),
       row("Questions per hour", (x) => String(x.asksPerHour)),
       row("History kept", (x) => (x.historyDays ? `${x.historyDays} days` : "Forever"))),

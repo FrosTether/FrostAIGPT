@@ -56,7 +56,7 @@ Stripe webhook: `POST /api/billing/webhook/stripe` (events `customer.subscriptio
 
 ```
 npm install
-npm test        # 53 tests: freemium modules, fOTR, and the Worker's routes against SQLite
+npm test        # 54 tests: freemium modules, fOTR, and the Worker's routes against SQLite
 npm run typecheck
 npm run build   # dist/worker.js
 ```

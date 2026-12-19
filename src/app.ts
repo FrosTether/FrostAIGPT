@@ -30,6 +30,8 @@ export interface Assets { html: string; js: string; css: string }
 export interface Deps { fetchImpl?: typeof fetch; now?: () => number }
 
 const PROVIDERS: ProviderId[] = ["openai", "anthropic", "xai", "gemini", "meta"];
+/** Claude and GPT lead the team: they give the final word in admin review (Jacob, Dec 19). */
+export const ADMIN_PROVIDERS: ProviderId[] = ["anthropic", "openai"];
 const SESSION_DAYS = 30;
 const CHALLENGE_MS = 120_000;
 const MAX_PENDING = 200;
@@ -336,21 +338,27 @@ async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: D
   const results: ProviderOutcome[] = settled.map((s, i) =>
     s.status === "fulfilled" ? s.value : { provider: picks[i].id, model: picks[i].model, ok: false, code: "internal", message: "Something went wrong with this model." });
 
-  // Cross-review (Pro/Owner): each model that answered reviews the others' answers.
+  // Admin review (Pro/Owner): Claude and GPT are the team's admins. Whichever of them
+  // answered reads everyone's answers and gives the final word. If neither answered,
+  // every model that answered reviews the others, as before.
   let reviews: ProviderOutcome[] = [];
   const answered = results.filter((r): r is Extract<ProviderOutcome, { ok: true }> => r.ok);
   if (b.crossReview && answered.length >= 2) {
-    const reviewPrompt = "Review the other models' answers above to the latest question. Point out mistakes, risks and anything missing, then give your corrected final answer briefly.";
+    const admins = answered.filter((a) => ADMIN_PROVIDERS.includes(a.provider));
+    const reviewers = admins.length ? admins : answered;
+    const reviewPrompt = admins.length
+      ? "You are an admin of this AI team. Read the team's answers above to the latest question, point out mistakes, risks and anything missing, then give the team's final answer briefly."
+      : "Review the other models' answers above to the latest question. Point out mistakes, risks and anything missing, then give your corrected final answer briefly.";
     const reviewHistory: Turn[] = [
       ...history,
       ...answered.map((a) => ({ role: "assistant" as const, text: a.text, author: ADAPTERS[a.provider].label })),
       { role: "user" as const, text: reviewPrompt, author: user.name },
     ];
     const chars = reviewHistory.reduce((n, t) => n + t.text.length, SYSTEM_PROMPT.length);
-    const rs = await Promise.allSettled(answered.map((a) =>
+    const rs = await Promise.allSettled(reviewers.map((a) =>
       runProvider({ db, env, plan, user, room, requestId: `${requestId}:review`, kind: "review", pick: { id: a.provider, model: a.model }, history: reviewHistory, promptChars: chars, deps, now, system })));
     reviews = rs.map((s, i) =>
-      s.status === "fulfilled" ? s.value : { provider: answered[i].provider, model: answered[i].model, ok: false, code: "internal", message: "Review failed." });
+      s.status === "fulfilled" ? s.value : { provider: reviewers[i].provider, model: reviewers[i].model, ok: false, code: "internal", message: "Review failed." });
   }
   return json(200, { requestId, results, reviews });
 }

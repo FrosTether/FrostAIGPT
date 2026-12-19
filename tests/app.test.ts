@@ -43,6 +43,8 @@ function fakeFetch() {
       return Response.json({ model: "m1", output_text: "openai says hi", usage: { input_tokens: 100, output_tokens: 50 } });
     }
     if (url.includes("api.anthropic.com/v1/messages")) return Response.json({ model: "m1", content: [{ type: "text", text: globalThis.__labelled ? "[Claude] claude says hi" : "claude says hi" }], usage: { input_tokens: 100, output_tokens: 50 } });
+    if (url.includes("api.meta.ai/v1/chat/completions")) return Response.json({ model: "m1", choices: [{ message: { content: "muse says hi" } }], usage: { prompt_tokens: 100, completion_tokens: 50 } });
+    if (url.includes("api.x.ai/v1/chat/completions")) return Response.json({ model: "m1", choices: [{ message: { content: "grok says hi" } }], usage: { prompt_tokens: 100, completion_tokens: 50 } });
     if (url === "https://raw.githubusercontent.com/FrosTether/frost-qore/main/README.md") return new Response("# frost-qore\nhello");
     return new Response("not found", { status: 404 });
   }) as unknown as typeof fetch;
@@ -262,11 +264,18 @@ test("a failed model shows its error, keeps the others, and Retry runs it again 
   assert.equal(s.calls.filter((c) => c.url.includes("/messages")).length, 1);
 });
 
-test("owner cross-review: each model reviews the others", async () => {
-  const s = await setup();
-  const r = await s.ob.req("/api/ask", { body: { room: "private", prompt: "q", requestId: uuid(), crossReview: true, providers: [{ id: "openai", model: "m1" }, { id: "anthropic", model: "m1" }] } });
-  assert.equal(r.json.reviews.length, 2);
+test("owner admin review: Claude and GPT give the final word, other models only answer", async () => {
+  const s = await setup({ META_API_KEY: "owner-meta-key" } as any);
+  const r = await s.ob.req("/api/ask", { body: { room: "private", prompt: "q", requestId: uuid(), crossReview: true, providers: [{ id: "openai", model: "m1" }, { id: "anthropic", model: "m1" }, { id: "meta", model: "m1" }] } });
+  assert.equal(r.json.results.filter((x: any) => x.ok).length, 3);
+  assert.deepEqual(r.json.reviews.map((x: any) => x.provider).sort(), ["anthropic", "openai"]);
   assert.ok(r.json.reviews.every((x: any) => x.ok));
+});
+
+test("review falls back to every model when no admin answered", async () => {
+  const s = await setup({ META_API_KEY: "owner-meta-key", XAI_API_KEY: "owner-xai-key" } as any);
+  const r = await s.ob.req("/api/ask", { body: { room: "private", prompt: "q", requestId: uuid(), crossReview: true, providers: [{ id: "meta", model: "m1" }, { id: "xai", model: "m1" }] } });
+  assert.deepEqual(r.json.reviews.map((x: any) => x.provider).sort(), ["meta", "xai"]);
 });
 
 test("payments: Stripe only; bad webhook signatures rejected; crypto stays off even if configured", async () => {

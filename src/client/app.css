@@ -113,3 +113,40 @@ button.tiny{padding:3px 8px;font-size:12px;border-radius:7px}
 .composer .tools .left button{padding:7px 10px;font-size:14px}
 .composer .tools .right button{padding:9px 18px}
 .code pre{padding-right:64px}
+
+/* ---- Twin theme (Dec 19): soft dark surfaces, blue→violet→rose gradient, rounded pills ---- */
+:root{--bg:#0e0f13;--panel:#16171d;--panel2:#1d1f27;--line:#2a2d38;--text:#e8eaf0;--muted:#9aa0ae;
+--cyan:#7aa7ff;--orange:#e7849a;--grad:linear-gradient(90deg,#4f8cff,#9b72cb 55%,#d96570)}
+html,body{background:radial-gradient(1200px 500px at 50% -120px,#1a1f33 0%,var(--bg) 60%) fixed,var(--bg)}
+.logo{font-weight:400;display:flex;align-items:center;gap:8px}
+.logo b,.hero h1 span{background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent}
+.logo .twins{font-style:normal;font-size:22px;width:34px;height:34px;display:grid;place-items:center;border-radius:50%;background:var(--grad);color:#fff}
+.by{color:var(--muted)}
+#waves{opacity:.35}
+button{border-radius:999px;background:var(--panel2)}
+button.primary{background:var(--grad);border-color:transparent;color:#fff}
+button.primary:hover{filter:brightness(1.08);border-color:transparent}
+select,input,textarea{background:#12131a;border-radius:14px}
+.card{background:rgba(22,23,29,.94);border-radius:24px}
+.badge{border-color:#3a3f55;color:var(--text);background:var(--panel2)}
+.badge.owner{border:0;background:var(--grad);color:#fff}
+.prov{border-radius:18px;border-left-width:1px;border-top:3px solid var(--c)}
+.q{background:#232633;border-color:#30344a;border-radius:22px 22px 6px 22px}
+.a{border-radius:20px;background:var(--panel)}
+.a pre{background:#0b0c10}
+code.ic{background:#20222c}
+.chip .ext{background:#232633}
+.composer{background:linear-gradient(transparent,var(--bg) 18px)}
+.composer .card{border-radius:28px}
+.composer textarea{background:transparent;border:0;border-radius:18px}
+.composer textarea:focus{outline:none}
+.composer .card:focus-within{border-color:#4f5a85;box-shadow:0 0 0 1px #4f5a85}
+.meter{background:#232633}.meter i{background:var(--grad)}
+dialog{background:#16171d;border-radius:24px}
+#toast{background:#1d1f27;border-color:#4f5a85}
+.warn{background:#2a1c22}
+em.admin{font-style:normal;font-size:11px;font-weight:600;letter-spacing:.5px;text-transform:uppercase;padding:1px 7px;margin-left:6px;border-radius:999px;background:var(--grad);color:#fff}
+.a.verdict{grid-column:1/-1;border:1px solid transparent;border-style:solid;background:linear-gradient(var(--panel),var(--panel)) padding-box,var(--grad) border-box}
+.a.verdict .who{color:var(--text)}
+.prov .note a,a{color:var(--cyan)}
+.logo .twins,.a.verdict .who span{font-family:"Segoe UI Symbol","Noto Sans Symbols 2","Apple Symbols",system-ui,sans-serif}
