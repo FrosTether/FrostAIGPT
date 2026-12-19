@@ -49,7 +49,7 @@ test("plan gates", () => {
   assert.equal(checkAsk(PLANS.free, ["openai", "anthropic", "xai", "gemini"], { asksInLastHour: 0 }).ok, false);
   assert.equal(checkAsk(PLANS.free, ["openai"], { crossReview: true, asksInLastHour: 0 }).ok, false);
   assert.equal(checkAsk(PLANS.free, ["openai"], { asksInLastHour: 30 }).ok, false);
-  assert.equal(checkAsk(PLANS.owner, ["openai", "anthropic", "xai", "gemini"], { crossReview: true, asksInLastHour: 1e9 }).ok, true);
+  assert.equal(checkAsk(PLANS.owner, ["openai", "anthropic", "xai", "gemini", "meta"], { crossReview: true, asksInLastHour: 1e9 }).ok, true);
   assert.equal(checkFeature(PLANS.free, "deployments").ok, false);
   assert.equal(checkFeature(PLANS.free, "createTeamRoom", 0).ok, false);
   assert.equal(checkFeature(PLANS.pro, "createTeamRoom", 9).ok, true);
@@ -148,9 +148,10 @@ const fixtures: Record<string, any> = {
   anthropic: { model: "m", content: [{ type: "text", text: "hi-claude" }], usage: { input_tokens: 5, output_tokens: 2 } },
   xai: { model: "m", choices: [{ message: { content: "hi-grok" } }], usage: { prompt_tokens: 5, completion_tokens: 2 } },
   gemini: { candidates: [{ content: { parts: [{ text: "hi-gemini" }] } }], usageMetadata: { promptTokenCount: 5, candidatesTokenCount: 2 } },
+  meta: { model: "muse-spark-1.3", choices: [{ message: { content: "hi-muse" } }], usage: { prompt_tokens: 5, completion_tokens: 2 } },
 };
 
-for (const p of ["openai", "anthropic", "xai", "gemini"] as const) {
+for (const p of ["openai", "anthropic", "xai", "gemini", "meta"] as const) {
   test(`${p}: request shape, auth header, parse, usage`, async () => {
     let seen: any;
     const r = await ask(p, "KEY-123456789", input, {
@@ -225,4 +226,17 @@ test("model lists come from the provider, Gemini filtered to generateContent", a
 test("helpers", () => {
   assert.equal(mergeRoles([{ role: "user", text: "a" }, { role: "user", text: "b" }]).length, 1);
   assert.equal(redact("x sk-abcdefgh12345678 y", []), "x sk-abcdefgh… y");
+});
+
+test("meta: Muse goes to Meta Model API with images as data URLs, and lists models", async () => {
+  let seen: any;
+  await ask("meta", "MUSE-KEY-12345", { ...input, history: [{ role: "user", text: "look", images: [{ mime: "image/png", data: "AAAA" }] }] }, {
+    fetchImpl: (async (url: string, init: any) => { seen = { url, init }; return new Response(JSON.stringify(fixtures.meta)); }) as any,
+  });
+  assert.equal(seen.url, "https://api.meta.ai/v1/chat/completions");
+  const body = JSON.parse(seen.init.body);
+  assert.equal(body.messages[0].role, "system");
+  assert.equal(body.messages[1].content[1].image_url.url, "data:image/png;base64,AAAA");
+  const ids = await listModels("meta", "k", { fetchImpl: (async () => new Response(JSON.stringify({ data: [{ id: "muse-spark-1.3" }, { id: "muse-wonder-1.0" }] }))) as any });
+  assert.deepEqual(ids, ["muse-spark-1.3", "muse-wonder-1.0"]);
 });

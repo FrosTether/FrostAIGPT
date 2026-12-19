@@ -22,13 +22,14 @@ export interface Env extends PayEnv {
   ANTHROPIC_API_KEY?: string;
   XAI_API_KEY?: string;
   GEMINI_API_KEY?: string;
+  META_API_KEY?: string;
   [k: string]: unknown;
 }
 
 export interface Assets { html: string; js: string; css: string }
 export interface Deps { fetchImpl?: typeof fetch; now?: () => number }
 
-const PROVIDERS: ProviderId[] = ["openai", "anthropic", "xai", "gemini"];
+const PROVIDERS: ProviderId[] = ["openai", "anthropic", "xai", "gemini", "meta"];
 const SESSION_DAYS = 30;
 const CHALLENGE_MS = 120_000;
 const MAX_PENDING = 200;
@@ -44,7 +45,7 @@ const MAX_TEXT_TOTAL = 400_000;
 const MAX_IMAGE_B64 = 1_400_000; // about 1 MB of image
 const MAX_ASK_BODY = 8_000_000;
 const IMAGE_MIME = ["image/png", "image/jpeg", "image/webp"] as const;
-const LABEL_PREFIX = /^\s*\[(?:GPT|Claude|Grok|Gemini)[^\]\n]{0,40}\]\s*/;
+const LABEL_PREFIX = /^\s*\[(?:GPT|Claude|Grok|Gemini|Muse)[^\]\n]{0,40}\]\s*/;
 const SYSTEM_PROMPT =
   "You are one of several AI engineers working together in FrozenGPT, a shared engineering workspace by Finux. " +
   "Answer the latest question directly and concretely. Earlier answers from other models may appear in the conversation, labelled with their names in brackets; " +
@@ -554,7 +555,7 @@ export async function handle(req: Request, rawEnv: Env, assets: Assets, deps: De
       const keys = await db.prepare(`SELECT service FROM provider_keys WHERE owner=?`).bind(user.id).all<{ service: string }>();
       return json(200, { keys: keys.results.map((k) => k.service) });
     }
-    const keyMatch = path.match(/^\/api\/keys\/(openai|anthropic|xai|gemini)$/);
+    const keyMatch = path.match(/^\/api\/keys\/(openai|anthropic|xai|gemini|meta)$/);
     if (keyMatch && req.method === "PUT") {
       const provider = keyMatch[1] as ProviderId;
       if (!env.FINUX_VAULT) return err(503, "Key storage isn't set up on this server yet.");
@@ -577,7 +578,7 @@ export async function handle(req: Request, rawEnv: Env, assets: Assets, deps: De
       await audit(db, user.id, "key.delete", keyMatch[1], null, now);
       return json(200, { ok: true });
     }
-    const modelsMatch = path.match(/^\/api\/models\/(openai|anthropic|xai|gemini)$/);
+    const modelsMatch = path.match(/^\/api\/models\/(openai|anthropic|xai|gemini|meta)$/);
     if (modelsMatch && req.method === "GET") {
       const provider = modelsMatch[1] as ProviderId;
       const key = (await userKey(db, env, user.id, provider)) ?? (isOwner ? (env[ENV_KEY[provider]] as string | undefined) ?? null : null);

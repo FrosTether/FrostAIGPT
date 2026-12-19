@@ -3,7 +3,7 @@
 // "free" unless an active paid subscription row says otherwise.
 
 export type PlanId = "free" | "pro" | "owner";
-export type ProviderId = "openai" | "anthropic" | "xai" | "gemini";
+export type ProviderId = "openai" | "anthropic" | "xai" | "gemini" | "meta";
 
 export interface Plan {
   id: PlanId;
@@ -47,7 +47,7 @@ export const PLANS: Record<PlanId, Plan> = {
     priceCents: 1000,
     // Bring your own keys: the owner's server keys are never spent on customers (Jacob, Dec 19).
     sponsoredCentsPerMonth: 0,
-    maxProvidersPerAsk: 4,
+    maxProvidersPerAsk: 5,
     crossReview: true,
     maxOwnedTeamRooms: 10,
     githubRead: true,
@@ -61,7 +61,7 @@ export const PLANS: Record<PlanId, Plan> = {
     label: "Owner",
     priceCents: 0,
     sponsoredCentsPerMonth: Number.POSITIVE_INFINITY,
-    maxProvidersPerAsk: 4,
+    maxProvidersPerAsk: 5,
     crossReview: true,
     maxOwnedTeamRooms: Number.POSITIVE_INFINITY,
     githubRead: true,

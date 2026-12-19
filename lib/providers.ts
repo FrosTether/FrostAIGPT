@@ -1,4 +1,4 @@
-// Typed adapter registry for the four providers.
+// Typed adapter registry for the five providers.
 // Each adapter only builds a request and parses a response; transport,
 // timeouts and retries are shared. Keys never appear in errors or results.
 
@@ -178,6 +178,39 @@ export const ADAPTERS: Record<ProviderId, Adapter> = {
         .filter((m: any) => (m.supportedGenerationMethods ?? []).includes("generateContent"))
         .map((m: any) => String(m.name).replace(/^models\//, "")),
   },
+
+  // Meta Muse (Muse Spark, Muse Wonder) through Meta Model API's OpenAI-compatible chat endpoint.
+  meta: {
+    id: "meta",
+    label: "Muse",
+    historyChars: 400_000,
+    build: (key, i) => ({
+      url: "https://api.meta.ai/v1/chat/completions",
+      init: json(
+        {
+          model: i.model,
+          max_tokens: i.maxOutputTokens,
+          messages: [
+            { role: "system", content: i.system },
+            ...i.history.map((t) =>
+              t.role === "user" && t.images?.length
+                ? { role: "user", content: [{ type: "text", text: t.text }, ...t.images.map((m) => ({ type: "image_url", image_url: { url: `data:${m.mime};base64,${m.data}` } }))] }
+                : { role: t.role, content: t.text }),
+          ],
+        },
+        { authorization: `Bearer ${key}` },
+      ),
+    }),
+    parse: (j, model) => ({
+      provider: "meta",
+      model: j.model ?? model,
+      text: j.choices?.[0]?.message?.content ?? "",
+      inputTokens: j.usage?.prompt_tokens ?? null,
+      outputTokens: j.usage?.completion_tokens ?? null,
+    }),
+    listModels: (key) => ({ url: "https://api.meta.ai/v1/models", init: { headers: { authorization: `Bearer ${key}` } } }),
+    parseModels: (j) => (j.data ?? j.models ?? []).map((m: any) => m.id ?? m.name).filter(Boolean),
+  },
 };
 
 /** Anthropic and Gemini require alternating roles; join consecutive same-role turns. */
@@ -277,6 +310,7 @@ const BILLING: Record<ProviderId, [string, string]> = {
   anthropic: ["Anthropic", "console.anthropic.com/settings/billing"],
   xai: ["xAI", "console.x.ai"],
   gemini: ["Google", "aistudio.google.com/apikey"],
+  meta: ["Meta", "dev.meta.ai"],
 };
 
 /** Turn a provider failure into a plain next step for the person. */

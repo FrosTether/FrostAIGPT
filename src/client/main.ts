@@ -1,12 +1,13 @@
 // FrozenGPT browser app. All sound-key cryptography runs here, on the device.
 import { createSoundKey, openSoundKey, challengeMessage, sign, b64, SoundKeyError, type Identity } from "../../lib/fotr.ts";
 
-type ProviderId = "openai" | "anthropic" | "xai" | "gemini";
+type ProviderId = "openai" | "anthropic" | "xai" | "gemini" | "meta";
 const PROVIDERS: { id: ProviderId; label: string; color: string }[] = [
   { id: "openai", label: "GPT", color: "var(--openai)" },
   { id: "anthropic", label: "Claude", color: "var(--anthropic)" },
   { id: "xai", label: "Grok", color: "var(--xai)" },
   { id: "gemini", label: "Gemini", color: "var(--gemini)" },
+  { id: "meta", label: "Muse", color: "var(--meta)" },
 ];
 const LABEL_COLOR: Record<string, string> = Object.fromEntries(PROVIDERS.map((p) => [p.label, p.color]));
 
@@ -118,8 +119,8 @@ function authView() {
   tabNew.onclick = () => show("new");
   $("view").replaceChildren(
     h("section", { className: "hero" },
-      h("h1", {}, "Four AI engineers. ", h("span", {}, "One sound key.")),
-      h("p", { className: "muted" }, "FrozenGPT puts GPT, Claude, Grok and Gemini in one workspace. You sign in with an fOTR sound key: a small audio file that holds your identity, locked with your passphrase. There's no password on our server to steal, because the server only ever sees your public key."),
+      h("h1", {}, "Five AI engineers. ", h("span", {}, "One sound key.")),
+      h("p", { className: "muted" }, "FrozenGPT puts GPT, Claude, Grok, Gemini and Muse in one workspace. You sign in with an fOTR sound key: a small audio file that holds your identity, locked with your passphrase. There's no password on our server to steal, because the server only ever sees your public key."),
       h("div", { className: "card" }, h("div", { className: "tabs", role: "tablist" }, tabIn, tabNew), pane),
       h("p", { className: "small muted" }, "fOTR sound keys use your browser's built-in encryption (ECDSA P-256, AES-256-GCM, PBKDF2). The design hasn't had an independent security audit yet."),
     ),

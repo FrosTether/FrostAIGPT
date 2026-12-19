@@ -13,7 +13,7 @@ const assets = { html: "<html>app</html>", js: "/*js*/", css: "/*css*/" };
 
 function d1(): D1Like {
   const db = new DatabaseSync(":memory:");
-  for (const f of ["0001_base.sql", "0002_freemium_multiuser.sql", "0003_fotr_auth.sql", "0004_attachments.sql"]) db.exec(readFileSync(new URL(`../db/${f}`, import.meta.url), "utf8"));
+  for (const f of ["0001_base.sql", "0002_freemium_multiuser.sql", "0003_fotr_auth.sql", "0004_attachments.sql", "0005_meta_muse.sql"]) db.exec(readFileSync(new URL(`../db/${f}`, import.meta.url), "utf8"));
   return {
     prepare: (sql) => ({
       bind: (...v) => {

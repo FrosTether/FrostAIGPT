@@ -20,6 +20,7 @@ export const ENV_KEY: Record<ProviderId, string> = {
   anthropic: "ANTHROPIC_API_KEY",
   xai: "XAI_API_KEY",
   gemini: "GEMINI_API_KEY",
+  meta: "META_API_KEY",
 };
 
 /** MODEL_PRICES env: {"openai:<model>": [inputCentsPerMTok, outputCentsPerMTok], ...} */

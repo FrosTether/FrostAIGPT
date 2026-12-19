@@ -1,6 +1,6 @@
 # FrozenGPT (Finux Build Pro)
 
-A multi-model engineering workspace: GPT, Claude, Grok and Gemini answer side by side in one conversation, with cross-review, team rooms and paste mode. People sign in with an **fOTR sound key**. Runs on Cloudflare Workers + D1.
+A multi-model engineering workspace: GPT, Claude, Grok, Gemini and Meta Muse answer side by side in one conversation, with cross-review, team rooms and paste mode. People sign in with an **fOTR sound key**. Runs on Cloudflare Workers + D1.
 
 ## fOTR sound-key sign-in
 
@@ -18,7 +18,7 @@ Losing the WAV or the passphrase means losing the account. The owner can let the
 
 | | Free | Pro ($10/mo) | Owner |
 |---|---|---|---|
-| Models per question | 2 | 4 | 4 |
+| Models per question | 2 | 5 | 5 |
 | Own API keys | ✓ | ✓ | ✓ |
 | Included usage (server keys) | none | none, bring your own keys | unlimited |
 | Cross-review | – | ✓ | ✓ |
@@ -42,11 +42,11 @@ Payments: **Stripe only** (card subscriptions + customer portal). BTCPay code in
 
 | Name | Kind | Notes |
 |---|---|---|
-| `DB` | D1 binding | migrations in `db/` (0001–0004, applied in order) |
+| `DB` | D1 binding | migrations in `db/` (0001–0005, applied in order) |
 | `FINUX_VAULT` | secret | 32-byte hex; encrypts saved API keys. Never regenerate it. |
 | `OWNER_USER_IDS` | var | comma-separated `fk_…` account IDs |
 | `MODEL_PRICES` | var | JSON, cents per million tokens: `{"openai:<model>":[in,out]}` |
-| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `XAI_API_KEY`, `GEMINI_API_KEY` | secrets, optional | owner only; customers always use their own keys |
+| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `XAI_API_KEY`, `GEMINI_API_KEY`, `META_API_KEY` | secrets, optional | owner only; customers always use their own keys |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_PRO` | secrets | card payments stay off until all three are set |
 | `PUBLIC_URL` | var | e.g. `https://frozengpt.finux.tech` |
 
@@ -56,13 +56,13 @@ Stripe webhook: `POST /api/billing/webhook/stripe` (events `customer.subscriptio
 
 ```
 npm install
-npm test        # 51 tests: freemium modules, fOTR, and the Worker's routes against SQLite
+npm test        # 53 tests: freemium modules, fOTR, and the Worker's routes against SQLite
 npm run typecheck
 npm run build   # dist/worker.js
 ```
 
 ## Not verified yet
 
-- Live calls to OpenAI, Anthropic, xAI and Gemini (tests use recorded response shapes).
+- Live calls to OpenAI, Anthropic, xAI, Gemini and Meta Model API (tests use recorded response shapes).
 - Live Stripe checkout and webhooks (no Stripe account connected).
 - GitHub write access and deploy requests are listed as Pro features but aren't built yet.
