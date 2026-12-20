@@ -35,6 +35,17 @@ jobs:
         with:
           node-version: "22"
 
+      - name: Prepare the Android SDK for Bubblewrap
+        run: |
+          set -euo pipefail
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" --install "build-tools;36.1.0" > /dev/null
+          # Bubblewrap looks for the SDK's tools in tools/ or bin/, but current runners only
+          # ship cmdline-tools/latest, so point tools/ at it.
+          [ -e "$ANDROID_HOME/tools" ] || ln -s "$ANDROID_HOME/cmdline-tools/latest" "$ANDROID_HOME/tools"
+          ls "$ANDROID_HOME/tools/bin/sdkmanager" "$ANDROID_HOME/build-tools/36.1.0/apksigner"
+
       - name: Install Bubblewrap and point it at the runner's JDK and Android SDK
         run: |
           npm install -g @bubblewrap/cli@1.28.1
