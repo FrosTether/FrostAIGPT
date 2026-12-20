@@ -1,110 +1,27 @@
-# Finux
+# Finux Wrist — Frost.it coding companion
 
-A multi-model engineering workspace: GPT, Claude, Grok, Gemini and Meta Muse answer side by side in one conversation, with cross-review, team rooms and paste mode. People sign in with an **fOTR sound key**. Runs on Cloudflare Workers + D1.
+Native Wear OS source for Pixel Watch (API 30+). Voice or keyboard prompts, project/mode/model selection, encrypted drafts, explicit send approval, recent private Finux answers, and watch grant revocation.
 
-## fOTR sound-key sign-in
+## Build
 
-fOTR (Fresh Off the Record, spec at fotr.finux.tech/protocol.json) encodes encrypted bytes as a 1000 Hz BPSK sine wave in a WAV file. Its demo throws the key away, so its WAV can't be recovered. FrozenGPT makes it a real identity:
+Use Android Studio with Android SDK 35, JDK 17, and Gradle 8.10.2, or build through the repository's isolated `wear/pixel-watch` workflow. Run:
 
-1. **Create:** the browser makes an ECDSA P-256 key pair. The private key is locked with AES-256-GCM under a key derived from the user's passphrase (PBKDF2-SHA-256, 600,000 iterations, random salt). The locked packet is written as an fOTR waveform: the user's sound key `.wav`.
-2. **Sign in, new device or recovery:** load the WAV and type the passphrase. The browser unlocks the key and signs a single-use server challenge bound to the site's host. The server checks the signature against the stored public key and sets an HttpOnly, SameSite=Strict session cookie.
-3. **The server stores public keys only.** The account ID is `fk_` + the first 40 hex characters of SHA-256 of the public key.
-
-Packet: `"FOTR" | v1 | kdf=1 | alg=1 | iterations u32 | salt[16] | nonce[12] | ciphertext+tag`, with the header bound as AES-GCM additional data. Code: `lib/fotr.ts`.
-
-Losing the WAV or the passphrase means losing the account. The owner can let the person back in by approving a new sound key. **Not independently audited.**
-
-## Plans (lib/plans.ts)
-
-| | Free | Pro ($12.99/mo) | Owner |
-|---|---|---|---|
-| Models per question | 2 | 5 | 5 |
-| Own API keys | ✓ | ✓ | ✓ |
-| Included usage (server keys) | none | none, bring your own keys | unlimited |
-| Cross-review | – | ✓ | ✓ |
-| Create team rooms | join only | 10 | unlimited |
-| Questions/hour | 30 | 300 | unlimited |
-| History | 30 days | forever | forever |
-
-Each model call runs `siteAccess → roomAccess → resolvePlan → checkAsk → open → chooseKey → claim → ask → save → settle`, with providers in `Promise.allSettled`. One request UUID per question, reused on retries, so nothing is paid twice.
-
-Payments: **Stripe only** (card subscriptions + customer portal). BTCPay code in `lib/payments.ts` is switched off in `src/app.ts` (`stripeOnly`) regardless of configuration.
-
-## Files and GitHub
-
-- **Attach** text and code files (up to 200,000 characters each) and screenshots (PNG, JPEG or WebP, shrunk on the device to under 1 MB), up to 6 files per question. You can drag them in, paste them, or pick them.
-- Text files go to every model inside the question and stay in the conversation's context. Images go to every model with the question they were attached to; later turns see only `[Image attached earlier: name]`.
-- **GitHub:** paste a link to a file in a public repo, and its text is attached the same way.
-- Files are stored in D1 (`attachments`) and served at `/api/file/:id`, only to people who can see the room.
-- PDFs aren't supported yet.
-
-## Install and Android
-
-FrozenGPT is an installable web app: it has a manifest, icons, a service worker that caches the app's own files (never `/api/`), and an Install button. To wrap it as a Play Store app (Trusted Web Activity), follow [docs/ANDROID.md](docs/ANDROID.md); the site's Android app link turns on when `ANDROID_PACKAGE` and `ANDROID_CERT_SHA256` are set.
-
-## Configuration (Worker settings)
-
-| Name | Kind | Notes |
-|---|---|---|
-| `DB` | D1 binding | migrations in `db/` (0001–0006, applied in order) |
-| `FINUX_VAULT` | secret | 32-byte hex; encrypts saved API keys. Never regenerate it. |
-| `OWNER_USER_IDS` | var | comma-separated `fk_…` account IDs |
-| `MODEL_PRICES` | var | JSON, cents per million tokens: `{"openai:<model>":[in,out]}` |
-| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `XAI_API_KEY`, `GEMINI_API_KEY`, `META_API_KEY` | secrets, optional | owner only; customers always use their own keys |
-| `STRIPE_WEBHOOK_SECRET` | secret | required for either Stripe mode |
-| `STRIPE_PAYMENT_LINK`, `STRIPE_PAYMENT_LINK_ID` | vars | Pro buy.stripe.com URL and its matching plink_ identifier |
-| `STRIPE_PORTAL_LINK` | var | Stripe portal login URL for Payment Link customers |
-| `STRIPE_SECRET_KEY`, `STRIPE_PRICE_PRO` | secret and var | optional API checkout mode takes precedence when both are set |
-| `PUBLIC_URL` | var | e.g. `https://frozengpt.finux.tech` |
-| `ANDROID_PACKAGE`, `ANDROID_CERT_SHA256` | vars, optional | turn on `/.well-known/assetlinks.json` for the Android app |
-| `GITHUB_TOKEN` | secret, optional | owner source panel: fine-grained token for this repo only (Contents and Pull requests read/write, Checks read) |
-| `SOURCE_REPO`, `SOURCE_BRANCH` | vars, optional | default `FrosTether/FrostAIGPT` and `main` |
-
-Send `checkout.session.completed`, `checkout.session.async_payment_succeeded` and `customer.subscription.*` events to `POST /api/billing/webhook/stripe`. Use the same Stripe mode for all settings. The Payment Link flow requires a paid USD 12.99 subscription with the account reference and a signed subscription period. Coupons and free trials are unsupported in this flow. Configure the customer portal before collecting payments. Apply migration 0006 before releasing the Worker.
-
-## User portal and owner admin panel
-
-- **Portal** (`/portal`, and `/` on menthol.finux.tech once that address points at this Worker): account ID, plan and billing, usage this hour, API keys and team rooms on one page. `/chat` opens the chat on the portal's address. The portal host list is in `lib/portal.ts`.
-- **Admin panel** (`/admin`, owner only): shows what's live and the latest FAM runs, lists open pull requests with their checks, and lets the owner edit files in the browser. Edits never touch the live site directly: **Propose change** commits them to a new `admin/…` branch and opens a pull request, FAM tests it, and **Merge** (only when every check passed, at the exact commit shown) squash-merges it into `main`, which deploys it.
-- Reading needs the owner's session. Proposing, merging and closing also need a fresh sound-key signature (the admin unlock), good for 15 minutes on that session only. Files under `.github/` can't be changed from the panel. Code: `lib/source.ts`, tests: `tests/source.test.ts`.
-
-## Develop
-
-```
-npm install
-npm test        # tests: freemium modules, fOTR, and the Worker's routes against SQLite
-npm run test:mobile  # set CHROMIUM_PATH if Chromium is outside /usr/bin
-npm run typecheck
-npm run build   # dist/worker.js
+```sh
+gradle --no-daemon :app:assembleDebug
 ```
 
-## Not verified yet
+APK: `app/build/outputs/apk/debug/app-debug.apk`. Debug signing is for personal sideload testing, not Play Store releases. To install, connect to your Pixel Watch via its Developer options → Wireless debugging, pair and connect with Android platform-tools, then `adb install -r app-debug.apk`. Do not expose debug ports publicly; disable wireless debugging after installation.
 
-- Live calls to OpenAI, Anthropic, xAI, Gemini and Meta Model API (tests use recorded response shapes).
-- Live Stripe checkout and webhooks (no Stripe account connected).
-- GitHub write access and deploy requests are listed as Pro features but aren't built yet.
+## Connect to Frost.it
 
-## Use FrozenGPT inside ChatGPT (or Claude)
+The app targets `https://frozengpt.finux.tech` and has **no embedded keys**. The existing production site does not yet accept wearable grants. Review the included bridge, apply it to a current local checkout of FrostAIGPT, run its normal tests and migration procedure, and deploy through the owner's normal verified release process:
 
-FrozenGPT is also a remote MCP server at `https://frozengpt.finux.tech/mcp` with OAuth 2.1 sign-in
-(dynamic client registration, PKCE S256). In ChatGPT on the web: chatgpt.com/plugins → + → Add custom MCP server,
-enter that URL, choose OAuth, then Create as a plugin. ChatGPT opens FrozenGPT; sign in with your sound key and tap Allow.
-Then type @ in a ChatGPT chat and pick FrozenGPT.
-Tools: `ask_frozengpt` (asks your own AIs with your own keys; `ai` = auto, team, claude, gpt, grok, gemini, muse)
-and `recent_frozengpt_answers`. Tokens are HMAC-signed with FINUX_VAULT (1 h access, 30 day refresh). Migration 0006 adds grant tracking. Previously issued app tokens require reconnecting. Rotation and revocation leave browser sessions and sound keys separate.
+```sh
+python3 backend/install-bridge.py /path/to/FrostAIGPT
+```
 
-## Run an independent node
+The installer compares exact source anchors from the reviewed stripe-first-sale branch; if they changed it stops. It copies a local D1 migration and route adapter, and does not deploy or push. Before production deployment, check migration order, test the existing login/payment/ask flows, review auth limits and privilege separation, and apply the migration to the intended D1 binding. Pair on the watch, sign in on browser using your existing sound key, visit `/wear`, enter the watch code and explicitly approve. Return to the watch to check pairing. Revoke watch grants on `/wear` or on the watch. Pairing code expires in five minutes; grants expire in 30 days.
 
-See [Frost.it Local](node/README.md) for the standalone open-weight model recipe and optional direct-message Signal bridge. The Worker serves the guide and client files under `/local`. It has no access to your Signal account or local model.
+Native code uses Android Keystore AES-GCM for device token and stored draft/answers, HTTPS with normal OS cert verification, and a fixed server origin. The bridge hashes random 256-bit device secrets, requires existing logged-in membership and same-origin explicit approval, is scoped to private coding questions/history, and reuses Finux's billing-aware ask path. It rejects code reuse and retries; abandoned requests may require checking history. The bridge has not been audited, and isn't a wallet, shell, repository-write client, or deployment tool. Source is a prototype pending actual watch and live integration testing. Voice recognition availability and data handling depend on the watch's speech-input service; type instead if preferred.
 
-## API governor and Amber
-
-Open the drawer to select Auto, Save or Full. Auto uses 18,000 characters of prior history for chat and 48,000 for heavier requests. Save, or Auto at 80% of the hourly limit, uses 6,000. The prior history allowance scales down with the square root of the provider count. The current question, its attachments and the current chain or review are added outside that allowance. Provider-specific context limits still apply. Full restores the previous 60-post window and 2,000 output-token cap. These settings manage request size, not a guaranteed monetary limit. History remains in D1.
-
-Amber Instant Messenger at /amber is a local draft and Signal handoff page. A Signal username fragment can be supplied after /amber and is removed from the address bar on load. Copying puts text on the system clipboard. Confirm the recipient and send in Signal. No LibreSignal client or Signal account is bundled.
-
-## License
-
-Finux / FrozenGPT is free software under the GNU Affero General Public License v3.0 or later (see LICENSE).
-If you run a modified version as a network service, the AGPL requires you to offer your users its full source code.
-Copyright (C) 2026 Jacob T. Frost (FrosTether). The names Finux, FrozenGPT, Frost.it and FrostQoin are not licensed for use by others.
+No phone app is needed; initial pairing can use any signed-in phone/computer web browser. No app-specific external library dependencies beyond the Android build toolchain.

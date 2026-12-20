@@ -1,0 +1,41 @@
+name: Finux Wrist APK
+on:
+  push:
+    branches: ['wear/pixel-watch']
+  create:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  apk:
+    if: github.ref == 'refs/heads/wear/pixel-watch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+      - name: Install Android SDK
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Build watch APK
+        run: gradle --no-daemon :app:assembleDebug
+      - name: Verify debug signature and package
+        run: |
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging app/build/outputs/apk/debug/app-debug.apk
+          cp app/build/outputs/apk/debug/app-debug.apk Finux-Wrist-pixel-watch.apk
+          sha256sum Finux-Wrist-pixel-watch.apk > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Finux-Wrist-Pixel-Watch
+          path: |
+            Finux-Wrist-pixel-watch.apk
+            SHA256SUMS.txt
+          if-no-files-found: error
