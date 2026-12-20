@@ -813,24 +813,24 @@ test("images: Pro and owner make an image that's saved in the chat; Free is aske
   assert.equal(free.json.code, "upgrade_required");
 });
 
-test("FrostWAIV: the owner's lesson pack answers as a sixth AI, free, alongside the others", async () => {
+test("Amber: the owner's lesson pack answers as a sixth AI, free, alongside the others", async () => {
   const s = await setup();
   const alice = await member(s, 2, "Alice");
-  // Before any lessons, the team sees that FrostWAIV has none.
+  // Before any lessons, the team sees that Amber has none.
   const empty = await alice.req("/api/ask", { body: { room: "private", prompt: "hi", requestId: uuid(), providers: [], waiv: true, mode: "team" } });
   assert.equal(empty.status, 200);
   assert.equal(empty.json.results[0].code, "no_lessons");
   // Only the owner uploads lessons.
   const pack = JSON.stringify({ format: "frostwaiv/1", lessons: [
     { q: "What is Finux?", a: "Finux is Jacob's open source ecosystem." },
-    { q: "Who made FrostWAIV?", a: "Jacob T. Frost made FrostWAIV." },
+    { q: "Who made Amber?", a: "Jacob T. Frost made Amber." },
   ] });
   assert.equal((await alice.req("/api/admin/waiv", { body: { text: pack } })).status, 403);
   assert.equal((await s.ob.req("/api/admin/waiv", { body: { text: "not lessons" } })).status, 400);
   const up = await s.ob.req("/api/admin/waiv", { body: { text: pack } });
   assert.deepEqual(up.json, { ok: true, lessons: 2 });
   assert.equal((await alice.req("/api/waiv")).json.lessons, 2);
-  // Side by side: GPT answers on Alice's key and FrostWAIV answers from the lessons, for free.
+  // Side by side: GPT answers on Alice's key and Amber answers from the lessons, for free.
   await alice.req("/api/keys/openai", { method: "PUT", body: { key: "sk-alice-openai-123456" } });
   const requestId = uuid();
   const r = await alice.req("/api/ask", { body: { room: "private", prompt: "what is finux", requestId, providers: [{ id: "openai", model: "m1" }], waiv: true, mode: "team" } });
@@ -839,11 +839,11 @@ test("FrostWAIV: the owner's lesson pack answers as a sixth AI, free, alongside 
   assert.equal(waiv.text, "Finux is Jacob's open source ecosystem.");
   assert.equal(waiv.costCents, 0);
   const posts = (await alice.req("/api/posts?room=private")).json.posts;
-  assert.ok(posts.some((p: any) => p.request_id === requestId && p.author === "FrostWAIV" && p.provider === "frostwaiv"));
+  assert.ok(posts.some((p: any) => p.request_id === requestId && p.author === "Amber" && p.provider === "frostwaiv"));
   // It doesn't count toward Free's two-model limit.
   const two = await alice.req("/api/ask", { body: { room: "private", prompt: "x", requestId: uuid(), providers: [{ id: "openai", model: "m1" }, { id: "anthropic", model: "m1" }], waiv: true } });
   assert.notEqual(two.status, 402);
-  // Outside side by side, no lesson means FrostWAIV stays quiet.
+  // Outside side by side, no lesson means Amber stays quiet.
   const quiet = await alice.req("/api/ask", { body: { room: "private", prompt: "what's the weather", requestId: uuid(), providers: [{ id: "openai", model: "m1" }], waiv: true, mode: "solo" } });
   assert.deepEqual(quiet.json.results.map((x: any) => x.provider), ["openai"]);
   // Chains leave it out.
@@ -931,7 +931,7 @@ test("invites carry the name of who they're for, shown in the invite list", asyn
   assert.deepEqual(list.map((i: any) => i.label).sort(), ["", "Track's End crew b"]);
 });
 
-test("FrostWAIV trainer for everyone: private lessons answer their owner, suggestions wait for the site owner", async () => {
+test("Amber trainer for everyone: private lessons answer their owner, suggestions wait for the site owner", async () => {
   const s = await setup();
   const alice = await member(s, 2, "Alice");
   const bob = await member(s, 3, "Bob");

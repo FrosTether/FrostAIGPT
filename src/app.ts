@@ -226,8 +226,8 @@ function modelSlot(picks: ProviderPick[], i: number, requestId: string): { label
   return { label: `${ADAPTERS[p.id].label} · ${p.model}`.slice(0, 80), ...(n ? { ledgerId: `${requestId}:m${n + 1}` } : {}) };
 }
 interface ProviderPick { id: ProviderId; model: string }
-/** FrostWAIV is Jacob's own model: it answers from the owner's lesson pack, free and keyless. */
-const WAIV = { id: "frostwaiv", label: "FrostWAIV" } as const;
+/** Amber is Jacob's own model: it answers from the owner's lesson pack, free and keyless. */
+const WAIV = { id: "frostwaiv", label: "Amber" } as const;
 const WAIV_MAX_TEXT = 900_000;
 let waivCache: { hash: string; count: number; model: ReturnType<typeof waivFit> } | null = null;
 async function waivModel(db: D1Like) {
@@ -236,13 +236,13 @@ async function waivModel(db: D1Like) {
   if (waivCache?.hash !== row.hash) waivCache = { hash: row.hash, count: row.count, model: waivFit(JSON.parse(row.lessons)) };
   return waivCache;
 }
-/** FrostWAIV's answer, saved like any other. No lesson means no answer, unless the team asked to see it. */
+/** Amber's answer, saved like any other. No lesson means no answer, unless the team asked to see it. */
 async function runWaiv(db: D1Like, user: User, room: string, requestId: string, prompt: string, showMiss: boolean, now: number) {
-  // The member's own lessons answer first, then the shared FrostWAIV the owner approved.
+  // The member's own lessons answer first, then the shared Amber the owner approved.
   const own = await db.prepare(`SELECT lessons, count FROM waiv_user_lessons WHERE user_id=?`).bind(user.id).first<{ lessons: string; count: number }>();
   const mineHit = own ? waivFit(JSON.parse(own.lessons)).predict(prompt) : null;
   const m = await waivModel(db);
-  if (!m && !own) return showMiss ? { provider: WAIV.id, model: "no-lessons", ok: false as const, code: "no_lessons", message: "FrostWAIV has no lessons yet. Teach it in My FrostWAIV lessons." } : null;
+  if (!m && !own) return showMiss ? { provider: WAIV.id, model: "no-lessons", ok: false as const, code: "no_lessons", message: "Amber has no lessons yet. Teach it in My Amber lessons." } : null;
   const hit = mineHit ?? m?.model.predict(prompt) ?? null;
   if (!hit && !showMiss) return null;
   const text = hit ? hit.row.a : "I don't have a lesson for that yet.";
@@ -485,7 +485,7 @@ async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: D
   const plan = await loadPlan(db, env, user.id, now);
   const already = await db.prepare(`SELECT 1 AS x FROM usage_ledger WHERE user_id=? AND request_id=? LIMIT 1`).bind(user.id, requestId).first();
   const recent = await asksLastHour(db, user.id, now);
-  // FrostWAIV joins any mode but the chains, free, and doesn't count toward the model limit.
+  // Amber joins any mode but the chains, free, and doesn't count toward the model limit.
   const waiv = b.waiv === true && !chain;
   const gate = waiv && !picks.length
     ? (already || recent < plan.asksPerHour ? { ok: true as const } : { ok: false as const, code: "limit_reached", message: "Hourly question limit reached. Try again later." })
@@ -1281,7 +1281,7 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
       }
     }
     if (req.method === "POST" && path === "/api/waiv/suggest") {
-      // A lesson for the shared FrostWAIV. It waits for the owner, so nobody else can change it.
+      // A lesson for the shared Amber. It waits for the owner, so nobody else can change it.
       const b = await body<{ q: string; a: string }>(req);
       let one;
       try { [one] = waivValidate([{ q: b.q, a: b.a }]); } catch (e: any) { return err(400, String(e?.message ?? "That lesson can't be sent.")); }
@@ -1362,7 +1362,7 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
     // ----- invites -----
     if (req.method === "POST" && path === "/api/invites") {
       const b = await body<{ roomId: string; role: string; days: number; email: string; uses: number; label: string }>(req);
-      // Who it's for, like "Amber" or "Track's End crew", so the invite list says whose link is whose.
+      // Who it's for, like "Mia" or "Track's End crew", so the invite list says whose link is whose.
       const label = typeof b.label === "string" ? b.label.replace(/[\u0000-\u001f<>]/g, "").replace(/\s+/g, " ").trim().slice(0, 40) : "";
       const roomId = b.roomId ? str(b.roomId, 16) : null;
       if (roomId) {
@@ -1429,7 +1429,7 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
         return json(200, { suggestions: r.results ?? [] });
       }
       if (req.method === "POST" && path === "/api/admin/waiv/review") {
-        // Approve adds the lesson to the shared FrostWAIV; reject just closes it.
+        // Approve adds the lesson to the shared Amber; reject just closes it.
         const { id, approve } = await body<{ id: number; approve: boolean }>(req);
         const s0 = await db.prepare(`SELECT q, a FROM waiv_suggestions WHERE id=? AND status='waiting'`).bind(Number(id)).first<{ q: string; a: string }>();
         if (!s0) return err(404, "That lesson isn't waiting any more.");
@@ -1448,7 +1448,7 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
         return json(200, { ok: true });
       }
       if (req.method === "POST" && path === "/api/admin/waiv") {
-        // The owner's FrostWAIV lesson pack: frostwaiv/1 JSON, a list, or JSONL. It replaces the last one.
+        // The owner's Amber lesson pack: frostwaiv/1 JSON, a list, or JSONL. It replaces the last one.
         const { text } = await body<{ text: string }>(req, WAIV_MAX_TEXT + 1000);
         if (typeof text !== "string" || !text.trim() || text.length > WAIV_MAX_TEXT) return err(400, "Choose a lesson file up to 900 KB.");
         let lessons;
@@ -1655,7 +1655,7 @@ async function handleCookie(req: Request, env: Env, db: D1Like, user: User, url:
     if (!prompt || prompt.length > MAX_PROMPT) return err(400, `Write a question up to ${MAX_PROMPT.toLocaleString()} characters.`);
     if (!UUID_RE.test(requestId)) return err(400, "Missing request ID. Refresh the page.");
     const zone = cleanZone(b.zone);
-    // FrostWAIV-style pick: the first AI you have a key for, Gemini first. The same AI answers a retry.
+    // Amber-style pick: the first AI you have a key for, Gemini first. The same AI answers a retry.
     const isOwner = ownerIds(env).has(user.id);
     const want = typeof b.ai === "string" && (COOKIE_ORDER as readonly string[]).includes(b.ai) ? [b.ai as ProviderId] : [...COOKIE_ORDER] as ProviderId[];
     let pick: ProviderPick | null = null;

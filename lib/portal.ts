@@ -8,7 +8,7 @@ export function isPortalHost(host: string): boolean {
 }
 
 // Frost.It: the companion app. Same accounts and chats as LibreTY, installed on its own,
-// opening straight into a chat with Frost.it, where FrostWAIV picks the AI for each question.
+// opening straight into a chat with Frost.it, where Amber picks the AI for each question.
 export const FROSTIT_HOSTS = ["cia.finux.tech"];
 export function isFrostItHost(host: string): boolean {
   return FROSTIT_HOSTS.includes(host.toLowerCase());
