@@ -675,3 +675,35 @@ test("simple key setup: paste any key, the AI is recognised, tidied, checked and
   assert.match(bad.json.error, /didn't accept that key/);
   assert.doesNotMatch(bad.json.error, /bad-key/);
 });
+
+test("Runner: Claude plans, GPT runs it, Claude checks it and gives the final word", async () => {
+  const s = await setup();
+  const requestId = uuid();
+  const ask = (retry = false) => s.ob.req("/api/ask", { body: { room: "private", prompt: "build it", requestId, mode: "runner", retry,
+    providers: [{ id: "openai", model: "m1" }, { id: "anthropic", model: "m1" }] } });
+  const r = await ask();
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.json.results.map((x: any) => [x.provider, x.ok]), [["anthropic", true], ["openai", true]]);
+  assert.deepEqual(r.json.reviews.map((x: any) => [x.provider, x.ok]), [["anthropic", true]]);
+  const order = s.calls.filter((c) => !c.url.endsWith("/models")).map((c) => c.url);
+  assert.equal(order.length, 3);
+  assert.ok(order[0].includes("anthropic") && order[1].includes("openai") && order[2].includes("anthropic"));
+  const gpt = JSON.stringify(s.calls.find((c) => c.url.includes("openai.com/v1/responses"))!.body);
+  assert.ok(gpt.includes("claude says hi") && gpt.includes("Carry out Claude's plan"), "GPT runs Claude's plan");
+  const check = JSON.stringify(s.calls.filter((c) => c.url.includes("anthropic"))[1].body);
+  assert.ok(check.includes("openai says hi") && check.includes("Check."), "Claude checks GPT's work");
+  const posts = (await s.ob.req("/api/posts?room=private")).json.posts.filter((p: any) => p.request_id?.startsWith(requestId));
+  assert.deepEqual(posts.filter((p: any) => p.kind !== "question").map((p: any) => [p.kind, p.author]), [["pass", "Claude"], ["pass", "GPT"], ["review", "Claude"]]);
+  // Retrying doesn't call (or charge) the finished steps again.
+  const before = s.calls.length;
+  const again = await ask(true);
+  assert.ok([...again.json.results, ...again.json.reviews].every((x: any) => x.ok && x.repeated));
+  assert.equal(s.calls.length, before);
+});
+
+test("Runner needs exactly Claude and GPT", async () => {
+  const s = await setup();
+  const r = await s.ob.req("/api/ask", { body: { room: "private", prompt: "q", requestId: uuid(), mode: "runner", providers: [{ id: "anthropic", model: "m1" }] } });
+  assert.equal(r.status, 400);
+  assert.match(r.json.error, /Runner mode needs Claude and ChatGPT/);
+});
