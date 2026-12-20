@@ -1,3 +1,4 @@
+import {check,recommend} from "./waiv-route.ts";
 // Finux browser app. All sound-key cryptography runs here, on the device.
 import { createSoundKey, openSoundKey, challengeMessage, sign, b64, SoundKeyError, type Identity } from "../../lib/fotr.ts";
 import { isPortalHost } from "../../lib/portal.ts";
@@ -197,6 +198,7 @@ function authView() {
     ),
   );
   show(invite ? "new" : "in");
+  if(location.hash==="#waiv-pick") pane.before(h("p",{className:"muted"},"Sign in to check your saved AI connections, or use FrostWAIV above without a key."));
 }
 
 async function readFile(f: File): Promise<ArrayBuffer> { return f.arrayBuffer(); }
@@ -437,6 +439,81 @@ function providerPanel(p: (typeof PROVIDERS)[number]): HTMLElement {
 }
 
 let crossReview = false;
+// FrostWAIV runs under the trainer's own origin. No postMessage, account
+// data, prompt, attachments, provider keys or chat history cross the frame.
+function waivButton(label:string, fn:()=>void, cls="waiv-choice") {
+  const b=h("button",{type:"button",className:cls},label);
+  b.onclick=fn;
+  return b;
+}
+function openWAIV(){
+  closeDrawer();
+  const frame=h("iframe",{title:"FrostWAIV private trainer",className:"waiv-frame",referrerPolicy:"no-referrer"});
+  frame.setAttribute("sandbox","allow-scripts allow-same-origin allow-downloads allow-popups allow-popups-to-escape-sandbox");
+  frame.src="https://wav.finux.tech/";
+  const panel=h("div",{className:"waiv-panel"},
+    h("div",{className:"waiv-nav"},
+      h("a",{href:"https://wav.finux.tech/",target:"_blank",rel:"noopener noreferrer",className:"local-link"},"Open full screen"),
+      me?.member && $("prompt") ? waivButton("Check my AIs",checkWAIV,"waiv-switch") : h("span",{className:"small muted"},"No key needed")),
+    frame);
+  modal(panel);
+  const dialog=$<HTMLDialogElement>("modal");
+  dialog.addEventListener("close",()=>panel.remove(),{once:true});
+}
+function checkWAIV(){
+  if(!me?.member || !$("prompt")) return openWAIV();
+  const user = me, prompt=$<HTMLTextAreaElement>("prompt");
+  const status=h("p",{className:"muted","aria-live":"polite"},"Checking the model lists for your saved connections…");
+  const list=h("div",{className:"waiv-list"});
+  const box=h("div",{},h("h2",{},"FrostWAIV · Check my AIs"),status,list,
+    h("p",{className:"small muted"},"This checks model names only. The suggestion uses local task presets. It cannot verify cost, credits or image support. Selecting a model keeps your draft here. Send shares the draft, attachments and recent chat with that provider."),
+    waivButton("Use FrostWAIV on this device",openWAIV));
+  modal(box);
+  const rows=PROVIDERS.map(p=>{
+    const note=h("small",{className:"muted"},user.keys.includes(p.id)?"Checking…":"No saved key");
+    const action=waivButton("Select",()=>{},"waiv-switch"); action.hidden=true;
+    const row=h("div",{className:"waiv-result"},h("div",{},h("strong",{},p.label),note),action);
+    list.append(row);return {row,note,action};
+  });
+  const current=()=>box.isConnected && $<HTMLDialogElement>("modal").open && me===user && prompt.isConnected;
+  void Promise.all(PROVIDERS.map(async(p,i)=>{
+    const {note,action}=rows[i];
+    const result=await check(p.id,user.keys.includes(p.id),modelChoice[p.id],async id=>{
+      const resp=await api<{models:string[]}>("/api/models/"+id);
+      return resp.models;
+    });
+    if(!current())return result;
+    const model=result.model;
+    note.textContent=model || ({missing:"No saved key",error:"Couldn’t check this connection",empty:"No matching chat model listed",listed:"Listed"})[result.state];
+    if(model){
+      action.hidden=false;
+      action.onclick=()=>{
+        if(!current())return;
+        modelChoice[p.id]=model;
+        localStorage.setItem("fz_models",JSON.stringify(modelChoice));
+        askMode="solo";soloId=p.id;localStorage.setItem("fz_solo",p.id);saveChain();
+        if(easy)setEasy(false);
+        closeModal();workspace();
+        toast(p.label+" selected. Review your draft before sending.");
+      };
+    }
+    return result;
+  })).then(results=>{
+    if(!current())return;
+    const out=recommend(results,prompt.value,pending.some(x=>x.mime?.startsWith("image/")),intent==="build");
+    const index=PROVIDERS.findIndex(p=>p.id===out.pick);
+    if(index<0){
+      status.textContent="No connected chat models were listed. You can still use the local trainer without a key.";
+      return;
+    }
+    const chosen=rows[index];
+    chosen.row.classList.add("waiv-first");
+    list.prepend(chosen.row);
+    status.textContent=results.filter(r=>r.model).length+" of 5 listed a chat model. Suggested "+PROVIDERS[index].label+" ("+out.reason+").";
+  });
+}
+
+
 function modelSheet() {
   const cross = h("input", { type: "checkbox", checked: crossReview && me!.plan.crossReview, disabled: !me!.plan.crossReview });
   cross.onchange = () => (crossReview = cross.checked);
@@ -452,7 +529,7 @@ function modelSheet() {
       return b;
     }));
   const team = askMode !== "chain";
-  modal(...([h("h2", {}, "Models"), toggle,
+  modal(...([h("h2", {}, "Models"), h("div", { className: "waiv-nav" }, waivButton("FrostWAIV · local", openWAIV), waivButton("Check my AIs", checkWAIV)), toggle,
     team
       ? h("p", { className: "small muted" }, "Tick the AIs that should answer. Each one replies in its own tab.")
       : h("p", { className: "small muted" }, "The FrostAIGPT network: each AI does its job, then passes its work to the next. The last one gives the final answer."),
@@ -1507,6 +1584,10 @@ async function boot() {
   room = newChatId();
   workspace();
   connectModal();
+  if(location.hash==="#waiv-pick" && !$<HTMLDialogElement>("modal").open) {
+    history.replaceState(null,"",location.pathname+location.search);
+    checkWAIV();
+  }
   // Opened from Android's share sheet: put the shared text and link in the message box.
   const q = new URLSearchParams(location.search);
   const shared = [q.get("share_title"), q.get("share_text"), q.get("share_url")].filter((v, i, a) => v && a.indexOf(v) === i).join("\n");
@@ -1547,6 +1628,9 @@ $("btn-install").onclick = async () => {
 };
 if ("serviceWorker" in navigator) addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
 
+const waivEntry=waivButton("FrostWAIV",openWAIV,"waiv-switch waiv-top");
+waivEntry.title="Teach and chat locally without an AI key";
+$("btn-new").before(waivEntry);
 $("btn-menu").onclick = openDrawer;
 $("btn-close").onclick = closeDrawer;
 $("scrim").onclick = closeDrawer;

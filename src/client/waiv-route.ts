@@ -1,0 +1,50 @@
+// Rank using local intent examples. Only look up catalogs, never generate
+// completions here. Catalog access does not imply billing or inference access.
+import { fit } from "./waiv-fit.mjs";
+type ID = "anthropic" | "openai" | "gemini" | "xai" | "meta";
+const families: Record<ID, RegExp> = {
+  openai: /^(gpt-|o[134](?:-|$))/i, anthropic: /^claude-/i, gemini: /^gemini-/i,
+  xai: /^grok-/i, meta: /^(?:meta[.\/-])?(muse|llama)/i,
+};
+const aliases: Record<ID, RegExp> = {
+  openai: /\b(gpt|openai|chatgpt)\b/i, anthropic: /\b(claude|anthropic)\b/i,
+  gemini: /\bgemini\b/i, xai: /\b(grok|xai)\b/i, meta: /\bmuse\b/i,
+};
+const ordering: Record<string,ID[]> = {
+  writing: ["anthropic","openai","gemini","meta","xai"],
+  code: ["openai","anthropic","gemini","xai","meta"],
+  visual: ["gemini","openai","anthropic","xai","meta"],
+  critique: ["xai","anthropic","openai","gemini","meta"],
+  ideas: ["meta","openai","xai","anthropic","gemini"],
+  general: ["anthropic","openai","gemini","xai","meta"],
+};
+const hints: Record<string,string[]> = {
+  code: ["code","debug","debug code","fix this bug","write code","build an app","build a website","write tests","rust","python","typescript","write a function"],
+  writing: ["rewrite","edit","write an email","edit this email","summarize this text","review this document","rewrite my message"],
+  visual: ["screenshot","analyze this screenshot","explain this diagram","describe this image","read this photo","chart"],
+  critique: ["critique","find flaws","give a counterargument","argue against","challenge this idea","critique this plan"],
+  ideas: ["brainstorm","brainstorm ideas","suggest names","name ideas","creative ideas","write a slogan"],
+};
+const intent = fit(Object.entries(hints).flatMap(([a,qs])=>qs.map(q=>({q,a}))));
+export type Status = { id: ID, state: "missing" | "error" | "empty" | "listed", model?: string };
+export async function check(id: ID, connected: boolean, chosen: string|undefined, list: (id: ID)=>Promise<string[]>):Promise<Status>{
+  if (!connected) return {id,state:"missing"};
+  try {
+    const names = (await list(id)).filter(x=>typeof x==="string" && /^[\w.\/:-]{1,100}$/.test(x) &&
+      families[id].test(x) && !/embed|image|audio|tts|vision-only|transcrib|realtime|whisper|search|moderation|instruct-|native-audio|code-interpreter|computer-use|deep-research|video|live-|robotics/i.test(x));
+    const model = (chosen && names.includes(chosen)) ? chosen :
+      names.filter(x=>!/preview|exp-|deprecated/i.test(x)).sort((a,b)=>b.localeCompare(a,"en",{numeric:true}))[0] || names[0];
+    return model?{id,model,state:"listed"}:{id,state:"empty"};
+  }catch{return {id,state:"error"}}
+}
+export function recommend(rows:Status[], draft:string, picture=false, build=false){
+  const fragment=draft.trim().slice(0,480);
+  const named=(Object.keys(aliases) as ID[]).filter(id=>aliases[id].test(fragment));
+  const terms=fragment.toLowerCase().match(/[\p{L}]+/gu) || [];
+  const guess=intent.predict(fragment)?.row.a ?? terms.map(x=>intent.predict(x)?.row.a).find(Boolean);
+  const mode=picture?"visual":build?"code":guess || "general";
+  const choices = new Set(rows.filter(r=>r.state==="listed"&&r.model).map(r=>r.id));
+  const explicit=named.length===1&&choices.has(named[0]);
+  const pick = explicit ? named[0] : ordering[mode].find(id=>choices.has(id));
+  return {pick,reason:explicit?"named in your draft":mode==="general"?"default order":mode+" preset"};
+}
