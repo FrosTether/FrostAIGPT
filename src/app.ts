@@ -899,10 +899,13 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
     return new Response(null, { status: 303, headers: { location: to.pathname + to.search, ...SECURITY_HEADERS } });
   }
   if (req.method === "GET" && path === "/.well-known/assetlinks.json") {
-    const pkg = env.ANDROID_PACKAGE?.trim();
-    const prints = (env.ANDROID_CERT_SHA256 ?? "").split(",").map((x) => x.trim().toUpperCase()).filter((x) => /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/.test(x));
-    if (!pkg || !/^[a-zA-Z][\w]*(\.[a-zA-Z][\w]*)+$/.test(pkg) || !prints.length) return new Response("Not found", { status: 404, headers: SECURITY_HEADERS });
-    return new Response(JSON.stringify([{ relation: ["delegate_permission/common.handle_all_urls"], target: { namespace: "android_app", package_name: pkg, sha256_cert_fingerprints: prints } }]),
+    // Each app installed from this site: LibreTY's, and Frost.It's (tech.finux.frostit).
+    const fps = (v?: string) => (v ?? "").split(",").map((x) => x.trim().toUpperCase()).filter((x) => /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/.test(x));
+    const apps: [string | undefined, string[]][] = [[env.ANDROID_PACKAGE?.trim(), fps(env.ANDROID_CERT_SHA256)], ["tech.finux.frostit", fps(env.ANDROID_FROSTIT_CERT_SHA256 as string | undefined)]];
+    const links = apps.filter(([pkg, prints]) => pkg && /^[a-zA-Z][\w]*(\.[a-zA-Z][\w]*)+$/.test(pkg) && prints.length)
+      .map(([pkg, prints]) => ({ relation: ["delegate_permission/common.handle_all_urls"], target: { namespace: "android_app", package_name: pkg, sha256_cert_fingerprints: prints } }));
+    if (!links.length) return new Response("Not found", { status: 404, headers: SECURITY_HEADERS });
+    return new Response(JSON.stringify(links),
       { headers: { "content-type": "application/json", "cache-control": "public, max-age=3600", ...SECURITY_HEADERS } });
   }
   if (!path.startsWith("/api/")) return new Response("Not found", { status: 404 });
