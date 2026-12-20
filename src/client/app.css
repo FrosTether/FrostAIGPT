@@ -313,3 +313,4 @@ body.amber{--ice:#ffc871;--ice2:#ffc871;background:radial-gradient(ellipse at to
 .amber .row{margin-top:14px}
 .amber #copy{background:var(--ice);color:#241704;font-weight:600}
 .amber #status{font-size:14px;color:var(--ice)}
+.source-link{display:block;text-align:center;color:var(--muted);font-size:12px;margin-top:6px;text-decoration:none}

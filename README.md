@@ -94,3 +94,9 @@ See [Frost.it Local](node/README.md) for the standalone open-weight model recipe
 Open the drawer to select Auto, Save or Full. Auto uses 18,000 characters of prior history for chat and 48,000 for heavier requests. Save, or Auto at 80% of the hourly limit, uses 6,000. The prior history allowance scales down with the square root of the provider count. The current question, its attachments and the current chain or review are added outside that allowance. Provider-specific context limits still apply. Full restores the previous 60-post window and 2,000 output-token cap. These settings manage request size, not a guaranteed monetary limit. History remains in D1.
 
 Amber Instant Messenger at /amber is a local draft and Signal handoff page. A Signal username fragment can be supplied after /amber and is removed from the address bar on load. Copying puts text on the system clipboard. Confirm the recipient and send in Signal. No LibreSignal client or Signal account is bundled.
+
+## License
+
+Finux / FrozenGPT is free software under the GNU Affero General Public License v3.0 or later (see LICENSE).
+If you run a modified version as a network service, the AGPL requires you to offer your users its full source code.
+Copyright (C) 2026 Jacob T. Frost (FrosTether). The names Finux, FrozenGPT, Frost.it and FrostQoin are not licensed for use by others.
