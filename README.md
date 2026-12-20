@@ -88,3 +88,9 @@ and `recent_frozengpt_answers`. Tokens are HMAC-signed with FINUX_VAULT (1 h acc
 ## Run an independent node
 
 See [Frost.it Local](node/README.md) for the standalone open-weight model recipe and optional direct-message Signal bridge. The Worker serves the guide and client files under `/local`. It has no access to your Signal account or local model.
+
+## API governor and Amber
+
+Open the drawer to select Auto, Save or Full. Auto uses 18,000 characters of prior history for chat and 48,000 for heavier requests. Save, or Auto at 80% of the hourly limit, uses 6,000. The prior history allowance scales down with the square root of the provider count. The current question, its attachments and the current chain or review are added outside that allowance. Provider-specific context limits still apply. Full restores the previous 60-post window and 2,000 output-token cap. These settings manage request size, not a guaranteed monetary limit. History remains in D1.
+
+Amber Instant Messenger at /amber is a local draft and Signal handoff page. A Signal username fragment can be supplied after /amber and is removed from the address bar on load. Copying puts text on the system clipboard. Confirm the recipient and send in Signal. No LibreSignal client or Signal account is bundled.

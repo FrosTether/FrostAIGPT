@@ -138,6 +138,26 @@ async function easyPick(): Promise<{ id: ProviderId; model: string } | null> {
   return null;
 }
 interface Att { name: string; mime: string; data: string; kind: "text" | "image"; size: number; preview?: string }
+const modes = ["auto", "save", "full"] as const;
+let governor = modes.find(m => m === localStorage.getItem("fz_governor")) ?? "auto";
+function showGovernor() {
+  $("btn-governor").textContent = "API governor · " + governor.toUpperCase();
+}
+showGovernor();
+$("btn-governor").onclick = () => {
+  const choices = modes.map((mode, i) => {
+    const button = h("button", { type: "button", className: governor === mode ? "primary" : "ghost" },
+      ["Auto · adapt to the task", "Save · shorter context and replies", "Full · original limits"][i]);
+    button.onclick = () => {
+      governor = mode;
+      localStorage.setItem("fz_governor", mode);
+      showGovernor(); closeModal();
+    };
+    return button;
+  });
+  closeDrawer();
+  modal(h("h2", {}, "API governor"), h("p", {}, "Auto and Save may omit older messages from each API call. Build keeps the full reply limit. Your saved chat stays intact."), h("div", { className: "drawer-foot" }, ...choices));
+};
 let lastAsk: { prompt: string; requestId: string; providers: { id: ProviderId; model: string; role?: string }[]; crossReview: boolean; attachments: Att[]; mode?: "chain"; admins?: ProviderId[]; intent?: "chat" | "build" } | null = null;
 let pending: Att[] = [];
 
@@ -881,8 +901,8 @@ async function runAsk(a: NonNullable<typeof lastAsk>, btn: HTMLButtonElement | n
   const askRoom = room;
   const stop = new AbortController();
   try {
-    const askP = api<{ results: any[]; reviews: any[] }>("/api/ask", {
-      body: { room, prompt: a.prompt, requestId: a.requestId, providers: a.providers, crossReview: a.crossReview, retry, mode: a.mode, admins: a.admins, intent: a.intent, attachments: a.attachments.map(({ name, mime, data }) => ({ name, mime, data })) },
+    const askP = api<{ results: any[]; reviews: any[]; governor?: { omitted: number; level: string; output: number } }>("/api/ask", {
+      body: { room, governor, prompt: a.prompt, requestId: a.requestId, providers: a.providers, crossReview: a.crossReview, retry, mode: a.mode, admins: a.admins, intent: a.intent, attachments: a.attachments.map(({ name, mime, data }) => ({ name, mime, data })) },
     });
     // Phones often drop a long request when the screen locks or the app is switched,
     // which used to leave "thinking…" forever even though the answers were saved.
@@ -892,6 +912,7 @@ async function runAsk(a: NonNullable<typeof lastAsk>, btn: HTMLButtonElement | n
     if (lastAsk === a) lastAsk = null;
     done();
     if (r) {
+      if (r.governor?.omitted) toast(`API governor · ${r.governor.omitted} earlier messages omitted. Choose Full to include more history.`);
       await loadFeed(r.results.filter((x) => !x.ok), a);
       emitAnswered(a, [...r.results, ...r.reviews].filter((x) => x.ok).map((x) => ({ label: PROVIDERS.find((p) => p.id === x.provider)?.label ?? x.provider, text: x.text, review: r.reviews.includes(x), final: a.mode === "chain" && x === r.results[r.results.length - 1] })));
     } else {

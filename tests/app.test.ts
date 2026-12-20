@@ -634,3 +634,16 @@ test("OAuth binds approval, client, redirect and resource, rotates refresh token
   for (const action of ["revoke", "approve"]) await s.ob.req("/api/admin/" + action, { body: { userId: (await identity(1)).userId } });
   assert.equal((await rpc(fresh.access_token, "recent_frozengpt_answers")).status, 401);
 });
+
+test("governor changes actual provider output caps and preserves all chain handoffs", async () => {
+  const s = await setup();
+  for (const governor of ["save", "full"]) {
+    const r = await s.ob.req("/api/ask", { body: { prompt: "hey", requestId: uuid(), mode: "chain", governor,
+      providers: [{ id: "anthropic", model: "m1" }, { id: "openai", model: "m1" }] } });
+    const cap = governor === "save" ? 512 : 2000;
+    assert.equal(r.json.governor.output, cap);
+    assert.equal(s.calls.at(-2)?.body.max_tokens, cap);
+    assert.equal(s.calls.at(-1)?.body.max_output_tokens, cap);
+    assert.match(JSON.stringify(s.calls.at(-1)?.body.input), /claude says hi/);
+  }
+});

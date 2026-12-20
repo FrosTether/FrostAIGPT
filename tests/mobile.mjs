@@ -44,6 +44,10 @@ test("mobile registration, room isolation, drawer, settings and sign-out", async
   await page.getByRole("heading", { name: "Plans" }).waitFor();
   await fits("dialog");
   await page.locator(".close").click();
+  await page.locator("#btn-menu").click();
+  await page.locator("#btn-governor").click();
+  await page.getByText("Save · shorter context and replies").click();
+  assert.match(await page.locator("#btn-governor").textContent(), /SAVE/);
   const prompt = page.locator("#prompt");
   await prompt.fill("draft");
   await page.locator(".plus").click();
@@ -79,6 +83,16 @@ test("mobile registration, room isolation, drawer, settings and sign-out", async
   await page.getByText("Unlock and sign in").click();
   await prompt.waitFor();
   assert.equal(await page.locator("#chips .chip").count(), 0);
+  const hash = "#eu/" + "a".repeat(64);
+  await page.goto("https://test.invalid/amber" + hash);
+  assert.equal(page.url(), "https://test.invalid/amber");
+  assert.equal(await page.locator("#open").getAttribute("href"), "https://signal.me/" + hash);
+  await page.locator("#contact").fill("https://example.com/" + hash);
+  assert.equal(await page.locator("#open").getAttribute("href"), null);
+  await page.locator("#draft").fill("hello");
+  await page.locator("#clear").click();
+  assert.equal(await page.locator("#draft").inputValue(), "");
+  await fits();
   assert.deepEqual(errors, []);
 });
 

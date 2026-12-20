@@ -305,3 +305,11 @@ dialog{scroll-padding-bottom:72px}
 .local pre{white-space:pre-wrap;padding:12px;background:var(--bg2);border-radius:12px;font-size:14px}
 .local .badge{padding:12px 14px}
 .drawer-foot .local-link{padding:10px 14px;text-decoration:none}
+body.amber{--ice:#ffc871;--ice2:#ffc871;background:radial-gradient(ellipse at top,#382811,transparent 55%),#101013}
+.amber .local{max-width:560px}
+.amber h1{color:var(--ice);font-size:36px}
+.amber h1 span{display:block;font-size:22px;color:var(--text)}
+.amber .card{background:#1e1b19;border-color:#473822}
+.amber .row{margin-top:14px}
+.amber #copy{background:var(--ice);color:#241704;font-weight:600}
+.amber #status{font-size:14px;color:var(--ice)}

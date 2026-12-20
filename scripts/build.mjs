@@ -13,6 +13,8 @@ const local = await build({ entryPoints: [root + "node/main.ts"], platform: "nod
   target: "node24", write: false, bundle: true, banner: { js: "/*\n" + nodeFile("LICENSE") + "\n*/" } });
 const virtuals = {
   "virtual:local": JSON.stringify({
+    "/amber": readFileSync(root + "src/client/amber.html", "utf8"),
+    "/amber.js": readFileSync(root + "src/client/amber.js", "utf8"),
     "/local": nodeFile("index.html"),
     "/local/frostit.mjs": local.outputFiles[0].text,
     "/local/Modelfile": nodeFile("Modelfile"),

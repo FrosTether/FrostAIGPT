@@ -1,3 +1,4 @@
+import { govern } from "../lib/governor.ts";
 // FrozenGPT (Finux Build Pro) request handling.
 // Sign-in is by fOTR sound key: the browser signs a one-time server challenge
 // with the key unlocked from the user's WAV + passphrase. The server keeps
@@ -43,7 +44,7 @@ const CHALLENGE_MS = 120_000;
 const MAX_PENDING = 200;
 const MAX_PROMPT = 20_000;
 const MAX_ROLE = 200; // characters in one pass-off step's job description
-const MAX_OUTPUT_TOKENS = 2_000;
+
 const HISTORY_POSTS = 60;
 const MODEL_RE = /^[A-Za-z0-9._:\/-]{1,100}$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -204,7 +205,7 @@ type ProviderOutcome =
 
 async function runProvider(args: {
   db: D1Like; env: Env; plan: Plan; user: User; room: string; requestId: string; kind: "answer" | "review" | "pass";
-  pick: ProviderPick; history: Turn[]; promptChars: number; deps: Deps; now: number; retryFailed?: boolean; system?: string;
+  pick: ProviderPick; output: number; history: Turn[]; promptChars: number; deps: Deps; now: number; retryFailed?: boolean; system?: string;
 }): Promise<ProviderOutcome> {
   const { db, env, plan, user, room, requestId, kind, pick, deps, now } = args;
   const base = { provider: pick.id, model: pick.model };
@@ -213,7 +214,7 @@ async function runProvider(args: {
   const own = await userKey(db, env, user.id, pick.id);
   const choice = await chooseKey({
     db, env: env as Record<string, string | undefined>, plan, userId: user.id, provider: pick.id, model: pick.model,
-    userKey: own, promptChars: args.promptChars, maxOutputTokens: MAX_OUTPUT_TOKENS, now,
+    userKey: own, promptChars: args.promptChars, maxOutputTokens: args.output, now,
   });
   if (!choice.ok) return { ...base, ok: false, code: choice.code, message: choice.message };
   // claim (idempotent per user+request+provider; budget re-checked atomically)
@@ -241,7 +242,7 @@ async function runProvider(args: {
   // ask → save → settle
   try {
     const connectors = MCP_PROVIDERS.includes(pick.id) ? await userConnectors(db, env, user.id) : [];
-    const r = await ask(pick.id, choice.key, { model: pick.model, system: args.system ?? SYSTEM_PROMPT, history: args.history, maxOutputTokens: MAX_OUTPUT_TOKENS, connectors },
+    const r = await ask(pick.id, choice.key, { model: pick.model, system: args.system ?? SYSTEM_PROMPT, history: args.history, maxOutputTokens: args.output, connectors },
       { fetchImpl: deps.fetchImpl, timeoutMs: connectors.length ? 150_000 : 90_000 });
     const text = r.text.replace(LABEL_PREFIX, "").trim() || "(empty answer)";
     await db.prepare(
@@ -251,7 +252,7 @@ async function runProvider(args: {
       .bind(user.id, room, requestId, kind, label).first<{ id: number }>();
     const price = priceOf(env as Record<string, string | undefined>, pick.id, pick.model);
     const cost = choice.sponsored && price
-      ? costCents(price, r.inputTokens ?? Math.ceil(args.promptChars / 3), r.outputTokens ?? MAX_OUTPUT_TOKENS)
+      ? costCents(price, r.inputTokens ?? Math.ceil(args.promptChars / 3), r.outputTokens ?? args.output)
       : 0;
     await settle(db, { userId: user.id, requestId, provider: pick.id }, { ok: true, costCents: cost, postId: saved!.id });
     return { ...base, ok: true, postId: saved!.id, text, sponsored: choice.sponsored, costCents: cost };
@@ -324,7 +325,7 @@ function parseAttachments(v: unknown): { ok: true; files: { name: string; mime: 
 }
 
 async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: Deps, now: number): Promise<Response> {
-  const b = await body<{ room: string; prompt: string; requestId: string; providers: (ProviderPick & { role?: string })[]; crossReview: boolean; retry: boolean; attachments: InAtt[]; mode?: string; admins?: unknown; intent?: string }>(req, MAX_ASK_BODY);
+  const b = await body<{ room: string; prompt: string; requestId: string; providers: (ProviderPick & { role?: string })[]; crossReview: boolean; retry: boolean; attachments: InAtt[]; mode?: string; admins?: unknown; governor?: unknown; intent?: string }>(req, MAX_ASK_BODY);
   const chain = b.mode === "chain";
   const room = normRoom(b.room);
   const prompt = typeof b.prompt === "string" ? b.prompt.trim() : "";
@@ -349,9 +350,10 @@ async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: D
   // resolvePlan → checkAsk
   const plan = await loadPlan(db, env, user.id, now);
   const already = await db.prepare(`SELECT 1 AS x FROM usage_ledger WHERE user_id=? AND request_id=? LIMIT 1`).bind(user.id, requestId).first();
+  const recent = await asksLastHour(db, user.id, now);
   const gate = checkAsk(plan, picks.map((p) => p.id), {
     crossReview: !!b.crossReview && !chain,
-    asksInLastHour: already ? 0 : await asksLastHour(db, user.id, now), // a retry of the same question isn't a new ask
+    asksInLastHour: already ? 0 : recent, // a retry of the same question isn't a new ask
   });
   if (!gate.ok) return err(gate.code === "upgrade_required" ? 402 : 429, gate.message, { code: gate.code });
 
@@ -366,9 +368,16 @@ async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: D
 
   const posts = await roomPosts(db, user.id, room, plan, now, HISTORY_POSTS);
   const names = await nameMap(db, posts.map((p) => p.owner));
-  const kept = posts.filter((p) => !(p.request_id === requestId && p.kind !== "question"));
+  // On retry, anchor the context at this question, even if newer messages arrived.
+  const index = posts.findIndex(p => p.owner === user.id && p.request_id === requestId && p.kind === "question");
+  if (index < 0 || posts[index].body !== prompt) return err(409, "Start a new question to continue.");
+  const kept = posts.slice(0, index + 1);
   const atts = await attachmentsFor(db, user.id, room, kept.filter((p) => p.kind === "question").map((p) => p.request_id ?? ""), true);
-  const history = toTurns(kept, names, atts, requestId);
+  const { history, stats } = govern(toTurns(kept, names, atts, requestId), {
+    mode: b.governor, build: b.intent === "build", providers: picks.length,
+    files: atts.some(a => a.request_id === requestId), pressure: recent / plan.asksPerHour,
+  });
+  const output = stats.output;
   const askedNames = picks.map((p) => ADAPTERS[p.id].label).join(chain ? " → " : ", ");
   const system = chain
     ? `${SYSTEM_PROMPT} This is a FrostAIGPT pass-off chain: ${askedNames}. Each model builds on the work before it and hands a better version to the next.`
@@ -376,10 +385,10 @@ async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: D
   const promptChars = history.reduce((n, t) => n + t.text.length + (t.images?.length ?? 0) * 1500 * 3, system.length);
 
   const sys = b.intent === "build" ? `${system} ${BUILD_PROMPT}` : system;
-  if (chain) return json(200, { requestId, results: await runChain({ db, env, plan, user, room, requestId, picks, roles, history, system: sys, deps, now, retry: !!b.retry }), reviews: [] });
+  if (chain) return json(200, { requestId, governor: stats, results: await runChain({ db, env, plan, user, room, requestId, picks, roles, output, history, system: sys, deps, now, retry: !!b.retry }), reviews: [] });
 
   const settled = await Promise.allSettled(picks.map((pick) =>
-    runProvider({ db, env, plan, user, room, requestId, kind: "answer", pick, history, promptChars, deps, now, retryFailed: !!b.retry, system: sys })));
+    runProvider({ db, env, plan, user, room, requestId, kind: "answer", pick, output, history, promptChars, deps, now, retryFailed: !!b.retry, system: sys })));
   const results: ProviderOutcome[] = settled.map((s, i) =>
     s.status === "fulfilled" ? s.value : { provider: picks[i].id, model: picks[i].model, ok: false, code: "internal", message: "Something went wrong with this model." });
 
@@ -403,11 +412,11 @@ async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: D
     ];
     const chars = reviewHistory.reduce((n, t) => n + t.text.length, SYSTEM_PROMPT.length);
     const rs = await Promise.allSettled(reviewers.map((a) =>
-      runProvider({ db, env, plan, user, room, requestId: `${requestId}:review`, kind: "review", pick: { id: a.provider, model: a.model }, history: reviewHistory, promptChars: chars, deps, now, system: sys })));
+      runProvider({ db, env, plan, user, room, requestId: `${requestId}:review`, kind: "review", output, pick: { id: a.provider, model: a.model }, history: reviewHistory, promptChars: chars, deps, now, system: sys })));
     reviews = rs.map((s, i) =>
       s.status === "fulfilled" ? s.value : { provider: reviewers[i].provider, model: reviewers[i].model, ok: false, code: "internal", message: "Review failed." });
   }
-  return json(200, { requestId, results, reviews });
+  return json(200, { requestId, governor: stats, results, reviews });
 }
 
 /**
@@ -419,7 +428,7 @@ async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: D
  */
 async function runChain(a: {
   db: D1Like; env: Env; plan: Plan; user: User; room: string; requestId: string; picks: ProviderPick[]; roles: string[];
-  history: Turn[]; system: string; deps: Deps; now: number; retry: boolean;
+  output: number; history: Turn[]; system: string; deps: Deps; now: number; retry: boolean;
 }): Promise<ProviderOutcome[]> {
   const results: ProviderOutcome[] = [];
   const handed: Turn[] = [];
@@ -437,7 +446,7 @@ async function runChain(a: {
     const promptChars = history.reduce((s, t) => s + t.text.length + (t.images?.length ?? 0) * 1500 * 3, a.system.length);
     let out: ProviderOutcome;
     try {
-      out = await runProvider({ db: a.db, env: a.env, plan: a.plan, user: a.user, room: a.room, requestId: a.requestId, kind: "pass", pick, history, promptChars, deps: a.deps, now: a.now + i, retryFailed: a.retry, system: a.system });
+      out = await runProvider({ db: a.db, env: a.env, plan: a.plan, user: a.user, room: a.room, requestId: a.requestId, kind: "pass", pick, output: a.output, history, promptChars, deps: a.deps, now: a.now + i, retryFailed: a.retry, system: a.system });
     } catch {
       out = { provider: pick.id, model: pick.model, ok: false, code: "internal", message: "Something went wrong with this model." };
     }
@@ -697,7 +706,7 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
   const connect = await handleConnect(req, env, db, url, deps, now);
   if (connect) return connect;
 
-  if (req.method === "GET" && assets.local?.[path]) {
+  if (req.method === "GET" && path.startsWith("/local") && assets.local?.[path]) {
     const html = path === "/local";
     return new Response(assets.local[path], { headers: {
       ...SECURITY_HEADERS, "cache-control": "no-cache",
@@ -705,6 +714,11 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
       "content-security-policy": "default-src 'none'; style-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
       ...(!html && path !== "/local/LICENSE" ? { "content-disposition": `attachment; filename="${path.split("/").pop()}"` } : {}),
     } });
+  }
+  if (req.method === "GET" && ["/amber", "/amber.js"].includes(path) && assets.local?.[path]) {
+    return new Response(assets.local[path], { headers: { ...SECURITY_HEADERS, "cache-control": "no-store",
+      "content-type": path === "/amber" ? "text/html; charset=utf-8" : "text/javascript; charset=utf-8",
+      "content-security-policy": "default-src 'none'; style-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'" } });
   }
   // Static app
   if (req.method === "GET" && (path === "/" || path === "/index.html")) {
