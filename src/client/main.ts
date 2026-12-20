@@ -1485,20 +1485,21 @@ function showInvite(token: string, uses = 1, back?: () => void) {
 /** Your invites: make a link for 1 to 100 people, see who joined with each, and revoke any. */
 async function invitesModal(roomId?: string, roomName?: string) {
   const uses = h("select", { "aria-label": "How many people" }, ...[1, 5, 10, 25, 50, 100].map((n) => h("option", { value: String(n) }, n === 1 ? "1 person" : `${n} people`)));
+  const who = h("input", { type: "text", placeholder: "Who it's for (name)", maxLength: 40, "aria-label": "Who the invite is for" });
   const make = h("button", { className: "primary" }, "Make invite link");
   make.onclick = async () => {
     try {
       const n = Number(uses.value);
-      const t = await api<{ token: string }>("/api/invites", { body: { days: 7, uses: n, ...(roomId ? { roomId, role: "member" } : {}) } });
+      const t = await api<{ token: string }>("/api/invites", { body: { days: 7, uses: n, label: who.value.trim(), ...(roomId ? { roomId, role: "member" } : {}) } });
       showInvite(t.token, n, () => invitesModal(roomId, roomName));
     } catch (e: any) { toast(e.message, true); }
   };
   const list = h("div", { className: "invite-list" }, h("p", { className: "muted" }, "Loading…"));
   modal(h("h2", {}, roomName ? `Invites to ${roomName}` : "Invites"),
     h("p", { className: "small muted" }, roomName ? "People who join with a link get into this team room." : `People who join with a link get access to ${APP}.`),
-    h("div", { className: "row" }, uses, make), h("h3", {}, "Your invite links"), list);
+    who, h("div", { className: "row" }, uses, make), h("h3", {}, "Your invite links"), list);
   try {
-    const { invites } = await api<{ invites: { id: string; roomId: string | null; roomName: string | null; expires: number; revoked: boolean; maxUses: number; uses: number; joined: string }[] }>("/api/invites");
+    const { invites } = await api<{ invites: { id: string; roomId: string | null; roomName: string | null; expires: number; revoked: boolean; maxUses: number; uses: number; label: string; joined: string }[] }>("/api/invites");
     const mine = invites.filter((i) => (roomId ? i.roomId === roomId : true));
     if (!mine.length) { list.replaceChildren(h("p", { className: "muted" }, "No invite links yet.")); return; }
     list.replaceChildren(...mine.map((i) => {
@@ -1506,7 +1507,7 @@ async function invitesModal(roomId?: string, roomName?: string) {
       const off = h("button", { className: "danger", hidden: i.revoked || i.uses >= i.maxUses || i.expires <= Date.now() }, "Revoke");
       off.onclick = async () => { try { await api("/api/invites/revoke", { body: { id: i.id } }); invitesModal(roomId, roomName); } catch (e: any) { toast(e.message, true); } };
       return h("div", { className: "invite-row" },
-        h("div", {}, h("strong", {}, `${i.uses} of ${i.maxUses} used`), " ", h("span", { className: "small muted" }, `${i.roomName ? i.roomName + " · " : ""}${state}`),
+        h("div", {}, i.label ? h("div", {}, h("strong", {}, i.label)) : null, h("strong", {}, `${i.uses} of ${i.maxUses} used`), " ", h("span", { className: "small muted" }, `${i.roomName ? i.roomName + " · " : ""}${state}`),
           i.joined ? h("div", { className: "small muted" }, `Joined: ${i.joined}`) : null),
         off);
     }));
