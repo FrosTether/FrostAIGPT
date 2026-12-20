@@ -253,8 +253,22 @@ async function runProvider(args: {
   // ask → save → settle
   try {
     const connectors = MCP_PROVIDERS.includes(pick.id) ? await userConnectors(db, env, user.id) : [];
-    const r = await ask(pick.id, choice.key, { model: pick.model, system: args.system ?? SYSTEM_PROMPT, history: args.history, maxOutputTokens: args.output, connectors },
-      { fetchImpl: deps.fetchImpl, timeoutMs: connectors.length ? 150_000 : 90_000 });
+    const input = { model: pick.model, system: args.system ?? SYSTEM_PROMPT, history: args.history, maxOutputTokens: args.output };
+    let r;
+    try {
+      r = await ask(pick.id, choice.key, { ...input, connectors }, { fetchImpl: deps.fetchImpl, timeoutMs: connectors.length ? 150_000 : 90_000 });
+    } catch (e: any) {
+      // A broken connector (bad token, server down, unsupported option) shouldn't take the AI down
+      // with it. Unless the key itself was refused or is out of credit, ask once more without them.
+      console.warn(JSON.stringify({ event: "provider_failed", provider: pick.id, status: e?.status ?? null, connectors: connectors.length }));
+      // Only an HTTP error from the AI counts; a refused key, no credit, or a reply that
+      // leaked a secret (status null) fails as before.
+      if (!connectors.length || !Number.isInteger(e?.status) || [401, 403, 429].includes(e.status)) throw e;
+      r = await ask(pick.id, choice.key, { ...input, connectors: [] }, { fetchImpl: deps.fetchImpl, timeoutMs: 90_000 });
+      const tokens = connectors.map((c) => c.token ?? "").filter((t) => t.length >= 8);
+      if (tokens.some((t) => r!.text.includes(t) || r!.model.includes(t))) throw e;
+      console.warn(JSON.stringify({ event: "provider_ok_without_connectors", provider: pick.id }));
+    }
     const text = r.text.replace(LABEL_PREFIX, "").trim() || "(empty answer)";
     await db.prepare(
       `INSERT OR IGNORE INTO posts (owner, repo, room, author, body, sent, request_id, kind, provider, model) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)`,

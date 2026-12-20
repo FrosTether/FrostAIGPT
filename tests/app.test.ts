@@ -720,3 +720,21 @@ test("AI cost page API: this month's answers per AI, signed-in only", async () =
   assert.equal((await s.ob.req("/api/usage?month=2001-01")).json.lines.length, 0);
   assert.equal((await new Browser(s.env, s.deps).req("/api/usage")).status, 401);
 });
+
+test("a broken connector doesn't take the AI down: one retry without connectors", async () => {
+  const s = await setup();
+  assert.equal((await s.ob.req("/api/connectors/demo", { method: "PUT", body: { url: "https://example.org/mcp", token: "connector-token-123" } })).status, 200);
+  const inner = s.deps.fetchImpl!;
+  const seen: boolean[] = [];
+  s.ob.deps.fetchImpl = async (url: any, init: any) => {
+    if (String(url).includes("api.anthropic.com/v1/messages")) {
+      const withMcp = String(init?.body ?? "").includes("mcp_servers");
+      seen.push(withMcp);
+      if (withMcp) return Response.json({ error: { message: "bad mcp" } }, { status: 400 });
+    }
+    return inner(url, init);
+  };
+  const r = await s.ob.req("/api/ask", { body: { room: "private", prompt: "q", requestId: uuid(), providers: [{ id: "anthropic", model: "m1" }] } });
+  assert.equal(r.json.results[0].ok, true);
+  assert.deepEqual(seen, [true, false]);
+});
