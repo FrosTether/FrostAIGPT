@@ -6,3 +6,19 @@ export const APP_PATHS = ["/", "/index.html", "/portal", "/chat", "/admin"];
 export function isPortalHost(host: string): boolean {
   return PORTAL_HOSTS.includes(host.toLowerCase());
 }
+
+// Frost.It: the companion app. Same accounts and chats as LibreTY, installed on its own,
+// opening straight into a chat with Frost.it, where FrostWAIV picks the AI for each question.
+export const FROSTIT_HOSTS = ["cia.finux.tech"];
+export function isFrostItHost(host: string): boolean {
+  return FROSTIT_HOSTS.includes(host.toLowerCase());
+}
+/** LibreTY's manifest turned into Frost.It's, so the two install as separate apps. */
+export function frostItManifest(base: string): string {
+  const m = JSON.parse(base);
+  return JSON.stringify({
+    ...m, id: "/frostit", name: "Frost.It", short_name: "Frost.It",
+    description: "Frost.it, your AI companion from LibreTY. Ask anything, by typing or talking.",
+    start_url: "/?source=frostit", categories: ["productivity", "utilities"],
+  }, null, 2);
+}

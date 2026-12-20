@@ -2,7 +2,7 @@ import {check,recommend} from "./waiv-route.ts";
 // Finux browser app. All sound-key cryptography runs here, on the device.
 import { cleanKey, detectProvider, KEY_GUIDE } from "../../lib/keyhelp.ts";
 import { createSoundKey, openSoundKey, challengeMessage, sign, b64, SoundKeyError, type Identity } from "../../lib/fotr.ts";
-import { isPortalHost } from "../../lib/portal.ts";
+import { isPortalHost, isFrostItHost } from "../../lib/portal.ts";
 
 type ProviderId = "openai" | "anthropic" | "xai" | "gemini" | "meta";
 const PROVIDERS: { id: ProviderId; label: string; color: string }[] = [
@@ -99,6 +99,15 @@ const enabled: Partial<Record<ProviderId, boolean>> = JSON.parse(localStorage.ge
 // Systems: FrostWAIV picks one AI per question, one model on its own, the team side by side,
 // a pass-off chain, or Runner (Claude plans, GPT runs it, Claude checks).
 type AskMode = "auto" | "solo" | "team" | "chain" | "runner";
+// Frost.It (the companion app on its own address) always opens on FrostWAIV picks.
+const FROSTIT = isFrostItHost(location.host);
+if (FROSTIT && !sessionStorage.getItem("fz_frostit")) { localStorage.setItem("fz_mode", "auto"); sessionStorage.setItem("fz_frostit", "1"); }
+if (FROSTIT) {
+  document.title = "Frost.It";
+  document.body.classList.add("frostit");
+  for (const el of document.querySelectorAll(".logo")) el.innerHTML = "Frost<b>.It</b>";
+  document.getElementById("libre-link")?.removeAttribute("hidden");
+}
 // FrostWAIV picks first: everyone starts on it once, then their own choice sticks.
 if (localStorage.getItem("fz_mode_v") !== "2") { localStorage.setItem("fz_mode", "auto"); localStorage.setItem("fz_mode_v", "2"); }
 let askMode: AskMode = (["auto", "solo", "team", "chain", "runner"] as const).find((x) => x === localStorage.getItem("fz_mode")) ?? "auto";
