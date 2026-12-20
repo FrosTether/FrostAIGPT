@@ -847,3 +847,24 @@ test("FrostWAIV: the owner's lesson pack answers as a sixth AI, free, alongside 
   const chain = await alice.req("/api/ask", { body: { room: "private", prompt: "what is finux", requestId: uuid(), providers: [{ id: "openai", model: "m1" }], waiv: true, mode: "chain" } });
   assert.ok(!chain.json.results.some((x: any) => x.provider === "frostwaiv"));
 });
+
+test("membership card: members get a card number, and its QR page says whether it's valid", async () => {
+  const s = await setup();
+  const alice = await member(s, 2, "Alice <b>");
+  const c = (await alice.req("/api/card")).json;
+  assert.match(c.cardId, /^[0-9a-f]{20}$/);
+  assert.equal(c.checkUrl.endsWith(`/card/${c.cardId}`), true);
+  assert.equal((await alice.req("/api/card")).json.cardId, c.cardId); // stays the same
+  const page = async () => handle(new Request(`https://${HOST}/card/${c.cardId}`), s.env, assets, s.deps);
+  let r = await page();
+  let html = await r.text();
+  assert.equal(r.status, 200);
+  assert.match(html, /Valid member card/);
+  assert.match(html, /Alice/);
+  assert.doesNotMatch(html, /<b>/); // no markup from names
+  const me = (await alice.req("/api/me")).json.user.id;
+  await s.ob.req("/api/admin/revoke", { body: { userId: me } });
+  html = await (await page()).text();
+  assert.match(html, /Not a current member/);
+  assert.equal((await handle(new Request(`https://${HOST}/card/${"0".repeat(20)}`), s.env, assets, s.deps)).status, 404);
+});
