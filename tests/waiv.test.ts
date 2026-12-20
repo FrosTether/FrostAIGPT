@@ -36,11 +36,12 @@ test("model names must match returned usable entries",async()=>{
   assert.equal((await check("openai",true,"gpt-stale",async()=>["gpt-image-1","tts-1","text-embedding-3"])).state,"empty");
   assert.equal((await check("gemini",true,"gemini-chosen",async()=>["gemini-new","gemini-chosen"])).model,"gemini-chosen");
 });
-test("only the trainer can be framed, the Finux chat itself cannot be framed",async()=>{
+test("nothing is framed (the trainer is local-only) and the chat itself cannot be framed",async()=>{
   const {db}=database();
   const r=await handle(new Request("https://frozengpt.finux.tech/"),{DB:db} as Env,{html:"shell",js:"",css:""});
   const csp=r.headers.get("content-security-policy")||"";
-  assert.match(csp,/frame-src https:\/\/wav\.finux\.tech\/;/);
+  assert.match(csp,/frame-src 'none';/);
+  assert.doesNotMatch(csp,/wav\.finux\.tech/);
   assert.match(csp,/frame-ancestors 'none'/);
   assert.match(csp,/connect-src 'self';/);
 });
