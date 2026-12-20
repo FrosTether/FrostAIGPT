@@ -1,7 +1,7 @@
 {
   "id": "/",
-  "name": "Finux",
-  "short_name": "Finux",
+  "name": "Liberty",
+  "short_name": "Liberty",
   "description": "GPT, Claude, Grok, Gemini and Muse in one engineering workspace.",
   "start_url": "/?source=app",
   "scope": "/",
