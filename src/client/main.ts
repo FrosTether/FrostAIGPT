@@ -1,4 +1,4 @@
-// FrozenGPT browser app. All sound-key cryptography runs here, on the device.
+// Liberty browser app. All sound-key cryptography runs here, on the device.
 import { createSoundKey, openSoundKey, challengeMessage, sign, b64, SoundKeyError, type Identity } from "../../lib/fotr.ts";
 
 type ProviderId = "openai" | "anthropic" | "xai" | "gemini" | "meta";
@@ -189,7 +189,7 @@ function authView() {
   $("view").replaceChildren(
     h("section", { className: "hero" },
       h("h1", {}, "Five AIs. ", h("span", {}, "One frozen chat.")),
-      h("p", { className: "muted" }, "FrozenGPT puts GPT, Claude, Grok, Gemini and Muse in one workspace. You sign in with an fOTR sound key: a small audio file that holds your identity, locked with your passphrase. There's no password on our server to steal, because the server only ever sees your public key."),
+      h("p", { className: "muted" }, "Liberty puts GPT, Claude, Grok, Gemini and Muse in one workspace. You sign in with an fOTR sound key: a small audio file that holds your identity, locked with your passphrase. There's no password on our server to steal, because the server only ever sees your public key."),
       h("div", { className: "card" }, h("div", { className: "tabs-auth", role: "tablist" }, tabIn, tabNew), pane),
       h("a", { className: "local-link", href: "/local" }, "Run Frost.it locally or connect Signal ↗"),
       h("p", { className: "small muted" }, "fOTR sound keys use your browser's built-in encryption (ECDSA P-256, AES-256-GCM, PBKDF2). The design hasn't had an independent security audit yet."),
@@ -303,7 +303,7 @@ function pendingView() {
   out.onclick = signOut;
   $("view").replaceChildren(h("section", { className: "hero" }, h("div", { className: "card" },
     h("h2", {}, "You're on the list"),
-    h("p", {}, "FrozenGPT is invite-only for now. The owner can approve your request, or you can use an invite code."),
+    h("p", {}, "Liberty is invite-only for now. The owner can approve your request, or you can use an invite code."),
     h("p", { className: "small muted" }, "Your account ID: ", h("span", { className: "mono" }, me!.user.id), " ", copyBtn(me!.user.id)),
     h("div", { className: "row" }, inv, redeem), h("p", {}, out))));
 }
@@ -797,7 +797,7 @@ function speak(label: string, text: string): Promise<void> {
 function voiceConference() {
   const SR: any = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
   if (!SR || !("speechSynthesis" in window)) {
-    return modal(h("h2", {}, "Live voice conference"), h("p", {}, "This browser can't do live speech yet. Open FrozenGPT in Chrome or Edge (Android, Windows, Mac) or Safari on a recent iPhone."));
+    return modal(h("h2", {}, "Live voice conference"), h("p", {}, "This browser can't do live speech yet. Open Liberty in Chrome or Edge (Android, Windows, Mac) or Safari on a recent iPhone."));
   }
   let live = true;
   let rec: any = null;
@@ -1046,7 +1046,7 @@ function settingsModal() {
     : null;
   const conn = h("div", { id: "connectors" }, h("p", { className: "small muted" }, "Loading connectors…"));
   modal(h("h2", {}, "Your API keys"),
-    h("p", { className: "small muted" }, "Bring your own keys: each AI bills you directly, never FrozenGPT. Keys are tested with the provider, then encrypted on the server (AES-256-GCM) and never shown again or sent to your browser."),
+    h("p", { className: "small muted" }, "Bring your own keys: each AI bills you directly, never Liberty. Keys are tested with the provider, then encrypted on the server (AES-256-GCM) and never shown again or sent to your browser."),
     ...(wallet ? [wallet] : []), ...rows, conn);
   renderConnectors(conn);
 }
@@ -1102,10 +1102,10 @@ function planModal() {
     const share = h("button", { className: "primary" }, "Share the Pro link");
     const link = `${location.origin}/pro`;
     share.onclick = async () => {
-      try { if (navigator.share) await navigator.share({ title: "FrozenGPT Pro", text: "Five AIs in one chat. Get FrozenGPT Pro:", url: link }); else { await copyText(link); toast("Pro link copied."); } } catch { /* share sheet closed */ }
+      try { if (navigator.share) await navigator.share({ title: "Liberty Pro", text: "Five AIs in one chat. Get Liberty Pro:", url: link }); else { await copyText(link); toast("Pro link copied."); } } catch { /* share sheet closed */ }
     };
     action.append(h("p", {}, "You're the owner, so you have no limits and are never charged."), share,
-      h("p", { className: "small muted" }, `${link} opens FrozenGPT and takes people to Pro after they sign in, so their payment is linked to their account.`));
+      h("p", { className: "small muted" }, `${link} opens Liberty and takes people to Pro after they sign in, so their payment is linked to their account.`));
   }
   else if (me!.plan.id === "pro" || (me!.subscription?.provider === "stripe" && me!.subscription.status !== "canceled")) {
     const sub = me!.subscription;
@@ -1217,9 +1217,9 @@ async function connectModal() {
     catch (e: any) { toast(e.message, true); allow.disabled = false; }
   };
   deny.onclick = () => ($("modal") as HTMLDialogElement).close();
-  modal(h("h2", {}, `Connect ${info.app} to FrozenGPT?`),
-    h("p", {}, `${info.app} (${info.host}) will be able to ask your AIs in FrozenGPT and read your recent answers, as you.`),
-    h("p", { className: "small muted" }, "It uses your own API keys, and answers are saved in your FrozenGPT history. It never sees your keys or your sound key. To disconnect, remove FrozenGPT in that app's settings."),
+  modal(h("h2", {}, `Connect ${info.app} to Liberty?`),
+    h("p", {}, `${info.app} (${info.host}) will be able to ask your AIs in Liberty and read your recent answers, as you.`),
+    h("p", { className: "small muted" }, "It uses your own API keys, and answers are saved in your Liberty history. It never sees your keys or your sound key. To disconnect, remove Liberty in that app's settings."),
     h("div", { className: "row", style: "margin-top:14px" }, allow, deny));
 }
 
@@ -1270,7 +1270,7 @@ addEventListener("beforeinstallprompt", (e: Event) => {
   installPrompt = e;
   $("btn-install").hidden = false;
 });
-addEventListener("appinstalled", () => { installPrompt = null; $("btn-install").hidden = true; toast("FrozenGPT is installed. Open it from your home screen."); });
+addEventListener("appinstalled", () => { installPrompt = null; $("btn-install").hidden = true; toast("Liberty is installed. Open it from your home screen."); });
 $("btn-install").onclick = async () => {
   if (!installPrompt) return;
   installPrompt.prompt();
