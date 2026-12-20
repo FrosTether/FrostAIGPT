@@ -1,32 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DatabaseSync } from "node:sqlite";
-import { readFileSync } from "node:fs";
+import { database } from "./database.ts";
 import { PLANS, resolvePlan, checkAsk, checkFeature } from "../lib/plans.ts";
-import { chooseKey, claim, settle, costCents, type D1Like } from "../lib/billing.ts";
+import { chooseKey, claim, settle, costCents, estimateBudget } from "../lib/billing.ts";
 import { ADAPTERS, ask, listModels, mergeRoles, redact, type AskInput } from "../lib/providers.ts";
 import { seal, open } from "../lib/vault.ts";
 import { roomAccess, siteAccess, redeemInvite, sha256Hex } from "../lib/access.ts";
 
 // Minimal D1 shim over SQLite, running the real migration.
-function d1(): D1Like {
-  const db = new DatabaseSync(":memory:");
-  db.exec(`CREATE TABLE posts(id INTEGER PRIMARY KEY, owner TEXT, repo TEXT, room TEXT, author TEXT, body TEXT, sent INTEGER);
-           CREATE TABLE provider_keys(owner TEXT, service TEXT, sealed TEXT, PRIMARY KEY(owner, service));`);
-  db.exec(readFileSync(new URL("../db/0002_freemium_multiuser.sql", import.meta.url), "utf8"));
-  return {
-    prepare: (sql) => ({
-      bind: (...v) => {
-        const st = db.prepare(sql);
-        return {
-          first: async () => (st.get(...(v as any[])) as any) ?? null,
-          run: async () => ({ meta: { changes: Number(st.run(...(v as any[])).changes) } }),
-          all: async () => ({ results: st.all(...(v as any[])) as any[] }),
-        };
-      },
-    }),
-  };
-}
+const d1 = () => database().db;
 
 const ENV = {
   OWNER_USER_IDS: "jacob",
@@ -49,7 +31,7 @@ test("plan gates", () => {
   assert.equal(checkAsk(PLANS.free, ["openai", "anthropic", "xai", "gemini"], { asksInLastHour: 0 }).ok, false);
   assert.equal(checkAsk(PLANS.free, ["openai"], { crossReview: true, asksInLastHour: 0 }).ok, false);
   assert.equal(checkAsk(PLANS.free, ["openai"], { asksInLastHour: 30 }).ok, false);
-  assert.equal(checkAsk(PLANS.owner, ["openai", "anthropic", "xai", "gemini"], { crossReview: true, asksInLastHour: 1e9 }).ok, true);
+  assert.equal(checkAsk(PLANS.owner, ["openai", "anthropic", "xai", "gemini", "meta"], { crossReview: true, asksInLastHour: 1e9 }).ok, true);
   assert.equal(checkFeature(PLANS.free, "deployments").ok, false);
   assert.equal(checkFeature(PLANS.free, "createTeamRoom", 0).ok, false);
   assert.equal(checkFeature(PLANS.pro, "createTeamRoom", 9).ok, true);
@@ -68,17 +50,30 @@ test("free users never inherit the owner's env keys", async () => {
   assert.equal(owner.ok && owner.key, ENV.OPENAI_API_KEY);
 });
 
-test("Pro sponsored usage: unpriced model refused, budget enforced, owner unlimited", async () => {
+test("Pro never spends the owner's server keys, even for priced models", async () => {
   const db = d1();
-  const base = { db, env: ENV, userId: "bob", plan: PLANS.pro, userKey: null, promptChars: 3000, maxOutputTokens: 1000 };
-  const unpriced = await chooseKey({ ...base, provider: "anthropic", model: "x" });
+  const pro = await chooseKey({ db, env: ENV, userId: "bob", plan: PLANS.pro, userKey: null, provider: "openai", model: "m1", promptChars: 3000, maxOutputTokens: 1000 });
+  assert.equal(!pro.ok && pro.code, "no_key");
+  const byo = await chooseKey({ db, env: ENV, userId: "bob", plan: PLANS.pro, userKey: "sk-bob", provider: "openai", model: "m1", promptChars: 3000, maxOutputTokens: 1000 });
+  assert.deepEqual(byo, { ok: true, key: "sk-bob", sponsored: false, reserveCents: 0 });
+});
+
+test("sponsored budget engine (if a plan ever gets one): unpriced refused, budget enforced", async () => {
+  const db = d1();
+  const base = { db, env: ENV, userId: "bob", plan: { ...PLANS.pro, sponsoredCentsPerMonth: 500 }, userKey: null, promptChars: 3000, maxOutputTokens: 1000 };
+  // Even a priced, positive budget must never grant a customer an env key.
+  for (const plan of [base.plan, PLANS.owner]) {
+    const choice = await chooseKey({ ...base, plan, provider: "openai", model: "m1" });
+    assert.equal(!choice.ok && choice.code, "no_key");
+  }
+  const unpriced = await estimateBudget({ ...base, provider: "anthropic", model: "x" });
   assert.equal(!unpriced.ok && unpriced.code, "unpriced_model");
-  const c = await chooseKey({ ...base, provider: "openai", model: "m1" });
-  assert.ok(c.ok && c.sponsored);
+  const c = await estimateBudget({ ...base, provider: "openai", model: "m1" });
+  assert.ok(c.ok && !('key' in c));
   assert.equal(c.ok && c.reserveCents, costCents([100, 400], 1000, 1000)); // 1 cent
   // Fill the month's budget.
   await db.prepare(`INSERT INTO usage_ledger (user_id, request_id, provider, model, sponsored, cost_cents, status, created) VALUES ('bob','old','openai','m1',1,500,'done',?)`).bind(Date.now()).run();
-  const over = await chooseKey({ ...base, provider: "openai", model: "m1" });
+  const over = await estimateBudget({ ...base, provider: "openai", model: "m1" });
   assert.equal(!over.ok && over.code, "budget_exhausted");
 });
 
@@ -140,9 +135,10 @@ const fixtures: Record<string, any> = {
   anthropic: { model: "m", content: [{ type: "text", text: "hi-claude" }], usage: { input_tokens: 5, output_tokens: 2 } },
   xai: { model: "m", choices: [{ message: { content: "hi-grok" } }], usage: { prompt_tokens: 5, completion_tokens: 2 } },
   gemini: { candidates: [{ content: { parts: [{ text: "hi-gemini" }] } }], usageMetadata: { promptTokenCount: 5, candidatesTokenCount: 2 } },
+  meta: { model: "muse-spark-1.3", choices: [{ message: { content: "hi-muse" } }], usage: { prompt_tokens: 5, completion_tokens: 2 } },
 };
 
-for (const p of ["openai", "anthropic", "xai", "gemini"] as const) {
+for (const p of ["openai", "anthropic", "xai", "gemini", "meta"] as const) {
   test(`${p}: request shape, auth header, parse, usage`, async () => {
     let seen: any;
     const r = await ask(p, "KEY-123456789", input, {
@@ -217,4 +213,17 @@ test("model lists come from the provider, Gemini filtered to generateContent", a
 test("helpers", () => {
   assert.equal(mergeRoles([{ role: "user", text: "a" }, { role: "user", text: "b" }]).length, 1);
   assert.equal(redact("x sk-abcdefgh12345678 y", []), "x sk-abcdefgh… y");
+});
+
+test("meta: Muse goes to Meta Model API with images as data URLs, and lists models", async () => {
+  let seen: any;
+  await ask("meta", "MUSE-KEY-12345", { ...input, history: [{ role: "user", text: "look", images: [{ mime: "image/png", data: "AAAA" }] }] }, {
+    fetchImpl: (async (url: string, init: any) => { seen = { url, init }; return new Response(JSON.stringify(fixtures.meta)); }) as any,
+  });
+  assert.equal(seen.url, "https://api.meta.ai/v1/chat/completions");
+  const body = JSON.parse(seen.init.body);
+  assert.equal(body.messages[0].role, "system");
+  assert.equal(body.messages[1].content[1].image_url.url, "data:image/png;base64,AAAA");
+  const ids = await listModels("meta", "k", { fetchImpl: (async () => new Response(JSON.stringify({ data: [{ id: "muse-spark-1.3" }, { id: "muse-wonder-1.0" }] }))) as any });
+  assert.deepEqual(ids, ["muse-spark-1.3", "muse-wonder-1.0"]);
 });

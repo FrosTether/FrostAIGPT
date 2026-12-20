@@ -157,3 +157,159 @@ dialog .close{margin-top:16px}
 @media (prefers-reduced-motion:reduce){#drawer{animation:none}.dots i{animation:none}}
 .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
 .box .row{flex-wrap:nowrap;align-items:flex-end;gap:4px}
+
+/* ---- Twin theme (Jacob, Dec 19): Gemini-style soft dark with a blue→violet→rose gradient ---- */
+:root{
+  --bg:#0e0f13;--bg2:#13141a;--panel:#191a21;--panel2:#1f2029;--line:#2a2c36;--line2:#363a48;
+  --text:#e8eaf0;--muted:#9aa0ae;--ice:#8fb4ff;--ice2:#7c9cff;--frost:#e8eaf0;
+  --openai:#7ef0c4;--anthropic:#f2b58a;--xai:#c9d4ff;--gemini:#8cc6ff;--meta:#c99bff;
+  --grad:linear-gradient(90deg,#4f8cff,#9b72cb 55%,#d96570);
+}
+body{background:radial-gradient(1100px 480px at 50% -180px,rgba(124,120,255,.16),transparent 70%),var(--bg);background-attachment:fixed}
+.logo b,.hero h1 span{background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent}
+button.primary{background:var(--grad);border-color:transparent;color:#fff}
+button.primary:hover{filter:brightness(1.08)}
+.box{border-radius:28px;box-shadow:0 0 0 1px rgba(124,156,255,.06),0 8px 30px rgba(0,0,0,.45)}
+.box:focus-within{border-color:#4f5a85}
+.meter i{background:var(--grad)}
+.plan-row{color:var(--ice)!important}
+em.admin{font-style:normal;font-size:10.5px;font-weight:700;letter-spacing:.5px;text-transform:uppercase;padding:1px 7px;border-radius:999px;background:var(--grad);color:#fff}
+.answer.verdict{border:1px solid transparent;border-radius:18px;padding:12px 14px;background:linear-gradient(var(--panel),var(--panel)) padding-box,var(--grad) border-box}
+.answer.verdict .who{color:var(--text)}
+
+/* pass-off builder */
+.seg{display:flex;gap:4px;background:var(--bg2);border:1px solid var(--line);border-radius:999px;padding:3px;margin:4px 0 10px}
+.seg button{flex:1;border:0;background:transparent;color:var(--muted);border-radius:999px;padding:7px 10px}
+.seg button[aria-selected=true]{background:var(--grad);color:#fff}
+.chain-list{display:flex;flex-direction:column;gap:8px;margin:6px 0 4px}
+.step{display:grid;grid-template-columns:26px minmax(90px,120px) 1fr auto;gap:8px;align-items:center;border:1px solid var(--line);border-left:3px solid var(--c);border-radius:14px;padding:8px;background:var(--bg2)}
+.step .num{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;background:var(--c);color:#111;font-weight:700;font-size:13px}
+.step select,.step input{margin:0;padding:8px 10px;font-size:14px;width:100%}
+.step .moves{display:flex;gap:4px}
+.step .moves button{padding:4px 8px}
+@media (max-width:520px){.step{grid-template-columns:26px 1fr auto}.step input{grid-column:2/4;grid-row:2}}
+h3.sub{font-size:14px;color:var(--muted);font-weight:600;margin:14px 0 6px}
+.models.chain .prov header input[type=checkbox]{display:none}
+.answer.final{border:1px solid transparent;border-radius:18px;padding:12px 14px;background:linear-gradient(var(--panel),var(--panel)) padding-box,var(--grad) border-box}
+
+/* admins + live voice conference */
+.admin-toggle{font-size:10.5px;font-weight:700;letter-spacing:.5px;text-transform:uppercase;padding:1px 8px;border-radius:999px;background:transparent;border:1px dashed var(--line2);color:var(--muted);line-height:1.6}
+.admin-toggle.on{background:var(--grad);border:1px solid transparent;color:#fff}
+.models.chain .admin-toggle{display:none}
+.voice-stage{display:flex;flex-direction:column;align-items:center;gap:10px;padding:18px 0 8px;text-align:center}
+.voice-mic{width:96px;height:96px;border-radius:50%;border:0;background:var(--grad);display:grid;place-items:center;box-shadow:0 8px 30px rgba(124,120,255,.35)}
+.voice-mic svg{width:40px;height:40px;fill:none;stroke:#fff;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.voice-mic[data-state=listening]{animation:ring 1.4s infinite}
+.voice-mic[data-state=thinking]{opacity:.7}
+.voice-mic[data-state=speaking]{filter:saturate(1.4)}
+@keyframes ring{0%{box-shadow:0 0 0 0 rgba(155,114,203,.6)}100%{box-shadow:0 0 0 22px rgba(155,114,203,0)}}
+.voice-status{font-weight:600;margin:0}
+.voice-heard{min-height:1.5em;margin:0;max-width:100%}
+@media (prefers-reduced-motion:reduce){.voice-mic[data-state=listening]{animation:none;outline:3px solid #9b72cb}}
+.prov .note a{color:var(--ice)}
+/* Frost.it: chat / build switch and the slide-out system picker */
+.seg.intent{margin:0 0 8px;align-self:flex-start;width:auto;display:inline-flex;max-width:100%}
+.seg.intent button{flex:0 0 auto;padding:6px 14px;font-size:14px}
+.seg.intent .sys{margin-left:4px;color:var(--muted);max-width:46vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.composer{display:flex;flex-direction:column}
+.system-list{display:flex;flex-direction:column;gap:2px;margin-bottom:6px}
+.sys-row{display:flex;align-items:center;gap:10px;width:100%;text-align:left;background:transparent;border:1px solid transparent;border-radius:12px;padding:8px 10px}
+.sys-row .dot{width:9px;height:9px;border-radius:50%;background:var(--c);flex:none}
+.sys-row .nm{flex:1}
+.sys-row small{color:var(--muted);font-size:12px}
+.sys-row:hover{background:var(--panel)}
+.sys-row.on{background:var(--panel2);border-color:var(--line2)}
+.sys-row.on .nm{font-weight:600}
+.sys-edit{font-size:13px;text-align:left;padding:6px 10px}
+/* talk button: only shown in Easy mode */
+.round.talk{display:none;background:var(--panel2);border:1px solid var(--line2);color:var(--text)}
+.prov a{color:var(--ice)}
+body.easy .pill .names{display:none}
+.chips-row{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px}
+.conn-row{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 10px;border:1px solid var(--line);border-radius:12px;margin-bottom:8px}
+.conn-row .mono{font-size:12px}
+.prov input + input{margin-top:6px}
+/* Easy mode: bigger everything, one AI, fewer buttons */
+body.easy #view,body.easy #modal,body.easy #drawer{font-size:20px}
+body.easy .seg.intent,body.easy .round.plus,body.easy .admin-toggle,body.easy #btn-rooms{display:none!important}
+body.easy .round.talk{display:grid;width:48px;height:48px}
+body.easy .round.send{width:48px;height:48px}
+body.easy .suggest button{font-size:17px;padding:12px 16px}
+body.easy .answer .txt{line-height:1.7}
+
+/* A single scroll area keeps every drawer action reachable with a short
+   viewport, larger text or a long list of chats. */
+#drawer{overflow-y:auto;overscroll-behavior:contain}
+#drawer>*{flex-shrink:0}
+#drawer .chat-list,#drawer .chat-list:first-of-type{flex:0 0 auto;overflow:visible}
+.drawer-top{position:sticky;top:0;z-index:1;background:var(--bg2)}
+body:has(#drawer:not([hidden])){overflow:hidden}
+.box textarea,.step select,.step input,.prov header label,.conn-row>*{min-width:0}
+.seg.intent .sys{flex:0 1 auto;min-width:0}
+.menu{max-width:100%;max-height:calc(100dvh - 140px);overflow:auto;overscroll-behavior:contain}
+.box .chips{max-height:20dvh;overflow:auto}
+.answer .who,.prov header,.prov header label{flex-wrap:wrap}
+.answer,.prov,.card,.conn-row,.txt,dialog{overflow-wrap:anywhere}
+.card audio{max-width:100%}
+.card .badge{white-space:normal}
+#toast{width:max-content;max-width:min(90vw,440px);pointer-events:none}
+dialog>form{position:sticky;bottom:-1px;padding:8px 0;background:var(--bg2);text-align:right}
+dialog .close{margin:0;min-width:88px}
+dialog{scroll-padding-bottom:72px}
+@media (pointer:coarse),(max-width:600px){
+  .icon,.round,.chat-item .del,.step .moves button,.chip .x{min-width:44px;min-height:44px}
+  .chat-item .del{opacity:1}
+  .tabs button,.answer .actions button,.seg button,.admin-toggle,.suggest button,.code button,.sys-row{min-height:44px}
+  .tabs button{flex-shrink:0}
+  .prov select,.prov input[type=text],.step input,.step select{font-size:16px}
+  .pill{padding-inline:4px;gap:5px}
+  .pill .names{font-size:13px}
+  .hero{margin:10px auto}
+  .hero h1{font-size:27px}
+  .card,dialog{padding:14px}
+  .hero form .primary,dialog .close{width:100%}
+  .seg.intent{width:100%;align-self:stretch}
+  .seg.intent button{padding:6px 10px}
+  .seg.intent .sys{flex:1 1 auto;text-align:right;max-width:none}
+  .empty{padding:16px 4px}
+  .empty h1{font-size:23px;line-height:1.25}
+  .empty .flake{width:48px;height:48px}
+  .suggest{gap:6px}
+  .chat{min-height:calc(100dvh - 62px - env(safe-area-inset-top))}
+  .composer{z-index:4}
+  .box textarea{max-height:32dvh}
+  .step{grid-template-columns:26px minmax(0,1fr);gap:6px}
+  .step input{grid-column:1/-1;grid-row:2}
+  .step .moves{grid-column:1/-1;justify-content:flex-end}
+  .conn-row{flex-wrap:wrap}
+  .tabs-auth button{padding-inline:6px}
+  .voice-stage{padding:6px 0}
+}
+@media (max-width:400px){
+  main{padding-inline:10px}
+  .pill .names{max-width:26vw}
+  td,th{padding:7px 4px;font-size:13px}
+  dialog{width:calc(100% - 12px);padding:12px}
+  .bar{gap:2px;padding-inline:6px}
+}
+@media (max-height:500px){
+  .composer .foot{display:none}
+  .bar{position:static}
+  .empty .flake{display:none}
+  dialog{max-height:95dvh}
+}
+.local{max-width:640px;padding-block:28px;overflow-wrap:anywhere}
+.local a,.local-link{color:var(--ice)}
+.local h1,.local h2{line-height:1.2;margin-bottom:0}
+.local h2{margin-top:0;font-size:21px}
+.local pre{white-space:pre-wrap;padding:12px;background:var(--bg2);border-radius:12px;font-size:14px}
+.local .badge{padding:12px 14px}
+.drawer-foot .local-link{padding:10px 14px;text-decoration:none}
+body.amber{--ice:#ffc871;--ice2:#ffc871;background:radial-gradient(ellipse at top,#382811,transparent 55%),#101013}
+.amber .local{max-width:560px}
+.amber h1{color:var(--ice);font-size:36px}
+.amber h1 span{display:block;font-size:22px;color:var(--text)}
+.amber .card{background:#1e1b19;border-color:#473822}
+.amber .row{margin-top:14px}
+.amber #copy{background:var(--ice);color:#241704;font-weight:600}
+.amber #status{font-size:14px;color:var(--ice)}

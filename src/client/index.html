@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
-<meta name="theme-color" content="#05080c">
+<meta name="theme-color" content="#0e0f13">
 <title>FrozenGPT</title>
-<meta name="description" content="GPT, Claude, Grok and Gemini in one simple chat.">
+<meta name="description" content="GPT, Claude, Grok, Gemini and Muse in one simple chat.">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="FrozenGPT">
@@ -17,7 +17,7 @@
 </head>
 <body>
 <header class="bar">
-  <button id="btn-menu" class="icon" aria-label="Open menu" hidden>
+  <button id="btn-menu" class="icon" aria-label="Open menu" aria-controls="drawer" aria-expanded="false" hidden>
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10"/></svg>
   </button>
   <button id="model-pill" class="pill" hidden aria-haspopup="dialog"><span class="logo">Frozen<b>GPT</b></span><span id="model-names" class="names"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg></button>
@@ -34,6 +34,8 @@
     <button id="btn-close" class="icon" aria-label="Close menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
   </div>
   <button id="btn-new2" class="new-chat">＋ New chat</button>
+  <div class="drawer-label">System</div>
+  <div id="system-list" class="system-list"></div>
   <div class="drawer-label">Chats</div>
   <nav id="chat-list" class="chat-list"></nav>
   <div id="team-wrap" hidden>
@@ -42,11 +44,15 @@
   </div>
   <div class="drawer-foot">
     <button id="btn-install" hidden>Install app</button>
-    <button id="btn-settings">API keys</button>
+    <button id="btn-settings">API keys and connectors</button>
+    <button id="btn-governor">API governor · Auto</button>
+    <a class="local-link" href="/amber" target="_blank" rel="noopener">Amber Instant Messenger ↗</a>
+    <button id="btn-easy">Easy mode: off</button>
     <button id="btn-rooms">Team rooms</button>
     <button id="btn-admin" hidden>Admin</button>
     <button id="plan" class="plan-row"></button>
     <button id="btn-upgrade" class="accent" hidden>Upgrade to Pro</button>
+    <a class="local-link" href="/local" target="_blank" rel="noopener">Local model and Signal ↗</a>
     <button id="btn-out" class="quiet">Sign out</button>
   </div>
 </aside>

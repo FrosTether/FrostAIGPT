@@ -1,6 +1,6 @@
 # FrozenGPT (Finux Build Pro)
 
-A multi-model engineering workspace: GPT, Claude, Grok and Gemini answer side by side in one conversation, with cross-review, team rooms and paste mode. People sign in with an **fOTR sound key**. Runs on Cloudflare Workers + D1.
+A multi-model engineering workspace: GPT, Claude, Grok, Gemini and Meta Muse answer side by side in one conversation, with cross-review, team rooms and paste mode. People sign in with an **fOTR sound key**. Runs on Cloudflare Workers + D1.
 
 ## fOTR sound-key sign-in
 
@@ -16,11 +16,11 @@ Losing the WAV or the passphrase means losing the account. The owner can let the
 
 ## Plans (lib/plans.ts)
 
-| | Free | Pro ($10/mo) | Owner |
+| | Free | Pro ($12.99/mo) | Owner |
 |---|---|---|---|
-| Models per question | 2 | 4 | 4 |
+| Models per question | 2 | 5 | 5 |
 | Own API keys | ✓ | ✓ | ✓ |
-| Included usage (server keys) | none | $5/mo hard cap, priced models only | unlimited |
+| Included usage (server keys) | none | none, bring your own keys | unlimited |
 | Cross-review | – | ✓ | ✓ |
 | Create team rooms | join only | 10 | unlimited |
 | Questions/hour | 30 | 300 | unlimited |
@@ -46,28 +46,51 @@ FrozenGPT is an installable web app: it has a manifest, icons, a service worker 
 
 | Name | Kind | Notes |
 |---|---|---|
-| `DB` | D1 binding | migrations in `db/` (0001–0004, applied in order) |
+| `DB` | D1 binding | migrations in `db/` (0001–0006, applied in order) |
 | `FINUX_VAULT` | secret | 32-byte hex; encrypts saved API keys. Never regenerate it. |
 | `OWNER_USER_IDS` | var | comma-separated `fk_…` account IDs |
 | `MODEL_PRICES` | var | JSON, cents per million tokens: `{"openai:<model>":[in,out]}` |
-| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `XAI_API_KEY`, `GEMINI_API_KEY` | secrets, optional | used by the owner, and by Pro only for priced models |
-| `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_PRO` | secrets | card payments stay off until all three are set |
+| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `XAI_API_KEY`, `GEMINI_API_KEY`, `META_API_KEY` | secrets, optional | owner only; customers always use their own keys |
+| `STRIPE_WEBHOOK_SECRET` | secret | required for either Stripe mode |
+| `STRIPE_PAYMENT_LINK`, `STRIPE_PAYMENT_LINK_ID` | vars | Pro buy.stripe.com URL and its matching plink_ identifier |
+| `STRIPE_PORTAL_LINK` | var | Stripe portal login URL for Payment Link customers |
+| `STRIPE_SECRET_KEY`, `STRIPE_PRICE_PRO` | secret and var | optional API checkout mode takes precedence when both are set |
 | `PUBLIC_URL` | var | e.g. `https://frozengpt.finux.tech` |
 | `ANDROID_PACKAGE`, `ANDROID_CERT_SHA256` | vars, optional | turn on `/.well-known/assetlinks.json` for the Android app |
 
-Stripe webhook: `POST /api/billing/webhook/stripe` (events `customer.subscription.*`).
+Send `checkout.session.completed`, `checkout.session.async_payment_succeeded` and `customer.subscription.*` events to `POST /api/billing/webhook/stripe`. Use the same Stripe mode for all settings. The Payment Link flow requires a paid USD 12.99 subscription with the account reference and a signed subscription period. Coupons and free trials are unsupported in this flow. Configure the customer portal before collecting payments. Apply migration 0006 before releasing the Worker.
 
 ## Develop
 
 ```
 npm install
-npm test        # 50 tests: freemium modules, fOTR, and the Worker's routes against SQLite
+npm test        # tests: freemium modules, fOTR, and the Worker's routes against SQLite
+npm run test:mobile  # set CHROMIUM_PATH if Chromium is outside /usr/bin
 npm run typecheck
 npm run build   # dist/worker.js
 ```
 
 ## Not verified yet
 
-- Live calls to OpenAI, Anthropic, xAI and Gemini (tests use recorded response shapes).
+- Live calls to OpenAI, Anthropic, xAI, Gemini and Meta Model API (tests use recorded response shapes).
 - Live Stripe checkout and webhooks (no Stripe account connected).
 - GitHub write access and deploy requests are listed as Pro features but aren't built yet.
+
+## Use FrozenGPT inside ChatGPT (or Claude)
+
+FrozenGPT is also a remote MCP server at `https://frozengpt.finux.tech/mcp` with OAuth 2.1 sign-in
+(dynamic client registration, PKCE S256). In ChatGPT on the web: chatgpt.com/plugins → + → Add custom MCP server,
+enter that URL, choose OAuth, then Create as a plugin. ChatGPT opens FrozenGPT; sign in with your sound key and tap Allow.
+Then type @ in a ChatGPT chat and pick FrozenGPT.
+Tools: `ask_frozengpt` (asks your own AIs with your own keys; `ai` = auto, team, claude, gpt, grok, gemini, muse)
+and `recent_frozengpt_answers`. Tokens are HMAC-signed with FINUX_VAULT (1 h access, 30 day refresh). Migration 0006 adds grant tracking. Previously issued app tokens require reconnecting. Rotation and revocation leave browser sessions and sound keys separate.
+
+## Run an independent node
+
+See [Frost.it Local](node/README.md) for the standalone open-weight model recipe and optional direct-message Signal bridge. The Worker serves the guide and client files under `/local`. It has no access to your Signal account or local model.
+
+## API governor and Amber
+
+Open the drawer to select Auto, Save or Full. Auto uses 18,000 characters of prior history for chat and 48,000 for heavier requests. Save, or Auto at 80% of the hourly limit, uses 6,000. The prior history allowance scales down with the square root of the provider count. The current question, its attachments and the current chain or review are added outside that allowance. Provider-specific context limits still apply. Full restores the previous 60-post window and 2,000 output-token cap. These settings manage request size, not a guaranteed monetary limit. History remains in D1.
+
+Amber Instant Messenger at /amber is a local draft and Signal handoff page. A Signal username fragment can be supplied after /amber and is removed from the address bar on load. Copying puts text on the system clipboard. Confirm the recipient and send in Signal. No LibreSignal client or Signal account is bundled.

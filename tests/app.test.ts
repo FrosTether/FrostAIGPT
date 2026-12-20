@@ -1,32 +1,15 @@
 // End-to-end tests of the Worker's request handling, against SQLite running the real migrations.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DatabaseSync } from "node:sqlite";
-import { readFileSync } from "node:fs";
+import { database } from "./database.ts";
 import { handle, githubRawUrl, type Env } from "../src/app.ts";
-import type { D1Like } from "../lib/billing.ts";
 import { createSoundKey, challengeMessage, sign, b64, type Identity } from "../lib/fotr.ts";
 
 const HOST = "frozengpt.finux.tech";
 const ITER = 100_000;
 const assets = { html: "<html>app</html>", js: "/*js*/", css: "/*css*/", sw: "/*sw*/", manifest: '{"name":"FrozenGPT"}', icons: { "/icon-192.png": "iVBORw0KGgo=" } };
 
-function d1(): D1Like {
-  const db = new DatabaseSync(":memory:");
-  for (const f of ["0001_base.sql", "0002_freemium_multiuser.sql", "0003_fotr_auth.sql", "0004_attachments.sql"]) db.exec(readFileSync(new URL(`../db/${f}`, import.meta.url), "utf8"));
-  return {
-    prepare: (sql) => ({
-      bind: (...v) => {
-        const st = db.prepare(sql);
-        return {
-          first: async () => (st.get(...(v as any[])) as any) ?? null,
-          run: async () => ({ meta: { changes: Number(st.run(...(v as any[])).changes) } }),
-          all: async () => ({ results: st.all(...(v as any[])) as any[] }),
-        };
-      },
-    }),
-  };
-}
+const d1 = () => database().db;
 
 // Fake providers. Records which key paid for each call.
 function fakeFetch() {
@@ -43,6 +26,8 @@ function fakeFetch() {
       return Response.json({ model: "m1", output_text: "openai says hi", usage: { input_tokens: 100, output_tokens: 50 } });
     }
     if (url.includes("api.anthropic.com/v1/messages")) return Response.json({ model: "m1", content: [{ type: "text", text: globalThis.__labelled ? "[Claude] claude says hi" : "claude says hi" }], usage: { input_tokens: 100, output_tokens: 50 } });
+    if (url.includes("api.meta.ai/v1/chat/completions")) return Response.json({ model: "m1", choices: [{ message: { content: "muse says hi" } }], usage: { prompt_tokens: 100, completion_tokens: 50 } });
+    if (url.includes("api.x.ai/v1/chat/completions")) return Response.json({ model: "m1", choices: [{ message: { content: "grok says hi" } }], usage: { prompt_tokens: 100, completion_tokens: 50 } });
     if (url === "https://raw.githubusercontent.com/FrosTether/frost-qore/main/README.md") return new Response("# frost-qore\nhello");
     return new Response("not found", { status: 404 });
   }) as unknown as typeof fetch;
@@ -215,25 +200,17 @@ test("the same question sent twice is answered and paid for once", async () => {
   assert.equal(posts.filter((p: any) => p.kind === "answer").length, 1);
 });
 
-test("Pro included usage is capped and reserved up front", async () => {
-  const s = await setup({ MODEL_PRICES: JSON.stringify({ "openai:m1": [100_000, 100_000] }) }); // $1 per 1k tokens: 2k output reserve = $2+
+test("Pro uses only the customer's own keys, never the owner's", async () => {
+  const s = await setup({ MODEL_PRICES: JSON.stringify({ "openai:m1": [100, 400] }) });
   const alice = await member(s, 2, "Alice");
   await s.env.DB.prepare(`INSERT INTO subscriptions (user_id, plan, status, current_period_end, provider, updated) VALUES (?, 'pro', 'active', ?, 'stripe', ?)`)
     .bind((await identity(2)).userId, Date.now() + 86_400_000, Date.now()).run();
   assert.equal((await alice.req("/api/me")).json.plan.id, "pro");
-  const ask = () => alice.req("/api/ask", { body: { room: "private", prompt: "p", requestId: uuid(), providers: [{ id: "openai", model: "m1" }] } });
-  const r1 = await ask();
-  assert.equal(r1.json.results[0].ok, true);
-  assert.equal(r1.json.results[0].sponsored, true);
-  assert.ok(r1.json.results[0].costCents > 0);
-  let exhausted = false;
-  for (let i = 0; i < 40 && !exhausted; i++) exhausted = (await ask()).json.results[0].code === "budget_exhausted";
-  assert.ok(exhausted);
-  const spent = (await alice.req("/api/me")).json.usage.sponsoredSpentCents;
-  assert.ok(spent <= 500, `spent ${spent}`);
-  // unpriced model is refused for included usage
-  const r = await alice.req("/api/ask", { body: { room: "private", prompt: "p", requestId: uuid(), providers: [{ id: "anthropic", model: "m1" }] } });
-  assert.equal(r.json.results[0].code, "unpriced_model");
+  const before = s.calls.length;
+  const r = await alice.req("/api/ask", { body: { room: "private", prompt: "p", requestId: uuid(), providers: [{ id: "openai", model: "m1" }] } });
+  assert.equal(r.json.results[0].ok, false);
+  assert.equal(r.json.results[0].code, "no_key");
+  assert.equal(s.calls.length, before); // no provider call was made on the owner's key
 });
 
 test("tenants are isolated: private rooms, team rooms and keys", async () => {
@@ -270,11 +247,73 @@ test("a failed model shows its error, keeps the others, and Retry runs it again 
   assert.equal(s.calls.filter((c) => c.url.includes("/messages")).length, 1);
 });
 
-test("owner cross-review: each model reviews the others", async () => {
-  const s = await setup();
-  const r = await s.ob.req("/api/ask", { body: { room: "private", prompt: "q", requestId: uuid(), crossReview: true, providers: [{ id: "openai", model: "m1" }, { id: "anthropic", model: "m1" }] } });
-  assert.equal(r.json.reviews.length, 2);
+test("owner admin review: Claude and GPT give the final word, other models only answer", async () => {
+  const s = await setup({ META_API_KEY: "owner-meta-key" } as any);
+  const r = await s.ob.req("/api/ask", { body: { room: "private", prompt: "q", requestId: uuid(), crossReview: true, providers: [{ id: "openai", model: "m1" }, { id: "anthropic", model: "m1" }, { id: "meta", model: "m1" }] } });
+  assert.equal(r.json.results.filter((x: any) => x.ok).length, 3);
+  assert.deepEqual(r.json.reviews.map((x: any) => x.provider).sort(), ["anthropic", "openai"]);
   assert.ok(r.json.reviews.every((x: any) => x.ok));
+});
+
+test("pass-off chain: models run in order, each sees the earlier steps, the last gives the final answer", async () => {
+  const s = await setup({ META_API_KEY: "owner-meta-key" } as any);
+  const requestId = uuid();
+  const ask = (retry = false) => s.ob.req("/api/ask", { body: { room: "private", prompt: "build it", requestId, mode: "chain", retry,
+    providers: [{ id: "anthropic", model: "m1", role: "Draft a plan" }, { id: "openai", model: "m1", role: "Write the code" }, { id: "meta", model: "m1" }] } });
+  const r = await ask();
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.json.results.map((x: any) => [x.provider, x.ok]), [["anthropic", true], ["openai", true], ["meta", true]]);
+  assert.deepEqual(r.json.reviews, []);
+  const order = s.calls.filter((c) => !c.url.endsWith("/models")).map((c) => c.url);
+  assert.ok(order[0].includes("anthropic") && order[1].includes("openai") && order[2].includes("meta.ai"));
+  const gpt = JSON.stringify(s.calls.find((c) => c.url.includes("openai.com/v1/responses"))!.body);
+  assert.ok(gpt.includes("claude says hi"), "step 2 sees step 1's work");
+  assert.ok(gpt.includes("Write the code"), "step 2 gets its job");
+  const muse = JSON.stringify(s.calls.find((c) => c.url.includes("api.meta.ai"))!.body);
+  assert.ok(muse.includes("claude says hi") && muse.includes("openai says hi"), "the last step sees every earlier step");
+  assert.ok(muse.includes("last step"));
+  const posts = (await s.ob.req("/api/posts?room=private")).json.posts.filter((p: any) => p.request_id === requestId && p.kind === "pass");
+  assert.deepEqual(posts.map((p: any) => p.author), ["Claude", "GPT", "Muse"]);
+  // Retrying the same chain doesn't call (or charge) the finished steps again.
+  const before = s.calls.length;
+  const again = await ask(true);
+  assert.ok(again.json.results.every((x: any) => x.ok && x.repeated));
+  assert.equal(s.calls.length, before);
+});
+
+test("pass-off chain: a failed step is skipped and the chain carries on", async () => {
+  const s = await setup({ META_API_KEY: "owner-meta-key" } as any);
+  globalThis.__failOpenAI = true;
+  try {
+    const r = await s.ob.req("/api/ask", { body: { room: "private", prompt: "q", requestId: uuid(), mode: "chain",
+      providers: [{ id: "openai", model: "m1" }, { id: "anthropic", model: "m1" }, { id: "meta", model: "m1" }] } });
+    assert.deepEqual(r.json.results.map((x: any) => x.ok), [false, true, true]);
+    const muse = JSON.stringify(s.calls.find((c) => c.url.includes("api.meta.ai"))!.body);
+    assert.ok(muse.includes("claude says hi"));
+  } finally { globalThis.__failOpenAI = false; }
+});
+
+test("any model can be an admin: the person's pick gives the final word", async () => {
+  const s = await setup({ META_API_KEY: "owner-meta-key" } as any);
+  const r = await s.ob.req("/api/ask", { body: { room: "private", prompt: "q", requestId: uuid(), crossReview: true, admins: ["meta", "bogus"],
+    providers: [{ id: "openai", model: "m1" }, { id: "anthropic", model: "m1" }, { id: "meta", model: "m1" }] } });
+  assert.deepEqual(r.json.reviews.map((x: any) => x.provider), ["meta"]);
+});
+
+test("Build mode tells the models to produce complete runnable files; Chat mode doesn't", async () => {
+  const s = await setup();
+  await s.ob.req("/api/ask", { body: { room: "private", prompt: "a todo app", requestId: uuid(), intent: "build", providers: [{ id: "anthropic", model: "m1" }] } });
+  const built = s.calls.filter((c) => c.url.includes("anthropic.com/v1/messages")).pop()!.body.system;
+  assert.ok(built.includes("Build mode"));
+  await s.ob.req("/api/ask", { body: { room: "private", prompt: "hi", requestId: uuid(), providers: [{ id: "anthropic", model: "m1" }] } });
+  const chat = s.calls.filter((c) => c.url.includes("anthropic.com/v1/messages")).pop()!.body.system;
+  assert.ok(!chat.includes("Build mode"));
+});
+
+test("review falls back to every model when no admin answered", async () => {
+  const s = await setup({ META_API_KEY: "owner-meta-key", XAI_API_KEY: "owner-xai-key" } as any);
+  const r = await s.ob.req("/api/ask", { body: { room: "private", prompt: "q", requestId: uuid(), crossReview: true, providers: [{ id: "meta", model: "m1" }, { id: "xai", model: "m1" }] } });
+  assert.deepEqual(r.json.reviews.map((x: any) => x.provider).sort(), ["meta", "xai"]);
 });
 
 test("payments: Stripe only; bad webhook signatures rejected; crypto stays off even if configured", async () => {
@@ -403,6 +442,7 @@ test("installable app: manifest, service worker, icons; Android app link only wh
 
 test("private chats: separate conversations, listed newest first, private to their owner, deletable", async () => {
   const s = await setup();
+  const fixed = Date.now(); s.ob.deps.now = () => fixed;
   const ask = (b: Browser, room: string, prompt: string) => b.req("/api/ask", { body: { room, prompt, requestId: uuid(), providers: [{ id: "anthropic", model: "m1" }] } });
   const a = "chat:" + "a".repeat(16), b = "chat:" + "b".repeat(16);
   assert.equal((await ask(s.ob, a, "first chat question")).status, 200);
@@ -422,4 +462,188 @@ test("private chats: separate conversations, listed newest first, private to the
   assert.equal((await s.ob.req(`/api/chats/${a}`, { method: "DELETE" })).status, 200);
   assert.equal((await s.ob.req(`/api/posts?room=${a}`)).json.posts.length, 0);
   assert.deepEqual((await s.ob.req("/api/chats")).json.chats.map((c: any) => c.title), ["second chat question"]);
+});
+
+test("connectors: sealed, token never returned, sent to Claude and GPT as remote MCP, not to Grok", async () => {
+  const s = await setup({ XAI_API_KEY: "xai-owner-key-123", FROST_WALLET_URL: "https://wallet.example.com/frost" });
+  const ob = s.ob;
+  assert.equal((await ob.req("/api/connectors/stripe", { method: "PUT", body: { url: "http://mcp.stripe.com" } })).status, 400);
+  assert.equal((await ob.req("/api/connectors/stripe", { method: "PUT", body: { url: "https://127.0.0.1/mcp" } })).status, 400);
+  assert.equal((await ob.req("/api/connectors/bad%20name!", { method: "PUT", body: { url: "https://mcp.stripe.com" } })).status, 400);
+  assert.equal((await ob.req("/api/connectors/stripe", { method: "PUT", body: { url: "https://mcp.stripe.com", token: "rk_agent_secret_123456" } })).status, 200);
+  assert.equal((await ob.req("/api/connectors/deepwiki", { method: "PUT", body: { url: "https://mcp.deepwiki.com/mcp" } })).status, 200);
+  const list = await ob.req("/api/connectors");
+  assert.deepEqual(list.json.connectors.map((c: any) => [c.name, c.hasToken]), [["deepwiki", false], ["stripe", true]]);
+  assert.doesNotMatch(JSON.stringify(list.json), /rk_agent_secret/);
+  const me = (await ob.req("/api/me")).json;
+  assert.ok(!me.keys.some((k: string) => k.startsWith("mcp:")));
+  assert.equal(me.wallet, "https://wallet.example.com/frost");
+
+  await ob.req("/api/ask", { body: { room: "private", prompt: "my balance?", requestId: uuid(), providers: [{ id: "openai", model: "m1" }, { id: "anthropic", model: "m1" }, { id: "xai", model: "m1" }] } });
+  const gpt = s.calls.find((c) => c.url.includes("/v1/responses"))!.body;
+  assert.deepEqual(gpt.tools.find((t: any) => t.server_label === "stripe"), { type: "mcp", server_label: "stripe", server_url: "https://mcp.stripe.com/", require_approval: "never", authorization: "rk_agent_secret_123456" });
+  const claude = s.calls.find((c) => c.url.includes("/v1/messages"))!.body;
+  assert.deepEqual(claude.mcp_servers.map((m: any) => m.name), ["deepwiki", "stripe"]);
+  assert.deepEqual(claude.tools, [{ type: "mcp_toolset", mcp_server_name: "deepwiki" }, { type: "mcp_toolset", mcp_server_name: "stripe" }]);
+  const grok = s.calls.find((c) => c.url.includes("api.x.ai/v1/chat"))!.body;
+  assert.equal(grok.tools, undefined);
+
+  assert.equal((await ob.req("/api/connectors/stripe", { method: "DELETE" })).status, 200);
+  assert.deepEqual((await ob.req("/api/connectors")).json.connectors.map((c: any) => c.name), ["deepwiki"]);
+});
+
+test("Qoin.me wallet page is served and the Frost.wav button points to it by default", async () => {
+  const s = await setup();
+  const page = await s.ob.req("/qoinme");
+  assert.equal(page.status, 200);
+  assert.match(page.res.headers.get("content-security-policy") ?? "", /default-src 'none'/);
+  assert.equal((await s.ob.req("/api/me")).json.wallet, "/qoinme");
+});
+
+test("ChatGPT app: OAuth (DCR + PKCE, approve in app) then MCP tools ask the person's own AIs", async () => {
+  const s = await setup();
+  const raw = async (path: string, init: RequestInit = {}) => handle(new Request(`https://${HOST}${path}`, init), s.env, assets, s.deps);
+  const prm = await (await raw("/.well-known/oauth-protected-resource")).json() as any;
+  assert.equal(prm.resource, `https://${HOST}/mcp`);
+  const asm = await (await raw("/.well-known/oauth-authorization-server")).json() as any;
+  assert.deepEqual(asm.code_challenge_methods_supported, ["S256"]);
+  // Unauthenticated MCP gets a challenge pointing at the metadata
+  const un = await raw("/mcp", { method: "POST", body: "{}" });
+  assert.equal(un.status, 401);
+  assert.match(un.headers.get("www-authenticate") ?? "", /resource_metadata=/);
+  // Only ChatGPT/Claude redirects can register
+  assert.equal((await raw("/oauth/register", { method: "POST", body: JSON.stringify({ redirect_uris: ["https://evil.example/cb"] }) })).status, 400);
+  const redirect = "https://chatgpt.com/connector_platform_oauth_redirect";
+  const reg = await (await raw("/oauth/register", { method: "POST", body: JSON.stringify({ redirect_uris: [redirect], client_name: "ChatGPT" }) })).json() as any;
+  const verifier = "v".repeat(50);
+  const { pkceS256 } = await import("../lib/oauth.ts");
+  const challenge = await pkceS256(verifier);
+  const az = await raw(`/oauth/authorize?response_type=code&client_id=${encodeURIComponent(reg.client_id)}&redirect_uri=${encodeURIComponent(redirect)}&code_challenge=${challenge}&code_challenge_method=S256&state=xyz&resource=${encodeURIComponent(`https://${HOST}/mcp`)}`);
+  assert.equal(az.status, 302);
+  const connect = new URL(az.headers.get("location")!, `https://${HOST}`).searchParams.get("connect")!;
+  // Approve needs a signed-in session and the app header
+  assert.equal((await new Browser(s.env, s.deps).req("/api/oauth/approve", { body: { connect } })).status, 401);
+  assert.equal((await s.ob.req(`/api/oauth/request?connect=${encodeURIComponent(connect)}`)).json.app, "ChatGPT");
+  const ap = await s.ob.req("/api/oauth/approve", { body: { connect } });
+  const back = new URL(ap.json.redirect);
+  assert.equal(back.origin + back.pathname, redirect);
+  assert.equal(back.searchParams.get("state"), "xyz");
+  const code = back.searchParams.get("code")!;
+  const form = (o: Record<string, string>) => ({ method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(o).toString() });
+  assert.equal((await raw("/oauth/token", form({ grant_type: "authorization_code", code, code_verifier: "w".repeat(50), redirect_uri: redirect, client_id: reg.client_id }))).status, 400);
+  const tok = await (await raw("/oauth/token", form({ grant_type: "authorization_code", code, code_verifier: verifier, redirect_uri: redirect, client_id: reg.client_id }))).json() as any;
+  assert.ok(tok.access_token && tok.refresh_token);
+  // Codes are single use
+  assert.equal((await raw("/oauth/token", form({ grant_type: "authorization_code", code, code_verifier: verifier, redirect_uri: redirect, client_id: reg.client_id }))).status, 400);
+  const refreshed = await (await raw("/oauth/token", form({ grant_type: "refresh_token", refresh_token: tok.refresh_token }))).json() as any;
+  assert.ok(refreshed.access_token);
+
+  const rpc = async (method: string, params: unknown = {}) => (await (await raw("/mcp", { method: "POST", headers: { authorization: `Bearer ${tok.access_token}`, "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) })).json() as any);
+  assert.equal((await rpc("initialize", { protocolVersion: "2025-06-18" })).result.protocolVersion, "2025-06-18");
+  assert.deepEqual((await rpc("tools/list")).result.tools.map((t: any) => t.name), ["ask_frozengpt", "recent_frozengpt_answers"]);
+  const ans = await rpc("tools/call", { name: "ask_frozengpt", arguments: { question: "hello from chatgpt", ai: "team" } });
+  assert.match(ans.result.content[0].text, /claude says hi/);
+  assert.match(ans.result.content[0].text, /openai says hi/);
+  const recent = await rpc("tools/call", { name: "recent_frozengpt_answers", arguments: { limit: 1 } });
+  assert.match(recent.result.content[0].text, /Q: hello from chatgpt/);
+  // A forged token is refused
+  assert.equal((await raw("/mcp", { method: "POST", headers: { authorization: `Bearer ${tok.access_token}x` }, body: "{}" })).status, 401);
+});
+
+test("pending and revoked members cannot check out or consume someone else's invite after revocation", async () => {
+  const s = await setup({ STRIPE_WEBHOOK_SECRET: uuid(), STRIPE_PAYMENT_LINK_ID: "plink_test", STRIPE_PAYMENT_LINK: "https://buy.stripe.com/demo" });
+  const b = new Browser(s.env, s.deps);
+  const id = await identity(1);
+  await b.register(id, "Pending");
+  assert.equal((await b.req("/api/billing/checkout", { body: { processor: "stripe" } })).status, 403);
+  await s.ob.req("/api/admin/revoke", { body: { userId: id.userId } });
+  await b.login(id);
+  const invite = (await s.ob.req("/api/invites", { body: {} })).json;
+  assert.equal((await b.req("/api/invites/redeem", { body: invite })).status, 400);
+  assert.equal((await new Browser(s.env, s.deps).register(await identity(2), "Active", invite.token)).status, 200);
+  assert.equal((await b.req("/api/me", { headers: { "x-frozen-account": s.owner.userId } })).status, 409);
+});
+
+test("credential checks reject truncated inputs, URL credentials and reflected upstream data", async () => {
+  const s = await setup();
+  const key = uuid(), token = uuid();
+  const b = s.ob;
+  const put = (key: string) => b.req("/api/keys/openai", { method: "PUT", body: { key } });
+  assert.equal((await put("x".repeat(1025))).status, 400);
+  assert.equal((await b.req("/api/connectors/demo", { method: "PUT", body: { url: "https://example.org/mcp?token=" + token } })).status, 400);
+  assert.equal((await b.req("/api/connectors/demo", { method: "PUT", body: { url: "https://example.org/mcp", token } })).status, 200);
+  b.deps.fetchImpl = async () => Response.json({ error: { message: token } }, { status: 400 });
+  assert.ok(!JSON.stringify((await put(key)).json).includes(token));
+  b.deps.fetchImpl = async () => Response.json({ data: [{ id: key }, { id: "m1" }], output_text: token });
+  assert.deepEqual((await put(key)).json.models, ["m1"]);
+  const reply = await b.req("/api/ask", { body: { requestId: uuid(), prompt: "test", providers: [{ id: "openai", model: "m1" }] } });
+  assert.equal(reply.json.results[0].ok, false);
+  for (const res of [reply, await b.req("/api/posts"), await b.req("/api/admin/audit")]) {
+    for (const value of [key, token]) assert.ok(!JSON.stringify(res.json).includes(value));
+  }
+});
+
+test("OAuth binds approval, client, redirect and resource, rotates refresh tokens and revokes the grant on reuse", async () => {
+  const s = await setup();
+  const b = await member(s, 1, "Alice");
+  const redirect = "https://claude.ai/api/mcp/auth_callback";
+  const register = (uri: string) => b.req("/oauth/register", { body: { client_name: "Other", redirect_uris: [uri] } });
+  for (const uri of ["https://claude.ai/elsewhere", redirect + "?x=1", "https://chatgpt.com:444/connector_platform_oauth_redirect"]) {
+    assert.equal((await register(uri)).status, 400);
+  }
+  const client_id = (await register(redirect)).json.client_id;
+  const { pkceS256 } = await import("../lib/oauth.ts");
+  const code_verifier = "v".repeat(48);
+  const resource = "https://" + HOST + "/mcp";
+  const params = new URLSearchParams({ client_id, resource, response_type: "code", redirect_uri: redirect,
+    code_challenge_method: "S256", code_challenge: await pkceS256(code_verifier), state: "s".repeat(550) });
+  const authorize = async () => {
+    const az = await b.req("/oauth/authorize?" + params);
+    const connect = new URL(az.res.headers.get("location")!, resource).searchParams.get("connect");
+    assert.equal((await b.req("/api/oauth/request", { body: { connect } })).json.app, "Claude");
+    const approval = await b.req("/api/oauth/approve", { body: { connect } });
+    assert.equal((await b.req("/api/oauth/approve", { body: { connect } })).status, 400);
+    const back = new URL(approval.json.redirect);
+    assert.equal(back.searchParams.get("state"), params.get("state"));
+    return { grant_type: "authorization_code", code: back.searchParams.get("code"), client_id, redirect_uri: redirect, code_verifier };
+  };
+  const headers = { "content-type": "application/json" };
+  const exchange = (body: unknown) => b.req("/oauth/token", { headers, body });
+  assert.equal((await b.req("/oauth/token", { headers, raw: "{" })).status, 400);
+  const grant = await authorize();
+  for (const fields of [{ client_id: undefined }, { redirect_uri: undefined }, { resource: "https://invalid.example" }]) {
+    assert.equal((await exchange({ ...grant, ...fields })).status, 400);
+  }
+  const tokens = (await exchange(grant)).json;
+  const rt = { grant_type: "refresh_token", client_id, refresh_token: tokens.refresh_token };
+  assert.equal((await exchange({ ...rt, client_id: "other" })).status, 400);
+  const next = (await exchange(rt)).json;
+  assert.ok(next.refresh_token && next.refresh_token !== tokens.refresh_token);
+  const rpc = (token: string, name: string) => b.req("/mcp", { headers: { authorization: "Bearer " + token },
+    body: { id: 1, method: "tools/call", params: { name, arguments: { question: "hello" } } } });
+  const result = await rpc(next.access_token, "ask_frozengpt");
+  assert.equal(result.json.result.isError, true);
+  assert.equal(s.calls.length, 0, "MCP never borrows owner keys");
+  await s.env.DB.prepare("INSERT INTO posts (owner,room,author,body,sent,request_id,kind) VALUES (?,?,?,?,?,?,?)")
+    .bind((await identity(1)).userId,"private","Alice","expired-history",1,uuid(),"question").run();
+  assert.doesNotMatch(JSON.stringify((await rpc(next.access_token, "recent_frozengpt_answers")).json), /expired-history/);
+  assert.equal((await exchange(rt)).status, 400);
+  assert.equal((await rpc(next.access_token, "recent_frozengpt_answers")).status, 401);
+  assert.equal((await exchange({ ...rt, refresh_token: next.refresh_token })).status, 400);
+  const fresh = (await exchange(await authorize())).json;
+  for (const action of ["revoke", "approve"]) await s.ob.req("/api/admin/" + action, { body: { userId: (await identity(1)).userId } });
+  assert.equal((await rpc(fresh.access_token, "recent_frozengpt_answers")).status, 401);
+});
+
+test("governor changes actual provider output caps and preserves all chain handoffs", async () => {
+  const s = await setup();
+  for (const governor of ["save", "full"]) {
+    const r = await s.ob.req("/api/ask", { body: { prompt: "hey", requestId: uuid(), mode: "chain", governor,
+      providers: [{ id: "anthropic", model: "m1" }, { id: "openai", model: "m1" }] } });
+    const cap = governor === "save" ? 512 : 2000;
+    assert.equal(r.json.governor.output, cap);
+    assert.equal(s.calls.at(-2)?.body.max_tokens, cap);
+    assert.equal(s.calls.at(-1)?.body.max_output_tokens, cap);
+    assert.match(JSON.stringify(s.calls.at(-1)?.body.input), /claude says hi/);
+  }
 });

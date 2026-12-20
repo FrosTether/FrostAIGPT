@@ -1,3 +1,4 @@
+import { govern } from "../lib/governor.ts";
 // FrozenGPT (Finux Build Pro) request handling.
 // Sign-in is by fOTR sound key: the browser signs a one-time server challenge
 // with the key unlocked from the user's WAV + passphrase. The server keeps
@@ -9,6 +10,9 @@ import { PLANS, resolvePlan, checkAsk, checkFeature, ownerIds, type Plan, type P
 import { chooseKey, claim, settle, priceOf, costCents, monthStart, ENV_KEY, type D1Like } from "../lib/billing.ts";
 import { ADAPTERS, ask, listModels, explainFailure, type Turn, type Img } from "../lib/providers.ts";
 import { seal, open } from "../lib/vault.ts";
+import { QOINME_HTML } from "../lib/qoinme.ts";
+import { signBlob, openBlob, pkceS256, allowedRedirect, SCOPE, CODE_MS, ACCESS_MS, REFRESH_MS, REQUEST_MS, VERIFIER_RE, CHALLENGE_RE } from "../lib/oauth.ts";
+import { connectorName, connectorUrl, CONNECTOR_PREFIX, MAX_CONNECTORS, MCP_PROVIDERS, PRESETS, type Connector } from "../lib/connectors.ts";
 import { siteAccess, roomAccess, redeemInvite, sha256Hex } from "../lib/access.ts";
 import { handleBilling, enabledProcessors, type PayEnv } from "../lib/payments.ts";
 import { verify, challengeMessage, userIdFromSpki, unb64, b64 } from "../lib/fotr.ts";
@@ -24,18 +28,23 @@ export interface Env extends PayEnv {
   ANTHROPIC_API_KEY?: string;
   XAI_API_KEY?: string;
   GEMINI_API_KEY?: string;
+  META_API_KEY?: string;
+  FROST_WALLET_URL?: string; // Frost.wav wallet link shown next to API keys
   [k: string]: unknown;
 }
 
-export interface Assets { html: string; js: string; css: string; sw?: string; manifest?: string; icons?: Record<string, string> }
+export interface Assets { local?: Record<string, string>; html: string; js: string; css: string; sw?: string; manifest?: string; icons?: Record<string, string> }
 export interface Deps { fetchImpl?: typeof fetch; now?: () => number }
 
-const PROVIDERS: ProviderId[] = ["openai", "anthropic", "xai", "gemini"];
+const PROVIDERS: ProviderId[] = ["openai", "anthropic", "xai", "gemini", "meta"];
+/** Default admins (Jacob, Dec 19): they give the final word in admin review. People can pick any of the five. */
+export const ADMIN_PROVIDERS: ProviderId[] = ["anthropic", "openai"];
 const SESSION_DAYS = 30;
 const CHALLENGE_MS = 120_000;
 const MAX_PENDING = 200;
 const MAX_PROMPT = 20_000;
-const MAX_OUTPUT_TOKENS = 2_000;
+const MAX_ROLE = 200; // characters in one pass-off step's job description
+
 const HISTORY_POSTS = 60;
 const MODEL_RE = /^[A-Za-z0-9._:\/-]{1,100}$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -46,7 +55,11 @@ const MAX_TEXT_TOTAL = 400_000;
 const MAX_IMAGE_B64 = 1_400_000; // about 1 MB of image
 const MAX_ASK_BODY = 8_000_000;
 const IMAGE_MIME = ["image/png", "image/jpeg", "image/webp"] as const;
-const LABEL_PREFIX = /^\s*\[(?:GPT|Claude|Grok|Gemini)[^\]\n]{0,40}\]\s*/;
+const LABEL_PREFIX = /^\s*\[(?:GPT|Claude|Grok|Gemini|Muse)[^\]\n]{0,40}\]\s*/;
+/** Build mode (the composer's Build tab): the person wants something made, not discussed. */
+const BUILD_PROMPT =
+  "Build mode: the person wants this built. Give a two or three line plan, then every file needed, complete and runnable, " +
+  "each in its own fenced code block with the file path on the line before it. No placeholders or TODOs. End with the exact commands to run it.";
 const SYSTEM_PROMPT =
   "You are one of several AI engineers working together in FrozenGPT, a shared engineering workspace by Finux. " +
   "Answer the latest question directly and concretely. Earlier answers from other models may appear in the conversation, labelled with their names in brackets; " +
@@ -59,7 +72,7 @@ const SECURITY_HEADERS: Record<string, string> = {
   "x-content-type-options": "nosniff",
   "referrer-policy": "no-referrer",
   "x-frame-options": "DENY",
-  "permissions-policy": "camera=(), microphone=(), geolocation=()",
+  "permissions-policy": "camera=(), microphone=(self), geolocation=()",
   "strict-transport-security": "max-age=31536000",
 };
 function json(status: number, body: unknown, headers: Record<string, string> = {}): Response {
@@ -131,6 +144,27 @@ async function sponsoredSpent(db: D1Like, userId: string, now: number): Promise<
   return r?.c ?? 0;
 }
 
+/** The person's connectors, unsealed. Bad rows are skipped, never shown. */
+async function userConnectors(db: D1Like, env: Env, userId: string): Promise<Connector[]> {
+  if (!env.FINUX_VAULT) return [];
+  const rows = await db.prepare(`SELECT service, sealed FROM provider_keys WHERE owner=? AND service LIKE 'mcp:%' ORDER BY service`)
+    .bind(userId).all<{ service: string; sealed: string }>();
+  const out: Connector[] = [];
+  for (const r of rows.results.slice(0, MAX_CONNECTORS)) {
+    try {
+      const c = JSON.parse(await open(env.FINUX_VAULT, userId, r.service, r.sealed));
+      const url = connectorUrl(c.url);
+      if (url) out.push({ name: r.service.slice(CONNECTOR_PREFIX.length), url, ...(c.token ? { token: String(c.token) } : {}) });
+    } catch { /* unreadable row: skip */ }
+  }
+  return out;
+}
+
+function walletUrl(env: Env): string {
+  const u = typeof env.FROST_WALLET_URL === "string" ? env.FROST_WALLET_URL.trim() : "";
+  return /^https:\/\/[^\s]+$/.test(u) ? u : "/qoinme";
+}
+
 async function userKey(db: D1Like, env: Env, userId: string, provider: ProviderId): Promise<string | null> {
   const row = await db.prepare(`SELECT sealed FROM provider_keys WHERE owner=? AND service=?`).bind(userId, provider).first<{ sealed: string }>();
   if (!row || !env.FINUX_VAULT) return null;
@@ -170,8 +204,8 @@ type ProviderOutcome =
   | { provider: ProviderId; model: string; ok: false; code: string; message: string };
 
 async function runProvider(args: {
-  db: D1Like; env: Env; plan: Plan; user: User; room: string; requestId: string; kind: "answer" | "review";
-  pick: ProviderPick; history: Turn[]; promptChars: number; deps: Deps; now: number; retryFailed?: boolean; system?: string;
+  db: D1Like; env: Env; plan: Plan; user: User; room: string; requestId: string; kind: "answer" | "review" | "pass";
+  pick: ProviderPick; output: number; history: Turn[]; promptChars: number; deps: Deps; now: number; retryFailed?: boolean; system?: string;
 }): Promise<ProviderOutcome> {
   const { db, env, plan, user, room, requestId, kind, pick, deps, now } = args;
   const base = { provider: pick.id, model: pick.model };
@@ -180,7 +214,7 @@ async function runProvider(args: {
   const own = await userKey(db, env, user.id, pick.id);
   const choice = await chooseKey({
     db, env: env as Record<string, string | undefined>, plan, userId: user.id, provider: pick.id, model: pick.model,
-    userKey: own, promptChars: args.promptChars, maxOutputTokens: MAX_OUTPUT_TOKENS, now,
+    userKey: own, promptChars: args.promptChars, maxOutputTokens: args.output, now,
   });
   if (!choice.ok) return { ...base, ok: false, code: choice.code, message: choice.message };
   // claim (idempotent per user+request+provider; budget re-checked atomically)
@@ -207,8 +241,9 @@ async function runProvider(args: {
   }
   // ask → save → settle
   try {
-    const r = await ask(pick.id, choice.key, { model: pick.model, system: args.system ?? SYSTEM_PROMPT, history: args.history, maxOutputTokens: MAX_OUTPUT_TOKENS },
-      { fetchImpl: deps.fetchImpl, timeoutMs: 90_000 });
+    const connectors = MCP_PROVIDERS.includes(pick.id) ? await userConnectors(db, env, user.id) : [];
+    const r = await ask(pick.id, choice.key, { model: pick.model, system: args.system ?? SYSTEM_PROMPT, history: args.history, maxOutputTokens: args.output, connectors },
+      { fetchImpl: deps.fetchImpl, timeoutMs: connectors.length ? 150_000 : 90_000 });
     const text = r.text.replace(LABEL_PREFIX, "").trim() || "(empty answer)";
     await db.prepare(
       `INSERT OR IGNORE INTO posts (owner, repo, room, author, body, sent, request_id, kind, provider, model) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -217,7 +252,7 @@ async function runProvider(args: {
       .bind(user.id, room, requestId, kind, label).first<{ id: number }>();
     const price = priceOf(env as Record<string, string | undefined>, pick.id, pick.model);
     const cost = choice.sponsored && price
-      ? costCents(price, r.inputTokens ?? Math.ceil(args.promptChars / 3), r.outputTokens ?? MAX_OUTPUT_TOKENS)
+      ? costCents(price, r.inputTokens ?? Math.ceil(args.promptChars / 3), r.outputTokens ?? args.output)
       : 0;
     await settle(db, { userId: user.id, requestId, provider: pick.id }, { ok: true, costCents: cost, postId: saved!.id });
     return { ...base, ok: true, postId: saved!.id, text, sponsored: choice.sponsored, costCents: cost };
@@ -290,7 +325,8 @@ function parseAttachments(v: unknown): { ok: true; files: { name: string; mime: 
 }
 
 async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: Deps, now: number): Promise<Response> {
-  const b = await body<{ room: string; prompt: string; requestId: string; providers: ProviderPick[]; crossReview: boolean; retry: boolean; attachments: InAtt[] }>(req, MAX_ASK_BODY);
+  const b = await body<{ room: string; prompt: string; requestId: string; providers: (ProviderPick & { role?: string })[]; crossReview: boolean; retry: boolean; attachments: InAtt[]; mode?: string; admins?: unknown; governor?: unknown; intent?: string }>(req, MAX_ASK_BODY);
+  const chain = b.mode === "chain";
   const room = normRoom(b.room);
   const prompt = typeof b.prompt === "string" ? b.prompt.trim() : "";
   const requestId = str(b.requestId, 40);
@@ -300,10 +336,12 @@ async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: D
   const parsed = parseAttachments(b.attachments);
   if (!parsed.ok) return err(400, parsed.error);
   const picks: ProviderPick[] = [];
+  const roles: string[] = [];
   for (const p of Array.isArray(b.providers) ? b.providers : []) {
     if (!p || !PROVIDERS.includes(p.id as ProviderId) || typeof p.model !== "string" || !MODEL_RE.test(p.model)) return err(400, "Unknown model.");
     if (picks.some((x) => x.id === p.id)) return err(400, "Pick each provider once.");
     picks.push({ id: p.id as ProviderId, model: p.model });
+    roles.push(typeof p.role === "string" ? p.role.replace(/\s+/g, " ").trim().slice(0, MAX_ROLE) : "");
   }
 
   // roomAccess
@@ -312,9 +350,10 @@ async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: D
   // resolvePlan → checkAsk
   const plan = await loadPlan(db, env, user.id, now);
   const already = await db.prepare(`SELECT 1 AS x FROM usage_ledger WHERE user_id=? AND request_id=? LIMIT 1`).bind(user.id, requestId).first();
+  const recent = await asksLastHour(db, user.id, now);
   const gate = checkAsk(plan, picks.map((p) => p.id), {
-    crossReview: !!b.crossReview,
-    asksInLastHour: already ? 0 : await asksLastHour(db, user.id, now), // a retry of the same question isn't a new ask
+    crossReview: !!b.crossReview && !chain,
+    asksInLastHour: already ? 0 : recent, // a retry of the same question isn't a new ask
   });
   if (!gate.ok) return err(gate.code === "upgrade_required" ? 402 : 429, gate.message, { code: gate.code });
 
@@ -329,35 +368,92 @@ async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: D
 
   const posts = await roomPosts(db, user.id, room, plan, now, HISTORY_POSTS);
   const names = await nameMap(db, posts.map((p) => p.owner));
-  const kept = posts.filter((p) => !(p.request_id === requestId && p.kind !== "question"));
+  // On retry, anchor the context at this question, even if newer messages arrived.
+  const index = posts.findIndex(p => p.owner === user.id && p.request_id === requestId && p.kind === "question");
+  if (index < 0 || posts[index].body !== prompt) return err(409, "Start a new question to continue.");
+  const kept = posts.slice(0, index + 1);
   const atts = await attachmentsFor(db, user.id, room, kept.filter((p) => p.kind === "question").map((p) => p.request_id ?? ""), true);
-  const history = toTurns(kept, names, atts, requestId);
-  const askedNames = picks.map((p) => ADAPTERS[p.id].label).join(", ");
-  const system = `${SYSTEM_PROMPT} This question was sent to: ${askedNames}.`;
+  const { history, stats } = govern(toTurns(kept, names, atts, requestId), {
+    mode: b.governor, build: b.intent === "build", providers: picks.length,
+    files: atts.some(a => a.request_id === requestId), pressure: recent / plan.asksPerHour,
+  });
+  const output = stats.output;
+  const askedNames = picks.map((p) => ADAPTERS[p.id].label).join(chain ? " → " : ", ");
+  const system = chain
+    ? `${SYSTEM_PROMPT} This is a FrostAIGPT pass-off chain: ${askedNames}. Each model builds on the work before it and hands a better version to the next.`
+    : `${SYSTEM_PROMPT} This question was sent to: ${askedNames}.`;
   const promptChars = history.reduce((n, t) => n + t.text.length + (t.images?.length ?? 0) * 1500 * 3, system.length);
 
+  const sys = b.intent === "build" ? `${system} ${BUILD_PROMPT}` : system;
+  if (chain) return json(200, { requestId, governor: stats, results: await runChain({ db, env, plan, user, room, requestId, picks, roles, output, history, system: sys, deps, now, retry: !!b.retry }), reviews: [] });
+
   const settled = await Promise.allSettled(picks.map((pick) =>
-    runProvider({ db, env, plan, user, room, requestId, kind: "answer", pick, history, promptChars, deps, now, retryFailed: !!b.retry, system })));
+    runProvider({ db, env, plan, user, room, requestId, kind: "answer", pick, output, history, promptChars, deps, now, retryFailed: !!b.retry, system: sys })));
   const results: ProviderOutcome[] = settled.map((s, i) =>
     s.status === "fulfilled" ? s.value : { provider: picks[i].id, model: picks[i].model, ok: false, code: "internal", message: "Something went wrong with this model." });
 
-  // Cross-review (Pro/Owner): each model that answered reviews the others' answers.
+  // Admin review (Pro/Owner): Claude and GPT are the team's admins. Whichever of them
+  // answered reads everyone's answers and gives the final word. If neither answered,
+  // every model that answered reviews the others, as before.
   let reviews: ProviderOutcome[] = [];
   const answered = results.filter((r): r is Extract<ProviderOutcome, { ok: true }> => r.ok);
   if (b.crossReview && answered.length >= 2) {
-    const reviewPrompt = "Review the other models' answers above to the latest question. Point out mistakes, risks and anything missing, then give your corrected final answer briefly.";
+    // The person picks the admins (any of the five); Claude and GPT if they didn't say.
+    const picked = Array.isArray(b.admins) ? PROVIDERS.filter((id) => (b.admins as unknown[]).includes(id)) : ADMIN_PROVIDERS;
+    const admins = answered.filter((a) => picked.includes(a.provider));
+    const reviewers = admins.length ? admins : answered;
+    const reviewPrompt = admins.length
+      ? "You are an admin of this AI team. Read the team's answers above to the latest question, point out mistakes, risks and anything missing, then give the team's final answer briefly."
+      : "Review the other models' answers above to the latest question. Point out mistakes, risks and anything missing, then give your corrected final answer briefly.";
     const reviewHistory: Turn[] = [
       ...history,
       ...answered.map((a) => ({ role: "assistant" as const, text: a.text, author: ADAPTERS[a.provider].label })),
       { role: "user" as const, text: reviewPrompt, author: user.name },
     ];
     const chars = reviewHistory.reduce((n, t) => n + t.text.length, SYSTEM_PROMPT.length);
-    const rs = await Promise.allSettled(answered.map((a) =>
-      runProvider({ db, env, plan, user, room, requestId: `${requestId}:review`, kind: "review", pick: { id: a.provider, model: a.model }, history: reviewHistory, promptChars: chars, deps, now, system })));
+    const rs = await Promise.allSettled(reviewers.map((a) =>
+      runProvider({ db, env, plan, user, room, requestId: `${requestId}:review`, kind: "review", output, pick: { id: a.provider, model: a.model }, history: reviewHistory, promptChars: chars, deps, now, system: sys })));
     reviews = rs.map((s, i) =>
-      s.status === "fulfilled" ? s.value : { provider: answered[i].provider, model: answered[i].model, ok: false, code: "internal", message: "Review failed." });
+      s.status === "fulfilled" ? s.value : { provider: reviewers[i].provider, model: reviewers[i].model, ok: false, code: "internal", message: "Review failed." });
   }
-  return json(200, { requestId, results, reviews });
+  return json(200, { requestId, governor: stats, results, reviews });
+}
+
+/**
+ * Pass-off chain: the models run one after another in the order picked. Each step
+ * sees the question plus every earlier step's work, gets its job (role), and its
+ * answer is handed to the next. The last step gives the final answer. A failed
+ * step is skipped and the chain carries on. On Retry, finished steps return their
+ * saved answer (no new charge), so only the failed steps run again.
+ */
+async function runChain(a: {
+  db: D1Like; env: Env; plan: Plan; user: User; room: string; requestId: string; picks: ProviderPick[]; roles: string[];
+  output: number; history: Turn[]; system: string; deps: Deps; now: number; retry: boolean;
+}): Promise<ProviderOutcome[]> {
+  const results: ProviderOutcome[] = [];
+  const handed: Turn[] = [];
+  const n = a.picks.length;
+  for (let i = 0; i < n; i++) {
+    const pick = a.picks[i];
+    const last = i === n - 1;
+    const job = a.roles[i] || (i === 0 ? "Draft the answer." : last ? "Give the final answer." : "Improve the work so far.");
+    const brief = [
+      `Pass-off step ${i + 1} of ${n}. Your job: ${job}`,
+      handed.length ? "The earlier steps' work is above. Build on it, fix what's wrong, and keep what's right." : "You go first.",
+      last ? "You're the last step: give the complete final answer to the question." : `Your answer is handed to ${ADAPTERS[a.picks[i + 1].id].label} next.`,
+    ].join(" ");
+    const history: Turn[] = [...a.history, ...handed, { role: "user", text: brief, author: "FrostAIGPT" }];
+    const promptChars = history.reduce((s, t) => s + t.text.length + (t.images?.length ?? 0) * 1500 * 3, a.system.length);
+    let out: ProviderOutcome;
+    try {
+      out = await runProvider({ db: a.db, env: a.env, plan: a.plan, user: a.user, room: a.room, requestId: a.requestId, kind: "pass", pick, output: a.output, history, promptChars, deps: a.deps, now: a.now + i, retryFailed: a.retry, system: a.system });
+    } catch {
+      out = { provider: pick.id, model: pick.model, ok: false, code: "internal", message: "Something went wrong with this model." };
+    }
+    results.push(out);
+    if (out.ok) handed.push({ role: "assistant", text: out.text, author: `Step ${i + 1}: ${ADAPTERS[pick.id].label}` });
+  }
+  return results;
 }
 
 async function nameMap(db: D1Like, ids: string[]): Promise<Map<string, string>> {
@@ -375,7 +471,231 @@ export function stripeOnly(env: Env): Env {
   return { ...env, BTCPAY_URL: undefined, BTCPAY_STORE_ID: undefined, BTCPAY_API_KEY: undefined, BTCPAY_WEBHOOK_SECRET: undefined };
 }
 
+// ---------- ChatGPT / Claude app: OAuth + MCP server ----------
+const CORS = { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization, content-type, mcp-protocol-version, mcp-session-id", "access-control-allow-methods": "GET, POST, OPTIONS", "access-control-expose-headers": "www-authenticate, mcp-session-id" };
+const MCP_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26"];
+const EASY_PREFER: Record<ProviderId, RegExp[]> = {
+  anthropic: [/sonnet/, /opus/, /claude/], openai: [/^gpt-5(\.\d+)?$/, /^gpt-5/, /^gpt-4o$/, /^gpt/],
+  gemini: [/flash$/, /flash/, /pro/], xai: [/^grok-\d[\w.]*$/, /grok/], meta: [/muse/, /./],
+};
+const AI_NAMES: Record<string, ProviderId> = { claude: "anthropic", gpt: "openai", grok: "xai", gemini: "gemini", muse: "meta" };
+
+function origin(env: Env, url: URL): string {
+  const p = typeof env.PUBLIC_URL === "string" && /^https:\/\/[^/\s]+$/.test(env.PUBLIC_URL) ? env.PUBLIC_URL : url.origin;
+  return p.replace(/\/$/, "");
+}
+const oauthErr = (status: number, error: string, desc: string) => json(status, { error, error_description: desc }, CORS);
+
+/** Pick a sensible current model for a provider the person has a key for. */
+async function autoModel(provider: ProviderId, key: string, deps: Deps): Promise<string | null> {
+  const list = (await listModels(provider, key, { fetchImpl: deps.fetchImpl, timeoutMs: 15_000 })).sort().reverse();
+  const skip = /(audio|realtime|image|embed|tts|search|mini|nano|lite|preview|vision|transcribe)/;
+  return EASY_PREFER[provider].map((re) => list.find((m) => re.test(m) && !skip.test(m))).find(Boolean) ?? list[0] ?? null;
+}
+
+async function handleConnect(req: Request, env: Env, db: D1Like, url: URL, deps: Deps, now: number): Promise<Response | null> {
+  const path = url.pathname;
+  const isConnect = path.startsWith("/.well-known/oauth-") || path.startsWith("/oauth/") || path === "/mcp";
+  if (!isConnect) return null;
+  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: { ...CORS, "access-control-max-age": "86400" } });
+  const base = origin(env, url);
+  const resource = `${base}/mcp`;
+  if (!env.FINUX_VAULT) return oauthErr(503, "temporarily_unavailable", "Sign-in for apps isn't set up on this server yet.");
+  const vault = env.FINUX_VAULT;
+
+  if (req.method === "GET" && path.startsWith("/.well-known/oauth-protected-resource")) {
+    return json(200, { resource, authorization_servers: [base], scopes_supported: [SCOPE], bearer_methods_supported: ["header"], resource_name: "FrozenGPT" }, CORS);
+  }
+  if (req.method === "GET" && (path.startsWith("/.well-known/oauth-authorization-server"))) {
+    return json(200, {
+      issuer: base, authorization_endpoint: `${base}/oauth/authorize`, token_endpoint: `${base}/oauth/token`, registration_endpoint: `${base}/oauth/register`,
+      response_types_supported: ["code"], grant_types_supported: ["authorization_code", "refresh_token"], code_challenge_methods_supported: ["S256"],
+      token_endpoint_auth_methods_supported: ["none"], scopes_supported: [SCOPE], authorization_response_iss_parameter_supported: true,
+    }, CORS);
+  }
+
+  if (req.method === "POST" && path === "/oauth/register") {
+    const b = await body<{ redirect_uris: unknown; client_name: unknown }>(req, 20_000);
+    const uris = Array.isArray(b.redirect_uris) ? b.redirect_uris.map(allowedRedirect) : [];
+    if (!uris.length || uris.length > 5 || uris.some((u) => !u)) return oauthErr(400, "invalid_redirect_uri", "Only ChatGPT and Claude redirect addresses are allowed.");
+    // The consent screen must describe the verified callback, not a name chosen by the registrant.
+    const name = new URL(uris[0]!).hostname === "claude.ai" ? "Claude" : "ChatGPT";
+    if (uris.some((u) => new URL(u!).hostname !== new URL(uris[0]!).hostname)) return oauthErr(400, "invalid_redirect_uri", "Use one app per registration.");
+    const client_id = await signBlob(vault, { t: "client", r: uris as string[], n: name });
+    return json(201, { client_id, client_name: name, redirect_uris: uris, grant_types: ["authorization_code", "refresh_token"], response_types: ["code"], token_endpoint_auth_method: "none", client_id_issued_at: Math.floor(now / 1000) }, CORS);
+  }
+
+  if (req.method === "GET" && path === "/oauth/authorize") {
+    const q = url.searchParams;
+    const client = await openBlob(vault, q.get("client_id"), "client", now);
+    const redirect = allowedRedirect(q.get("redirect_uri"));
+    if (!client || !redirect || !client.r.includes(redirect)) return new Response("Unknown app or redirect address.", { status: 400, headers: { "content-type": "text/plain", ...SECURITY_HEADERS } });
+    const back = (params: Record<string, string>) => {
+      const u = new URL(redirect);
+      for (const [k, v] of Object.entries({ ...params, iss: base })) u.searchParams.set(k, v);
+      if (q.get("state")) u.searchParams.set("state", q.get("state")!);
+      return new Response(null, { status: 302, headers: { location: u.toString(), ...SECURITY_HEADERS } });
+    };
+    if ([...q.keys()].some((k) => q.getAll(k).length > 1) || (q.get("state") ?? "").length > 1024) return back({ error: "invalid_request" });
+    if (q.get("scope") && q.get("scope") !== SCOPE) return back({ error: "invalid_scope" });
+    if (q.get("response_type") !== "code") return back({ error: "unsupported_response_type" });
+    const ch = q.get("code_challenge") ?? "";
+    if (q.get("code_challenge_method") !== "S256" || !CHALLENGE_RE.test(ch)) return back({ error: "invalid_request", error_description: "PKCE S256 is required." });
+    const res = (q.get("resource") ?? resource).replace(/\/$/, "");
+    if (res !== resource && res !== base) return back({ error: "invalid_target" });
+    const reqBlob = await signBlob(vault, { t: "req", g: randHex(16), c: q.get("client_id")!, r: redirect, ch, st: q.get("state") ?? "", res, exp: now + REQUEST_MS });
+    // The app asks the person to sign in (sound key) and approve; see /api/oauth/*.
+    return new Response(null, { status: 302, headers: { location: `/?connect=${encodeURIComponent(reqBlob)}`, ...SECURITY_HEADERS } });
+  }
+
+  if (req.method === "POST" && path === "/oauth/token") {
+    const ct = req.headers.get("content-type") ?? "";
+    const raw = await req.text();
+    if (raw.length > 20_000) return oauthErr(400, "invalid_request", "Too large.");
+    let f: URLSearchParams;
+    try {
+      f = ct.includes("json") ? new URLSearchParams(Object.entries(JSON.parse(raw)).map(([k, v]) => [k, String(v)])) : new URLSearchParams(raw);
+    } catch { return oauthErr(400, "invalid_request", "Invalid token request."); }
+    if ([...f.keys()].some((k) => f.getAll(k).length !== 1)) return oauthErr(400, "invalid_request", "Duplicate parameter.");
+    if (f.get("scope") && f.get("scope") !== SCOPE) return oauthErr(400, "invalid_scope", "Unsupported scope.");
+    const grant = f.get("grant_type");
+    const invalid = () => oauthErr(400, "invalid_grant", "This authorization is invalid or expired. Connect again.");
+    let previous: string | null = null;
+    let auth;
+    if (grant === "authorization_code") {
+      auth = await openBlob(vault, f.get("code"), "code", now);
+      const verifier = f.get("code_verifier") ?? "";
+      if (!auth || f.get("client_id") !== auth.c || f.get("redirect_uri") !== auth.r ||
+          !allowedRedirect(auth.r) || !VERIFIER_RE.test(verifier) || (await pkceS256(verifier)) !== auth.ch) return invalid();
+    } else if (grant === "refresh_token") {
+      auth = await openBlob(vault, f.get("refresh_token"), "rt", now);
+      if (!auth || (f.has("client_id") && f.get("client_id") !== auth.c)) return invalid();
+      previous = await sha256Hex(f.get("refresh_token")!);
+    } else return oauthErr(400, "unsupported_grant_type", "Use authorization_code or refresh_token.");
+
+    const { u, c, res, g } = auth;
+    if ((res !== resource && res !== base) || (f.has("resource") && f.get("resource")!.replace(/\/$/, "") !== res)) {
+      return oauthErr(400, "invalid_target", "Wrong resource.");
+    }
+    if (!(await siteAccess(db, env, u))) return invalid();
+    const refresh = await signBlob(vault, { t: "rt", g, u, c, res, jti: randHex(16), exp: now + REFRESH_MS });
+    const access = await signBlob(vault, { t: "at", g, u, res, exp: now + ACCESS_MS });
+    // A code can only transition a new approval from NULL. Refresh exchanges
+    // compare and swap the token digest, even for requests in the same millisecond.
+    const rotated = await db.prepare(`UPDATE oauth_grants SET refresh_hash=?, expires=?
+      WHERE id=? AND user_id=? AND expires>? AND refresh_hash IS ?`)
+      .bind(await sha256Hex(refresh), now + REFRESH_MS, g, u, now, previous).run();
+    if (rotated.meta.changes !== 1) {
+      if (previous) await db.prepare("DELETE FROM oauth_grants WHERE id=? AND user_id=?").bind(g, u).run();
+      return invalid();
+    }
+    return json(200, { access_token: access, token_type: "Bearer", expires_in: ACCESS_MS / 1000,
+      scope: SCOPE, refresh_token: refresh }, CORS);
+  }
+
+  if (path === "/mcp") {
+    const challenge = { "www-authenticate": `Bearer resource_metadata="${base}/.well-known/oauth-protected-resource", scope="${SCOPE}"` };
+    if (req.method !== "POST") return new Response(null, { status: 405, headers: { ...CORS, allow: "POST, OPTIONS" } });
+    const auth = req.headers.get("authorization") ?? "";
+    const at = auth.startsWith("Bearer ") ? await openBlob(vault, auth.slice(7), "at", now) : null;
+    if (!at || (at.res !== resource && at.res !== base)) return json(401, { error: "invalid_token" }, { ...CORS, ...challenge });
+    const user = await db.prepare(`SELECT id, name, status FROM users WHERE id=?`).bind(at.u).first<User>();
+    const grant = await db.prepare("SELECT 1 FROM oauth_grants WHERE id=? AND user_id=? AND refresh_hash IS NOT NULL AND expires>?")
+      .bind(at.g, at.u, now).first();
+    if (!grant || !user || !(await siteAccess(db, env, user.id))) return json(401, { error: "invalid_token" }, { ...CORS, ...challenge });
+    let msg: any;
+    try { msg = JSON.parse(await req.text()); } catch { return json(400, { jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }, CORS); }
+    if (Array.isArray(msg)) return json(400, { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Batches aren't supported." } }, CORS);
+    if (msg?.id === undefined) return new Response(null, { status: 202, headers: CORS }); // notification
+    const reply = (result: unknown) => json(200, { jsonrpc: "2.0", id: msg.id, result }, CORS);
+    const fail = (code: number, message: string) => json(200, { jsonrpc: "2.0", id: msg.id, error: { code, message } }, CORS);
+    switch (msg.method) {
+      case "initialize": {
+        const v = MCP_VERSIONS.includes(msg.params?.protocolVersion) ? msg.params.protocolVersion : MCP_VERSIONS[0];
+        return reply({ protocolVersion: v, capabilities: { tools: {} }, serverInfo: { name: "FrozenGPT", title: "FrozenGPT · Frost.it", version: "1.0.0" },
+          instructions: "FrozenGPT asks the person's own AIs (Claude, GPT, Grok, Gemini, Muse) with their own API keys and saves the answers in their FrozenGPT history." });
+      }
+      case "ping": return reply({});
+      case "tools/list": return reply({ tools: MCP_TOOLS });
+      case "tools/call": return reply(await callTool(env, db, user, String(msg.params?.name ?? ""), msg.params?.arguments ?? {}, deps, now));
+      default: return fail(-32601, "Method not found");
+    }
+  }
+  return oauthErr(404, "invalid_request", "Not found.");
+}
+
+const SECURITY = [{ type: "oauth2", scopes: [SCOPE] }];
+const MCP_TOOLS = [
+  {
+    name: "ask_frozengpt",
+    title: "Ask FrozenGPT",
+    description: "Ask the person's own AIs in FrozenGPT (Frost.it) a question and get their answers. Use ai='team' to ask every AI they have a key for side by side, or name one: claude, gpt, grok, gemini, muse. The question and answers are saved in their FrozenGPT history.",
+    inputSchema: { type: "object", properties: { question: { type: "string", description: "The question or task.", maxLength: MAX_PROMPT }, ai: { type: "string", enum: ["auto", "team", "claude", "gpt", "grok", "gemini", "muse"], description: "Which AI to ask. auto picks one; team asks all." } }, required: ["question"], additionalProperties: false },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true, idempotentHint: false },
+    securitySchemes: SECURITY,
+  },
+  {
+    name: "recent_frozengpt_answers",
+    title: "Recent FrozenGPT answers",
+    description: "Read the person's most recent questions and AI answers from FrozenGPT.",
+    inputSchema: { type: "object", properties: { limit: { type: "integer", minimum: 1, maximum: 20, description: "How many questions to return (default 5)." } }, additionalProperties: false },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    securitySchemes: SECURITY,
+  },
+];
+
+async function callTool(env: Env, db: D1Like, user: User, name: string, args: any, deps: Deps, now: number) {
+  const text = (t: string, isError = false) => ({ content: [{ type: "text", text: t }], isError });
+  if (name === "recent_frozengpt_answers") {
+    const limit = Math.min(20, Math.max(1, Math.floor(Number(args?.limit) || 5)));
+    const plan = await loadPlan(db, env, user.id, now);
+    const rows = await db.prepare(`SELECT request_id, kind, author, body FROM posts WHERE owner=? AND room NOT LIKE 'team:%' AND request_id IS NOT NULL AND sent>=? ORDER BY id DESC LIMIT ?`)
+      .bind(user.id, plan.historyDays == null ? 0 : now - plan.historyDays * 86_400_000, limit * 8).all<{ request_id: string; kind: string; author: string; body: string }>();
+    const since = plan.historyDays;
+    const groups = new Map<string, string[]>();
+    for (const r of rows.results.reverse()) {
+      const g = groups.get(r.request_id) ?? []; groups.set(r.request_id, g);
+      g.push(r.kind === "question" ? `Q: ${r.body}` : `${r.author}${r.kind === "review" ? " (final word)" : ""}: ${r.body}`);
+    }
+    const out = [...groups.values()].slice(-limit).map((g) => g.join("\n\n")).join("\n\n---\n\n");
+    return text(out || `No questions yet.${since ? ` Your plan keeps ${since} days of history.` : ""}`);
+  }
+  if (name !== "ask_frozengpt") return text(`Unknown tool ${name}.`, true);
+  const question = typeof args?.question === "string" ? args.question.trim() : "";
+  if (!question) return text("Ask a question.", true);
+  const plan = await loadPlan(db, env, user.id, now);
+  const isOwner = ownerIds(env).has(user.id);
+  const keyFor = async (p: ProviderId) => (await userKey(db, env, user.id, p)) ?? (isOwner ? ((env[ENV_KEY[p]] as string | undefined) ?? null) : null);
+  const order: ProviderId[] = ["anthropic", "openai", "gemini", "xai", "meta"];
+  const want = String(args?.ai ?? "auto");
+  if (!["auto", "team"].includes(want) && !Object.hasOwn(AI_NAMES, want)) return text("Unknown AI.", true);
+  const candidates = Object.hasOwn(AI_NAMES, want) ? [AI_NAMES[want]] : order;
+  const providers: ProviderPick[] = [];
+  for (const p of candidates) {
+    const key = await keyFor(p);
+    if (!key) continue;
+    try { const model = await autoModel(p, key, deps); if (model) providers.push({ id: p, model }); } catch { /* skip this AI */ }
+    if (want !== "team" && providers.length) break;
+    if (providers.length >= plan.maxProvidersPerAsk) break;
+  }
+  if (!providers.length) return text(want in AI_NAMES ? `Add your ${ADAPTERS[AI_NAMES[want]].label} API key in FrozenGPT Settings first.` : "Add an AI API key in FrozenGPT Settings (frozengpt.finux.tech) first.", true);
+  const r = await handleAsk(new Request("https://internal/api/ask", { method: "POST", body: JSON.stringify({ room: "private", prompt: question, requestId: crypto.randomUUID(), providers, crossReview: false }) }), env, db, user, deps, now);
+  const j: any = await r.json();
+  if (!r.ok) return text(j.error ?? "FrozenGPT couldn't answer.", true);
+  const parts = (j.results ?? []).map((x: any) => `**${ADAPTERS[x.provider as ProviderId]?.label ?? x.provider}** (${x.model}):\n${x.ok ? x.text : `couldn't answer: ${x.message}`}`);
+  return text(parts.join("\n\n"), !(j.results ?? []).some((x: any) => x.ok));
+}
+
 export async function handle(req: Request, rawEnv: Env, assets: Assets, deps: Deps = {}): Promise<Response> {
+  try {
+    return await route(req, rawEnv, assets, deps);
+  } catch {
+    // A database or transport exception may contain an input or a credential.
+    return err(500, "Server error. Try again.");
+  }
+}
+
+async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Promise<Response> {
   const env = stripeOnly(rawEnv);
   const url = new URL(req.url);
   const path = url.pathname;
@@ -383,6 +703,23 @@ export async function handle(req: Request, rawEnv: Env, assets: Assets, deps: De
   const db = env.DB;
   const secure = url.protocol === "https:";
 
+  const connect = await handleConnect(req, env, db, url, deps, now);
+  if (connect) return connect;
+
+  if (req.method === "GET" && path.startsWith("/local") && assets.local?.[path]) {
+    const html = path === "/local";
+    return new Response(assets.local[path], { headers: {
+      ...SECURITY_HEADERS, "cache-control": "no-cache",
+      "content-type": html ? "text/html; charset=utf-8" : "text/plain; charset=utf-8",
+      "content-security-policy": "default-src 'none'; style-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      ...(!html && path !== "/local/LICENSE" ? { "content-disposition": `attachment; filename="${path.split("/").pop()}"` } : {}),
+    } });
+  }
+  if (req.method === "GET" && ["/amber", "/amber.js"].includes(path) && assets.local?.[path]) {
+    return new Response(assets.local[path], { headers: { ...SECURITY_HEADERS, "cache-control": "no-store",
+      "content-type": path === "/amber" ? "text/html; charset=utf-8" : "text/javascript; charset=utf-8",
+      "content-security-policy": "default-src 'none'; style-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'" } });
+  }
   // Static app
   if (req.method === "GET" && (path === "/" || path === "/index.html")) {
     return new Response(assets.html, {
@@ -398,6 +735,17 @@ export async function handle(req: Request, rawEnv: Env, assets: Assets, deps: De
   if (req.method === "GET" && path === "/app.js") return new Response(assets.js, { headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-cache", ...SECURITY_HEADERS } });
   if (req.method === "GET" && path === "/app.css") return new Response(assets.css, { headers: { "content-type": "text/css; charset=utf-8", "cache-control": "no-cache", ...SECURITY_HEADERS } });
   if (req.method === "GET" && path === "/health") return json(200, { ok: true });
+  // Shareable upgrade link: opens the app and, once signed in, the Pro plan.
+  if (req.method === "GET" && (path === "/pro" || path === "/upgrade")) return new Response(null, { status: 302, headers: { location: "/?upgrade=1", ...SECURITY_HEADERS } });
+
+  // Qoin.me: the Frost.wav wallet home page (the wallet itself stays on the person's device).
+  if (req.method === "GET" && (path === "/qoinme" || path === "/wallet")) {
+    return new Response(QOINME_HTML, { headers: {
+      "content-type": "text/html; charset=utf-8", "cache-control": "no-cache",
+      "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+      ...SECURITY_HEADERS,
+    } });
+  }
 
   // Installable app (PWA) and the Android app link.
   if (req.method === "GET" && path === "/sw.js" && assets.sw) {
@@ -430,7 +778,7 @@ export async function handle(req: Request, rawEnv: Env, assets: Assets, deps: De
   // Every other API call must come from our own page.
   if (req.headers.get("x-finux") !== "build") return err(403, "Forbidden.");
 
-  try {
+  {
     // ----- fOTR sign-in -----
     if (req.method === "POST" && path === "/api/auth/challenge") {
       const { purpose } = await body<{ purpose: string }>(req);
@@ -494,6 +842,8 @@ export async function handle(req: Request, rawEnv: Env, assets: Assets, deps: De
     // ----- signed in from here on -----
     const user = await currentUser(req, db, now);
     if (!user) return err(401, "Sign in with your sound key.");
+    const expected = req.headers.get("x-frozen-account");
+    if (expected && expected !== user.id) return err(409, "The signed-in account changed. Reload before continuing.");
     const isOwner = ownerIds(env).has(user.id);
 
     if (req.method === "GET" && path === "/api/me") {
@@ -505,9 +855,10 @@ export async function handle(req: Request, rawEnv: Env, assets: Assets, deps: De
         user: { id: user.id, name: user.name },
         member, owner: isOwner, plan, subscription: sub,
         usage: { sponsoredSpentCents: await sponsoredSpent(db, user.id, now), sponsoredLimitCents: plan.sponsoredCentsPerMonth, asksLastHour: await asksLastHour(db, user.id, now) },
-        keys: keys.results.map((k) => k.service),
+        keys: keys.results.map((k) => k.service).filter((k) => PROVIDERS.includes(k as ProviderId)),
         serverKeys: isOwner ? PROVIDERS.filter((p) => !!env[ENV_KEY[p]]) : [],
         processors: enabledProcessors(env),
+        wallet: walletUrl(env),
         plans: { free: PLANS.free, pro: PLANS.pro },
       });
     }
@@ -520,7 +871,36 @@ export async function handle(req: Request, rawEnv: Env, assets: Assets, deps: De
       return json(200, { ok: true });
     }
 
-    // Billing options/checkout/portal for any signed-in user.
+    // Connecting an AI app (ChatGPT, Claude) to this account: show, then approve.
+    if (path === "/api/oauth/request" || path === "/api/oauth/approve") {
+      if (!env.FINUX_VAULT || !(await siteAccess(db, env, user.id))) return err(403, "Your account needs access before you can connect apps.");
+      const b = req.method === "POST" ? await body<{ connect: string }>(req) : { connect: url.searchParams.get("connect") ?? "" };
+      const r = await openBlob(env.FINUX_VAULT, b.connect, "req", now);
+      const client = r ? await openBlob(env.FINUX_VAULT, r.c, "client", now) : null;
+      if (!r || !client || !allowedRedirect(r.r) || !client.r.includes(r.r)) return err(400, "That connect link expired. Start again from the app.");
+      const host = new URL(r.r).hostname;
+      if (path === "/api/oauth/request" && (req.method === "GET" || req.method === "POST")) {
+        return json(200, { app: host === "claude.ai" ? "Claude" : "ChatGPT", host });
+      }
+      if (req.method !== "POST") return err(405, "Use POST.");
+      await db.prepare("DELETE FROM oauth_grants WHERE expires<=?").bind(now).run();
+      const grant = await db.prepare("INSERT OR IGNORE INTO oauth_grants (id, user_id, expires) VALUES (?, ?, ?)")
+        .bind(r.g, user.id, r.exp).run();
+      if (!grant.meta.changes) return err(400, "This request has already been approved.");
+      const code = await signBlob(env.FINUX_VAULT, { t: "code", g: r.g, u: user.id, c: r.c, r: r.r, ch: r.ch, res: r.res, exp: now + CODE_MS });
+      const back = new URL(r.r);
+      back.searchParams.set("code", code);
+      back.searchParams.set("iss", origin(env, url));
+      if (r.st) back.searchParams.set("state", r.st);
+      await audit(db, user.id, "oauth.approve", host, null, now);
+      return json(200, { redirect: back.toString() });
+    }
+
+    // Never sell a plan before the account can use it. Existing customers
+    // must retain access to cancellation even after membership is revoked.
+    if (path === "/api/billing/checkout" && !(await siteAccess(db, env, user.id))) {
+      return err(403, "Wait for access approval before subscribing.", { code: "pending" });
+    }
     if (path.startsWith("/api/billing/")) return handleBilling(req, env, db, user.id, deps.fetchImpl ?? fetch);
 
     // siteAccess: everything below needs an active membership.
@@ -577,20 +957,20 @@ export async function handle(req: Request, rawEnv: Env, assets: Assets, deps: De
     // ----- provider keys (bring your own) -----
     if (req.method === "GET" && path === "/api/keys") {
       const keys = await db.prepare(`SELECT service FROM provider_keys WHERE owner=?`).bind(user.id).all<{ service: string }>();
-      return json(200, { keys: keys.results.map((k) => k.service) });
+      return json(200, { keys: keys.results.map((k) => k.service).filter((k) => PROVIDERS.includes(k as ProviderId)) });
     }
-    const keyMatch = path.match(/^\/api\/keys\/(openai|anthropic|xai|gemini)$/);
+    const keyMatch = path.match(/^\/api\/keys\/(openai|anthropic|xai|gemini|meta)$/);
     if (keyMatch && req.method === "PUT") {
       const provider = keyMatch[1] as ProviderId;
       if (!env.FINUX_VAULT) return err(503, "Key storage isn't set up on this server yet.");
       const { key } = await body<{ key: string }>(req);
-      const k = str(key, 400);
-      if (k.length < 10) return err(400, "Paste the full API key.");
+      const k = typeof key === "string" ? key.trim() : "";
+      if (!/^[!-~]{10,1024}$/.test(k)) return err(400, "Paste the full API key.");
       let models: string[];
       try {
         models = await listModels(provider, k, { fetchImpl: deps.fetchImpl, timeoutMs: 20_000 });
-      } catch (e: any) {
-        return err(400, `${ADAPTERS[provider].label} didn't accept that key. ${String(e?.message ?? "").slice(0, 200)}`);
+      } catch {
+        return err(400, `Could not verify your ${ADAPTERS[provider].label} key. Check it and try again.`);
       }
       await db.prepare(`INSERT INTO provider_keys (owner, service, sealed) VALUES (?, ?, ?) ON CONFLICT(owner, service) DO UPDATE SET sealed=excluded.sealed`)
         .bind(user.id, provider, await seal(env.FINUX_VAULT, user.id, provider, k)).run();
@@ -602,7 +982,42 @@ export async function handle(req: Request, rawEnv: Env, assets: Assets, deps: De
       await audit(db, user.id, "key.delete", keyMatch[1], null, now);
       return json(200, { ok: true });
     }
-    const modelsMatch = path.match(/^\/api\/models\/(openai|anthropic|xai|gemini)$/);
+    // ----- connectors (remote MCP servers the AIs can use) -----
+    if (req.method === "GET" && path === "/api/connectors") {
+      const list = await userConnectors(db, env, user.id);
+      return json(200, {
+        connectors: list.map((c) => ({ name: c.name, url: c.url, hasToken: !!c.token })),
+        presets: PRESETS, max: MAX_CONNECTORS, providers: MCP_PROVIDERS,
+      });
+    }
+    const connMatch = path.match(/^\/api\/connectors\/([^/]+)$/);
+    if (connMatch && req.method === "PUT") {
+      if (!env.FINUX_VAULT) return err(503, "Connector storage isn't set up on this server yet.");
+      const name = connectorName(decodeURIComponent(connMatch[1]));
+      if (!name) return err(400, "Use a short name: letters, numbers, - or _.");
+      const b = await body<{ url: string; token?: string }>(req);
+      const url = connectorUrl(b.url);
+      if (!url) return err(400, "Use a public HTTPS address without query parameters or credentials.");
+      const token = typeof b.token === "string" ? b.token.trim() : "";
+      if (token && !/^[!-~]{8,2000}$/.test(token)) return err(400, "Check your connector token.");
+      if (token && (url.includes(token) || name.includes(token))) return err(400, "Keep tokens in the token field only.");
+      const service = CONNECTOR_PREFIX + name;
+      const existing = await userConnectors(db, env, user.id);
+      if (!existing.some((c) => c.name === name) && existing.length >= MAX_CONNECTORS) return err(400, `You can add up to ${MAX_CONNECTORS} connectors.`);
+      await db.prepare(`INSERT INTO provider_keys (owner, service, sealed) VALUES (?, ?, ?) ON CONFLICT(owner, service) DO UPDATE SET sealed=excluded.sealed`)
+        .bind(user.id, service, await seal(env.FINUX_VAULT, user.id, service, JSON.stringify({ url, ...(token ? { token } : {}) }))).run();
+      await audit(db, user.id, "connector.replace", service, null, now);
+      return json(200, { ok: true });
+    }
+    if (connMatch && req.method === "DELETE") {
+      const name = connectorName(decodeURIComponent(connMatch[1]));
+      if (!name) return err(400, "Unknown connector.");
+      await db.prepare(`DELETE FROM provider_keys WHERE owner=? AND service=?`).bind(user.id, CONNECTOR_PREFIX + name).run();
+      await audit(db, user.id, "connector.delete", CONNECTOR_PREFIX + name, null, now);
+      return json(200, { ok: true });
+    }
+
+    const modelsMatch = path.match(/^\/api\/models\/(openai|anthropic|xai|gemini|meta)$/);
     if (modelsMatch && req.method === "GET") {
       const provider = modelsMatch[1] as ProviderId;
       const key = (await userKey(db, env, user.id, provider)) ?? (isOwner ? (env[ENV_KEY[provider]] as string | undefined) ?? null : null);
@@ -610,8 +1025,8 @@ export async function handle(req: Request, rawEnv: Env, assets: Assets, deps: De
       try {
         const models = await listModels(provider, key, { fetchImpl: deps.fetchImpl, timeoutMs: 20_000 });
         return json(200, { models: models.slice(0, 300) });
-      } catch (e: any) {
-        return err(502, String(e?.message ?? "Couldn't load models").slice(0, 200));
+      } catch {
+        return err(502, "Couldn't load models. Check your key and connection.");
       }
     }
 
@@ -621,10 +1036,10 @@ export async function handle(req: Request, rawEnv: Env, assets: Assets, deps: De
       const since = plan.historyDays == null ? 0 : now - plan.historyDays * 86_400_000;
       const r = await db.prepare(
         `SELECT p.room AS room, MAX(p.sent) AS updated,
-                (SELECT body FROM posts f WHERE f.owner=p.owner AND f.room=p.room AND f.kind='question' ORDER BY f.id LIMIT 1) AS title
+                (SELECT body FROM posts f WHERE f.owner=p.owner AND f.room=p.room AND f.kind='question' AND f.sent>=? ORDER BY f.id LIMIT 1) AS title
          FROM posts p WHERE p.owner=? AND (p.room='private' OR p.room LIKE 'chat:%') AND p.sent>=?
-         GROUP BY p.room ORDER BY updated DESC LIMIT 60`,
-      ).bind(user.id, since).all<{ room: string; updated: number; title: string | null }>();
+         GROUP BY p.room ORDER BY updated DESC, MAX(p.id) DESC LIMIT 60`,
+      ).bind(since, user.id, since).all<{ room: string; updated: number; title: string | null }>();
       return json(200, { chats: r.results.map((c) => ({ room: c.room, updated: c.updated, title: (c.title ?? "New chat").replace(/\s+/g, " ").slice(0, 80) })) });
     }
     const chatDel = req.method === "DELETE" ? path.match(/^\/api\/chats\/((?:chat:[0-9a-f]{16})|private)$/) : null;
@@ -702,13 +1117,17 @@ export async function handle(req: Request, rawEnv: Env, assets: Assets, deps: De
       if (req.method === "POST" && (path === "/api/admin/approve" || path === "/api/admin/revoke")) {
         const { userId } = await body<{ userId: string }>(req);
         const id = str(userId, 64);
+        if (!/^fk_[0-9a-f]{40}$/.test(id)) return err(400, "Invalid account.");
         if (ownerIds(env).has(id)) return err(400, "That's an owner account.");
         if (path.endsWith("approve")) {
           await db.prepare(`INSERT INTO site_members (user_id, status, joined) VALUES (?, 'active', ?) ON CONFLICT(user_id) DO UPDATE SET status='active'`).bind(id, now).run();
           await db.prepare(`UPDATE users SET status='active' WHERE id=?`).bind(id).run();
         } else {
-          await db.prepare(`UPDATE site_members SET status='revoked' WHERE user_id=?`).bind(id).run();
-          await db.prepare(`DELETE FROM sessions WHERE user_id=?`).bind(id).run();
+          await db.batch([
+            db.prepare("INSERT INTO site_members (user_id,status,joined) VALUES (?, 'revoked', ?) ON CONFLICT(user_id) DO UPDATE SET status='revoked'").bind(id, now),
+            db.prepare("DELETE FROM sessions WHERE user_id=?").bind(id),
+            db.prepare("DELETE FROM oauth_grants WHERE user_id=?").bind(id),
+          ]);
         }
         await audit(db, user.id, path.endsWith("approve") ? "member.approve" : "member.revoke", id, null, now);
         return json(200, { ok: true });
@@ -719,9 +1138,6 @@ export async function handle(req: Request, rawEnv: Env, assets: Assets, deps: De
       }
     }
     return err(404, "Unknown route.");
-  } catch (e: any) {
-    console.error("request failed", path, e?.message);
-    return err(500, "Server error. Try again.");
   }
 }
 
@@ -735,7 +1151,7 @@ async function serveFile(req: Request, env: Env, db: D1Like, id: number, now: nu
   if (!a || !allowed) return new Response("Not found", { status: 404, headers: SECURITY_HEADERS });
   const headers = {
     ...SECURITY_HEADERS,
-    "cache-control": "private, max-age=3600",
+    "cache-control": "private, no-store",
     "content-security-policy": "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox",
     "content-disposition": `inline; filename*=UTF-8''${encodeURIComponent(a.name)}`,
   };

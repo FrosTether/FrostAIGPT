@@ -17,7 +17,7 @@ export async function roomAccess(db: D1Like, userId: string, room: string): Prom
     .prepare(`SELECT role, revoked FROM room_members WHERE room_id=? AND user_id=?`)
     .bind(room.slice(5), userId)
     .first<{ role: string; revoked: number | null }>();
-  if (!m || m.revoked) return "none";
+  if (!m || m.revoked != null) return "none";
   return m.role === "owner" ? "admin" : m.role === "member" ? "write" : "read";
 }
 
@@ -28,20 +28,21 @@ export async function sha256Hex(s: string): Promise<string> {
 
 export async function redeemInvite(db: D1Like, userId: string, token: string, now = Date.now()): Promise<boolean> {
   const hash = await sha256Hex(token);
-  const r = await db
-    .prepare(`UPDATE invites SET used_by=? WHERE token_hash=? AND used_by IS NULL AND revoked IS NULL AND expires>?`)
-    .bind(userId, hash, now)
-    .run();
-  if (r.meta.changes !== 1) return false;
-  const inv = await db.prepare(`SELECT room_id, role FROM invites WHERE token_hash=?`).bind(hash).first<{ room_id: string | null; role: string }>();
-  await db.prepare(`INSERT INTO site_members (user_id, status, joined) VALUES (?, 'active', ?) ON CONFLICT(user_id) DO NOTHING`).bind(userId, now).run();
-  if (inv?.room_id) {
-    await db
-      .prepare(`INSERT INTO room_members (room_id, user_id, role, revoked, added) VALUES (?, ?, ?, NULL, ?)
-                ON CONFLICT(room_id, user_id) DO UPDATE SET role=excluded.role, revoked=NULL`)
-      .bind(inv.room_id, userId, inv.role, now)
-      .run();
-  }
-  await db.prepare(`INSERT INTO audit_events (actor, action, target, created) VALUES (?, 'invite.redeem', ?, ?)`).bind(userId, inv?.room_id ?? "site", now).run();
-  return true;
+  // Test the same predicate inside one transaction, then consume the invite
+  // last. A revoked account can't consume it or claim a successful sign-in.
+  const available = `token_hash=? AND used_by IS NULL AND revoked IS NULL AND expires>?
+    AND NOT EXISTS (SELECT 1 FROM site_members WHERE user_id=? AND status='revoked')`;
+  const args = [hash, now, userId];
+  const results = await db.batch([
+    db.prepare(`INSERT OR IGNORE INTO site_members (user_id, status, joined)
+      SELECT ?, 'active', ? FROM invites WHERE ${available}`).bind(userId, now, ...args),
+    db.prepare(`INSERT INTO room_members (room_id, user_id, role, revoked, added)
+      SELECT room_id, ?, role, NULL, ? FROM invites WHERE room_id IS NOT NULL AND ${available}
+      ON CONFLICT(room_id, user_id) DO UPDATE SET role=excluded.role, revoked=NULL
+      WHERE room_members.role != 'owner'`).bind(userId, now, ...args),
+    db.prepare(`INSERT INTO audit_events (actor, action, target, created)
+      SELECT ?, 'invite.redeem', COALESCE(room_id, 'site'), ? FROM invites WHERE ${available}`).bind(userId, now, ...args),
+    db.prepare(`UPDATE invites SET used_by=? WHERE ${available}`).bind(userId, ...args),
+  ]);
+  return results.at(-1)!.meta.changes === 1;
 }

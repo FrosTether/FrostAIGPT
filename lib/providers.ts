@@ -1,8 +1,9 @@
-// Typed adapter registry for the four providers.
+// Typed adapter registry for the five providers.
 // Each adapter only builds a request and parses a response; transport,
 // timeouts and retries are shared. Keys never appear in errors or results.
 
 import type { ProviderId } from "./plans.ts";
+import type { Connector } from "./connectors.ts";
 
 export interface Img { mime: "image/png" | "image/jpeg" | "image/webp"; data: string } // base64
 export interface Turn { role: "user" | "assistant"; text: string; author?: string; images?: Img[] }
@@ -12,6 +13,8 @@ export interface AskInput {
   system: string;
   history: Turn[]; // already bounded by the caller
   maxOutputTokens: number;
+  /** Remote MCP servers the provider may call (Claude and GPT only). */
+  connectors?: Connector[];
 }
 
 export interface AskResult {
@@ -58,6 +61,9 @@ export const ADAPTERS: Record<ProviderId, Adapter> = {
               : { role: t.role, content: t.text }),
           max_output_tokens: i.maxOutputTokens,
           store: false,
+          ...(i.connectors?.length
+            ? { tools: i.connectors.map((c) => ({ type: "mcp", server_label: c.name, server_url: c.url, require_approval: "never", ...(c.token ? { authorization: c.token } : {}) })) }
+            : {}),
         },
         { authorization: `Bearer ${key}` },
       ),
@@ -94,8 +100,14 @@ export const ADAPTERS: Record<ProviderId, Adapter> = {
             t.images?.length
               ? { role: t.role, content: [...t.images.map((m) => ({ type: "image", source: { type: "base64", media_type: m.mime, data: m.data } })), { type: "text", text: t.text }] }
               : { role: t.role, content: t.text }),
+          ...(i.connectors?.length
+            ? {
+                mcp_servers: i.connectors.map((c) => ({ type: "url", url: c.url, name: c.name, ...(c.token ? { authorization_token: c.token } : {}) })),
+                tools: i.connectors.map((c) => ({ type: "mcp_toolset", mcp_server_name: c.name })),
+              }
+            : {}),
         },
-        { "x-api-key": key, "anthropic-version": "2023-06-01" },
+        { "x-api-key": key, "anthropic-version": "2023-06-01", ...(i.connectors?.length ? { "anthropic-beta": "mcp-client-2025-11-20" } : {}) },
       ),
     }),
     parse: (j, model) => ({
@@ -178,6 +190,39 @@ export const ADAPTERS: Record<ProviderId, Adapter> = {
         .filter((m: any) => (m.supportedGenerationMethods ?? []).includes("generateContent"))
         .map((m: any) => String(m.name).replace(/^models\//, "")),
   },
+
+  // Meta Muse (Muse Spark, Muse Wonder) through Meta Model API's OpenAI-compatible chat endpoint.
+  meta: {
+    id: "meta",
+    label: "Muse",
+    historyChars: 400_000,
+    build: (key, i) => ({
+      url: "https://api.meta.ai/v1/chat/completions",
+      init: json(
+        {
+          model: i.model,
+          max_tokens: i.maxOutputTokens,
+          messages: [
+            { role: "system", content: i.system },
+            ...i.history.map((t) =>
+              t.role === "user" && t.images?.length
+                ? { role: "user", content: [{ type: "text", text: t.text }, ...t.images.map((m) => ({ type: "image_url", image_url: { url: `data:${m.mime};base64,${m.data}` } }))] }
+                : { role: t.role, content: t.text }),
+          ],
+        },
+        { authorization: `Bearer ${key}` },
+      ),
+    }),
+    parse: (j, model) => ({
+      provider: "meta",
+      model: j.model ?? model,
+      text: j.choices?.[0]?.message?.content ?? "",
+      inputTokens: j.usage?.prompt_tokens ?? null,
+      outputTokens: j.usage?.completion_tokens ?? null,
+    }),
+    listModels: (key) => ({ url: "https://api.meta.ai/v1/models", init: { headers: { authorization: `Bearer ${key}` } } }),
+    parseModels: (j) => (j.data ?? j.models ?? []).map((m: any) => m.id ?? m.name).filter(Boolean),
+  },
 };
 
 /** Anthropic and Gemini require alternating roles; join consecutive same-role turns. */
@@ -230,7 +275,7 @@ export interface CallOpts {
   sleep?: (ms: number) => Promise<void>;
 }
 
-async function send(provider: ProviderId, key: string, b: Built, o: CallOpts): Promise<any> {
+async function send(provider: ProviderId, b: Built, o: CallOpts): Promise<any> {
   const f = o.fetchImpl ?? fetch;
   const retries = o.retries ?? 2;
   const sleep = o.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
@@ -239,16 +284,15 @@ async function send(provider: ProviderId, key: string, b: Built, o: CallOpts): P
     const timer = setTimeout(() => ctl.abort(), o.timeoutMs ?? 60_000);
     let err: ProviderError;
     try {
-      const res = await f(b.url, { ...b.init, signal: ctl.signal });
+      const res = await f(b.url, { ...b.init, signal: ctl.signal, redirect: "error" });
       const body = await res.text();
       if (res.ok) return JSON.parse(body);
       const transient = res.status === 429 || res.status >= 500;
-      let detail = `HTTP ${res.status}`;
-      try {
-        const e = JSON.parse(body);
-        detail += ` ${e.error?.message ?? e.message ?? ""}`.trimEnd();
-      } catch {}
-      err = new ProviderError(provider, res.status, redact(detail, [key]).slice(0, 300), transient);
+      // Upstream errors can quote credentials, connector tokens or prompt
+      // text. Only pass a fixed diagnostic category through to the UI.
+      const detail = res.status === 429 && /credit|quota|billing|balance|exceeded|spend/i.test(body)
+        ? "quota" : res.status === 400 && /image|vision|modal/i.test(body) ? "image" : `HTTP ${res.status}`;
+      err = new ProviderError(provider, res.status, detail, transient);
     } catch (e: any) {
       if (e instanceof ProviderError) throw e;
       err = new ProviderError(provider, null, e?.name === "AbortError" ? "timed out" : "network error", true);
@@ -263,13 +307,21 @@ async function send(provider: ProviderId, key: string, b: Built, o: CallOpts): P
 export async function ask(provider: ProviderId, key: string, input: AskInput, o: CallOpts = {}): Promise<AskResult> {
   const a = ADAPTERS[provider];
   const bounded = { ...input, history: boundHistory(input.history, a.historyChars) };
-  return a.parse(await send(provider, key, a.build(key, bounded), o), input.model);
+  const secrets = [key, ...(input.connectors ?? []).map((c) => c.token ?? "").filter(Boolean)];
+  const result = a.parse(await send(provider, a.build(key, bounded), o), input.model);
+  // Check successful responses too, before storing or handing off an answer.
+  if (typeof result.text !== "string" || typeof result.model !== "string" ||
+      secrets.some((secret) => secret.length >= 8 && (result.text.includes(secret) || result.model.includes(secret)))) {
+    throw new ProviderError(provider, null, "invalid response", false);
+  }
+  return result;
 }
 
 /** Test connection and fetch real model IDs; used instead of hardcoded IDs. */
 export async function listModels(provider: ProviderId, key: string, o: CallOpts = {}): Promise<string[]> {
   const a = ADAPTERS[provider];
-  return a.parseModels(await send(provider, key, a.listModels(key), { ...o, retries: 0 }));
+  return a.parseModels(await send(provider, a.listModels(key), { ...o, retries: 0 }))
+    .filter((id) => typeof id === "string" && /^[A-Za-z0-9._:\/-]{1,100}$/.test(id) && (key.length < 8 || !id.includes(key)));
 }
 
 const BILLING: Record<ProviderId, [string, string]> = {
@@ -277,6 +329,7 @@ const BILLING: Record<ProviderId, [string, string]> = {
   anthropic: ["Anthropic", "console.anthropic.com/settings/billing"],
   xai: ["xAI", "console.x.ai"],
   gemini: ["Google", "aistudio.google.com/apikey"],
+  meta: ["Meta", "dev.meta.ai"],
 };
 
 /** Turn a provider failure into a plain next step for the person. */
@@ -292,5 +345,6 @@ export function explainFailure(provider: ProviderId, e: { status?: number | null
   if (e.status === 404) return `${label} doesn't recognise that model on this key. Pick another model, then ask again.`;
   if (e.status === 400 && /image|vision|modal/i.test(raw)) return `${label}'s chosen model can't read images. Pick a vision model or remove the image, then ask again.`;
   if (/timed out/.test(raw)) return `${label} took too long to answer. Press Retry.`;
-  return raw.slice(0, 300) || `${label} failed. Press Retry.`;
+  if (Number.isInteger(e.status)) return `${label}: HTTP ${e.status}. Check the model and try again.`;
+  return `${label} could not answer. Check the model and connection, then press Retry.`;
 }
