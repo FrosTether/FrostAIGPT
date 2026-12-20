@@ -647,3 +647,29 @@ test("governor changes actual provider output caps and preserves all chain hando
     assert.match(JSON.stringify(s.calls.at(-1)?.body.input), /claude says hi/);
   }
 });
+
+test("simple key setup: paste any key, the AI is recognised, tidied, checked and saved; mistakes get plain help", async () => {
+  const s = await setup();
+  const alice = await member(s, 2, "Alice");
+  const auto = await alice.req("/api/keys/auto", { body: { key: '  "sk-ant-api03-alice1234567890abcd"\n' } });
+  assert.equal(auto.status, 200);
+  assert.equal(auto.json.provider, "anthropic");
+  assert.equal(auto.json.label, "Claude");
+  assert.ok(s.calls.some((c) => c.url.includes("anthropic.com/v1/models") && c.key === "sk-ant-api03-alice1234567890abcd"));
+  assert.deepEqual((await alice.req("/api/keys")).json.keys, ["anthropic"]);
+  // unknown key shape: asks which AI instead of guessing
+  const unknown = await alice.req("/api/keys/auto", { body: { key: "LLM|mystery-key-123456" } });
+  assert.equal(unknown.status, 400);
+  assert.equal(unknown.json.code, "unknown_provider");
+  // a key pasted in the wrong box is caught before it's sent anywhere
+  const before = s.calls.length;
+  const wrong = await alice.req("/api/keys/openai", { method: "PUT", body: { key: "AIzaSyA1234567890123456789012345678" } });
+  assert.equal(wrong.json.code, "wrong_provider");
+  assert.match(wrong.json.error, /Gemini key/);
+  assert.equal(s.calls.length, before);
+  // rejected key: plain next step, key not echoed
+  const bad = await alice.req("/api/keys/openai", { method: "PUT", body: { key: "bad-key-000000" } });
+  assert.equal(bad.json.code, "key_rejected");
+  assert.match(bad.json.error, /didn't accept that key/);
+  assert.doesNotMatch(bad.json.error, /bad-key/);
+});
