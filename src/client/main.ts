@@ -263,7 +263,7 @@ function authView() {
     ),
   );
   show(invite ? "new" : "in");
-  if(location.hash==="#waiv-pick") pane.before(h("p",{className:"muted"},"Sign in to check your saved AI connections, or use FrostWAIV above without a key."));
+  if(location.hash==="#waiv-pick") pane.before(h("p",{className:"muted"},"Sign in to check your saved AI connections."));
 }
 
 async function readFile(f: File): Promise<ArrayBuffer> { return f.arrayBuffer(); }
@@ -515,19 +515,14 @@ function waivButton(label:string, fn:()=>void, cls="waiv-choice") {
   b.onclick=fn;
   return b;
 }
+// FrostWAIV's trainer is local-only (Jacob, Dec 20): nothing here loads it from the internet.
+// "Check my AIs" still works; it only uses the presets built into this page.
 function openWAIV(){
   closeDrawer();
-  const frame=h("iframe",{title:"FrostWAIV private trainer",className:"waiv-frame",referrerPolicy:"no-referrer"});
-  frame.setAttribute("sandbox","allow-scripts allow-same-origin allow-downloads allow-popups allow-popups-to-escape-sandbox");
-  frame.src="https://wav.finux.tech/";
-  const panel=h("div",{className:"waiv-panel"},
-    h("div",{className:"waiv-nav"},
-      h("a",{href:"https://wav.finux.tech/",target:"_blank",rel:"noopener noreferrer",className:"local-link"},"Open full screen"),
-      me?.member && $("prompt") ? waivButton("Check my AIs",checkWAIV,"waiv-switch") : h("span",{className:"small muted"},"No key needed")),
-    frame);
-  modal(panel);
-  const dialog=$<HTMLDialogElement>("modal");
-  dialog.addEventListener("close",()=>panel.remove(),{once:true});
+  modal(h("div",{className:"waiv-panel"},
+    h("h2",{},"FrostWAIV"),
+    h("p",{},"FrostWAIV's trainer now runs only on your own device, so it isn't loaded from the internet here."),
+    me?.member && $("prompt") ? h("div",{className:"waiv-nav"},waivButton("Check my AIs",checkWAIV,"waiv-switch")) : null));
 }
 function checkWAIV(){
   if(!me?.member || !$("prompt")) return openWAIV();
@@ -1811,7 +1806,7 @@ $("btn-install").onclick = async () => {
 if ("serviceWorker" in navigator) addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
 
 const waivEntry=waivButton("FrostWAIV",openWAIV,"waiv-switch waiv-top");
-waivEntry.title="Teach and chat locally without an AI key";
+waivEntry.title="FrostWAIV runs on your own device";
 $("btn-new").before(waivEntry);
 $("btn-menu").onclick = openDrawer;
 $("btn-close").onclick = closeDrawer;
