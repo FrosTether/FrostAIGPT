@@ -19,6 +19,7 @@ import { handleBilling, enabledProcessors, stripePlans, type PayEnv } from "../l
 import { cleanKey, detectProvider, explainKeyCheck, KEY_GUIDE } from "../lib/keyhelp.ts";
 import { verify, challengeMessage, userIdFromSpki, unb64, b64 } from "../lib/fotr.ts";
 import { APP_PATHS, isFrostItHost, frostItManifest } from "../lib/portal.ts";
+import { isCookieHost, COOKIE_PATHS, COOKIE_KINDS, COOKIE_ORDER, MAX_ITEMS, cleanBody, cleanDue, cleanZone, cookiePrompt, cookieManifest, parseActions, type CookieItem, type CookieKind } from "../lib/cookie.ts";
 import { GitHub, SourceError, sourceConfig, checkChanges, status as sourceStatus, tree as sourceTree, readFile as sourceFile, propose, merge, closePull, unlockToken, checkUnlock, UNLOCK_MS } from "../lib/source.ts";
 
 export interface Env extends PayEnv {
@@ -28,6 +29,7 @@ export interface Env extends PayEnv {
   MODEL_PRICES?: string;
   ANDROID_PACKAGE?: string; // e.g. tech.finux.frozengpt
   ANDROID_CERT_SHA256?: string; // signing certificate fingerprint(s), comma-separated
+  ANDROID_COOKIE_CERT_SHA256?: string; // Cookie's Android app (tech.finux.cookie): its signing fingerprint(s)
   OPENAI_API_KEY?: string;
   ANTHROPIC_API_KEY?: string;
   XAI_API_KEY?: string;
@@ -41,7 +43,7 @@ export interface Env extends PayEnv {
   [k: string]: unknown;
 }
 
-export interface Assets { local?: Record<string, string>; html: string; js: string; css: string; sw?: string; manifest?: string; icons?: Record<string, string> }
+export interface Assets { local?: Record<string, string>; html: string; js: string; css: string; sw?: string; manifest?: string; icons?: Record<string, string>; cookie?: { html: string; js: string; css: string } }
 export interface Deps { fetchImpl?: typeof fetch; now?: () => number }
 
 const PROVIDERS: ProviderId[] = ["openai", "anthropic", "xai", "gemini", "meta"];
@@ -107,6 +109,7 @@ async function body<T>(req: Request, max = 200_000): Promise<Partial<T>> {
     return {};
   }
 }
+const APP_CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src https://wav.finux.tech/; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 const str = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
 function cookie(req: Request, name: string): string | null {
   for (const part of (req.headers.get("cookie") ?? "").split(";")) {
@@ -195,7 +198,7 @@ async function userKey(db: D1Like, env: Env, userId: string, provider: ProviderI
  */
 function normRoom(v: unknown): string | null {
   const r = typeof v === "string" ? v : "private";
-  if (r === "private") return r;
+  if (r === "private" || r === "cookie") return r;
   return /^(team|chat):[0-9a-f]{16}$/.test(r) ? r : null;
 }
 const isTeam = (room: string) => room.startsWith("team:");
@@ -442,7 +445,8 @@ async function handleImage(req: Request, env: Env, db: D1Like, user: User, deps:
   return err(400, last);
 }
 
-async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: Deps, now: number): Promise<Response> {
+/** opts.system is for the server's own callers (Cookie); the browser can never set it. */
+async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: Deps, now: number, opts: { system?: string } = {}): Promise<Response> {
   const b = await body<{ room: string; prompt: string; requestId: string; providers: (ProviderPick & { role?: string })[]; crossReview: boolean; retry: boolean; attachments: InAtt[]; mode?: string; waiv?: boolean; admins?: unknown; governor?: unknown; intent?: string }>(req, MAX_ASK_BODY);
   // Runner: Claude plans, ChatGPT does the work, Claude checks it and gives the final answer.
   const runner = b.mode === "runner";
@@ -510,7 +514,7 @@ async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: D
   });
   const output = stats.output;
   const askedNames = runner ? "Claude → GPT → Claude" : picks.map((p) => ADAPTERS[p.id].label).join(chain ? " → " : ", ");
-  const system = runner
+  const system = opts.system ? opts.system : runner
     ? `${SYSTEM_PROMPT} This is a FrostAIGPT runner: Claude plans, GPT carries out the plan, then Claude checks the work and gives the final answer.`
     : chain
     ? `${SYSTEM_PROMPT} This is a FrostAIGPT pass-off chain: ${askedNames}. Each model builds on the work before it and hands a better version to the next.`
@@ -865,14 +869,19 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
       "content-type": path === "/amber" ? "text/html; charset=utf-8" : "text/javascript; charset=utf-8",
       "content-security-policy": "default-src 'none'; style-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'" } });
   }
+  // Cookie, the personal assistant: /cookie everywhere, and / on Cookie's own address.
+  const cookiePage = assets.cookie && req.method === "GET" && (COOKIE_PATHS.includes(path) || (isCookieHost(url.hostname) && path === "/"));
+  if (cookiePage) return new Response(assets.cookie!.html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": APP_CSP, ...SECURITY_HEADERS } });
+  if (req.method === "GET" && assets.cookie && path === "/cookie.js") return new Response(assets.cookie.js, { headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-cache", ...SECURITY_HEADERS } });
+  if (req.method === "GET" && assets.cookie && path === "/cookie.css") return new Response(assets.cookie.css, { headers: { "content-type": "text/css; charset=utf-8", "cache-control": "no-cache", ...SECURITY_HEADERS } });
+  if (req.method === "GET" && path === "/cookie.webmanifest") return new Response(cookieManifest(isCookieHost(url.hostname)), { headers: { "content-type": "application/manifest+json", "cache-control": "no-cache", ...SECURITY_HEADERS } });
   // Static app
   if (req.method === "GET" && APP_PATHS.includes(path)) {
     return new Response(assets.html, {
       headers: {
         "content-type": "text/html; charset=utf-8",
         "cache-control": "no-store",
-        "content-security-policy":
-          "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src https://wav.finux.tech/; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+        "content-security-policy": APP_CSP,
         ...SECURITY_HEADERS,
       },
     });
@@ -931,9 +940,9 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
     return new Response(null, { status: 303, headers: { location: to.pathname + to.search, ...SECURITY_HEADERS } });
   }
   if (req.method === "GET" && path === "/.well-known/assetlinks.json") {
-    // Each app installed from this site: LibreTY's, and Frost.It's (tech.finux.frostit).
+    // Each app installed from this site: LibreTY's, Frost.It's (tech.finux.frostit) and Cookie's (tech.finux.cookie).
     const fps = (v?: string) => (v ?? "").split(",").map((x) => x.trim().toUpperCase()).filter((x) => /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/.test(x));
-    const apps: [string | undefined, string[]][] = [[env.ANDROID_PACKAGE?.trim(), fps(env.ANDROID_CERT_SHA256)], ["tech.finux.frostit", fps(env.ANDROID_FROSTIT_CERT_SHA256 as string | undefined)]];
+    const apps: [string | undefined, string[]][] = [[env.ANDROID_PACKAGE?.trim(), fps(env.ANDROID_CERT_SHA256)], ["tech.finux.frostit", fps(env.ANDROID_FROSTIT_CERT_SHA256 as string | undefined)], ["tech.finux.cookie", fps(env.ANDROID_COOKIE_CERT_SHA256)]];
     const links = apps.filter(([pkg, prints]) => pkg && /^[a-zA-Z][\w]*(\.[a-zA-Z][\w]*)+$/.test(pkg) && prints.length)
       .map(([pkg, prints]) => ({ relation: ["delegate_permission/common.handle_all_urls"], target: { namespace: "android_app", package_name: pkg, sha256_cert_fingerprints: prints } }));
     if (!links.length) return new Response("Not found", { status: 404, headers: SECURITY_HEADERS });
@@ -1086,6 +1095,7 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
     if (!(await siteAccess(db, env, user.id))) return err(403, "Your access request is waiting for the owner's approval.", { code: "pending" });
 
     if (req.method === "POST" && path === "/api/ask") return handleAsk(req, env, db, user, deps, now);
+    if (path.startsWith("/api/cookie/")) return handleCookie(req, env, db, user, url, deps, now);
     if (req.method === "POST" && path === "/api/images") return handleImage(req, env, db, user, deps, now);
 
     if (req.method === "GET" && path === "/api/posts") {
@@ -1511,6 +1521,107 @@ export function githubRawUrl(input: string): string | null {
     return `https://raw.githubusercontent.com/${seg.slice(0, 3).join("/")}/${seg.slice(3).join("/")}`;
   }
   return null;
+}
+
+// ---------- Cookie: the personal assistant ----------
+const cookieModels = new Map<string, { model: string; at: number }>();
+async function cookieModel(p: ProviderId, key: string, deps: Deps, now: number): Promise<string | null> {
+  const k = `${p}:${await sha256Hex(key)}`;
+  const hit = cookieModels.get(k);
+  if (hit && now - hit.at < 3_600_000) return hit.model;
+  const model = await autoModel(p, key, deps);
+  if (model) cookieModels.set(k, { model, at: now });
+  return model;
+}
+async function cookieItems(db: D1Like, owner: string, now: number): Promise<CookieItem[]> {
+  const r = await db.prepare(`SELECT id, kind, body, due, done, created FROM cookie_items WHERE owner=? AND (done=0 OR created>=?)
+    ORDER BY done, CASE WHEN due IS NULL THEN 1 ELSE 0 END, due, id DESC LIMIT ?`).bind(owner, now - 7 * 86_400_000, MAX_ITEMS).all<CookieItem>();
+  return r.results;
+}
+async function addCookieItem(db: D1Like, owner: string, kind: CookieKind, body: string, due: number | null, now: number): Promise<CookieItem | string> {
+  const n = await db.prepare(`SELECT COUNT(*) AS n FROM cookie_items WHERE owner=?`).bind(owner).first<{ n: number }>();
+  if ((n?.n ?? 0) >= MAX_ITEMS) return `Cookie keeps up to ${MAX_ITEMS} items. Delete some finished ones first.`;
+  const row = await db.prepare(`INSERT INTO cookie_items (owner, kind, body, due, done, created) VALUES (?, ?, ?, ?, 0, ?) RETURNING id, kind, body, due, done, created`)
+    .bind(owner, kind, body, kind === "reminder" ? due : due ?? null, now).first<CookieItem>();
+  return row!;
+}
+
+async function handleCookie(req: Request, env: Env, db: D1Like, user: User, url: URL, deps: Deps, now: number): Promise<Response> {
+  const path = url.pathname;
+  if (req.method === "GET" && path === "/api/cookie/items") return json(200, { items: await cookieItems(db, user.id, now) });
+  if (req.method === "POST" && path === "/api/cookie/items") {
+    const b = await body<any>(req);
+    const kind = COOKIE_KINDS.find((k) => k === b.kind);
+    const text = cleanBody(b.body);
+    const due = cleanDue(b.due);
+    if (!kind) return err(400, "Pick reminder, to-do or note.");
+    if (!text) return err(400, "Write what to save.");
+    if (due === undefined) return err(400, "That time doesn't look right.");
+    if (kind === "reminder" && !due) return err(400, "Give the reminder a time.");
+    const item = await addCookieItem(db, user.id, kind, text, due, now);
+    return typeof item === "string" ? err(400, item) : json(200, { item });
+  }
+  const one = path.match(/^\/api\/cookie\/items\/(\d{1,12})$/);
+  if (one && (req.method === "PATCH" || req.method === "DELETE")) {
+    const id = Number(one[1]);
+    const cur = await db.prepare(`SELECT id, kind, body, due, done, created FROM cookie_items WHERE id=? AND owner=?`).bind(id, user.id).first<CookieItem>();
+    if (!cur) return err(404, "That item is gone.");
+    if (req.method === "DELETE") {
+      await db.prepare(`DELETE FROM cookie_items WHERE id=? AND owner=?`).bind(id, user.id).run();
+      return json(200, { ok: true });
+    }
+    const b = await body<any>(req);
+    const text = b.body === undefined ? cur.body : cleanBody(b.body);
+    const due = b.due === undefined ? cur.due : cleanDue(b.due);
+    const done = b.done === undefined ? cur.done : b.done ? 1 : 0;
+    if (!text) return err(400, "Write what to save.");
+    if (due === undefined) return err(400, "That time doesn't look right.");
+    if (cur.kind === "reminder" && !due) return err(400, "Give the reminder a time.");
+    const item = await db.prepare(`UPDATE cookie_items SET body=?, due=?, done=? WHERE id=? AND owner=? RETURNING id, kind, body, due, done, created`)
+      .bind(text, due, done, id, user.id).first<CookieItem>();
+    return json(200, { item });
+  }
+  if (req.method === "POST" && path === "/api/cookie/ask") {
+    const b = await body<any>(req);
+    const prompt = typeof b.prompt === "string" ? b.prompt.trim() : "";
+    const requestId = str(b.requestId, 40);
+    if (!prompt || prompt.length > MAX_PROMPT) return err(400, `Write a question up to ${MAX_PROMPT.toLocaleString()} characters.`);
+    if (!UUID_RE.test(requestId)) return err(400, "Missing request ID. Refresh the page.");
+    const zone = cleanZone(b.zone);
+    // FrostWAIV-style pick: the first AI you have a key for, Gemini first. The same AI answers a retry.
+    const isOwner = ownerIds(env).has(user.id);
+    const want = typeof b.ai === "string" && (COOKIE_ORDER as readonly string[]).includes(b.ai) ? [b.ai as ProviderId] : [...COOKIE_ORDER] as ProviderId[];
+    let pick: ProviderPick | null = null;
+    for (const p of want) {
+      const key = (await userKey(db, env, user.id, p)) ?? (isOwner ? ((env[ENV_KEY[p]] as string | undefined) ?? null) : null);
+      if (!key) continue;
+      try { const model = await cookieModel(p, key, deps, now); if (model) { pick = { id: p, model }; break; } } catch { /* try the next AI */ }
+    }
+    if (!pick) return err(400, "Connect an AI in LibreTY first (Settings, then Connect your AIs). Cookie uses the same keys.", { code: "no_keys" });
+    const items = await cookieItems(db, user.id, now);
+    const system = cookiePrompt({ name: user.name || "you", now, zone, items });
+    const r = await handleAsk(new Request("https://internal/api/ask", { method: "POST", body: JSON.stringify({ room: "cookie", prompt, requestId, providers: [pick], crossReview: false, retry: !!b.retry }) }),
+      env, db, user, deps, now, { system });
+    const j: any = await r.json();
+    if (!r.ok) return json(r.status, j);
+    // Save what the person asked Cookie to save. Only their own list is touched.
+    const saved: CookieItem[] = [];
+    const finished: number[] = [];
+    const answer = (j.results ?? []).find((x: any) => x.ok);
+    if (answer && !b.retry) {
+      for (const a of parseActions(String(answer.text ?? ""))) {
+        if (a.type === "done") {
+          const u = await db.prepare(`UPDATE cookie_items SET done=1 WHERE id=? AND owner=? AND done=0`).bind(a.id, user.id).run();
+          if ((u as any).meta?.changes ?? 1) finished.push(a.id);
+          continue;
+        }
+        const item = await addCookieItem(db, user.id, a.type === "remind" ? "reminder" : a.type, a.body, a.type === "remind" ? a.due : null, now);
+        if (typeof item !== "string") saved.push(item);
+      }
+    }
+    return json(200, { ...j, saved, finished });
+  }
+  return err(404, "Not found.");
 }
 
 function cardPage(u: { name: string; created: number } | null, valid: boolean): string {

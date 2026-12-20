@@ -6,7 +6,8 @@ import { createHash } from "node:crypto";
 const root = new URL("..", import.meta.url).pathname;
 const client = await build({ entryPoints: [root + "src/client/main.ts"], bundle: true, format: "iife", target: "es2022", minify: true, write: false });
 const css = readFileSync(root + "src/client/app.css", "utf8");
-const buildId = createHash("sha256").update(client.outputFiles[0].text + css).digest("hex").slice(0, 12);
+const cookieClient = await build({ entryPoints: [root + "src/client/cookie.ts"], bundle: true, format: "iife", target: "es2022", minify: true, write: false });
+const buildId = createHash("sha256").update(client.outputFiles[0].text + css + cookieClient.outputFiles[0].text).digest("hex").slice(0, 12);
 const icon = (n) => readFileSync(root + `src/client/icons/${n}`).toString("base64");
 const nodeFile = (name) => readFileSync(root + "node/" + name, "utf8");
 const local = await build({ entryPoints: [root + "node/main.ts"], platform: "node", format: "esm",
@@ -26,9 +27,15 @@ const virtuals = {
   "virtual:js": client.outputFiles[0].text,
   "virtual:sw": readFileSync(root + "src/client/sw.js", "utf8").replace("__BUILD__", buildId),
   "virtual:manifest": readFileSync(root + "src/client/manifest.webmanifest", "utf8"),
+  "virtual:cookie": JSON.stringify({
+    html: readFileSync(root + "src/client/cookie.html", "utf8"),
+    js: cookieClient.outputFiles[0].text,
+    css: readFileSync(root + "src/client/cookie.css", "utf8"),
+  }),
   "virtual:icons": JSON.stringify({
     "/icon-192.png": icon("icon-192.png"), "/icon-512.png": icon("icon-512.png"),
     "/icon-maskable-512.png": icon("icon-maskable-512.png"), "/apple-touch-icon.png": icon("apple-touch-icon.png"),
+    "/cookie-192.png": icon("cookie-192.png"), "/cookie-512.png": icon("cookie-512.png"), "/cookie-maskable-512.png": icon("cookie-maskable-512.png"),
   }),
 };
 mkdirSync(root + "dist", { recursive: true });

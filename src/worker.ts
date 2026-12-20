@@ -15,8 +15,10 @@ import icons from "virtual:icons";
 
 // @ts-ignore virtual module provided by scripts/build.mjs
 import local from "virtual:local";
+// @ts-ignore Cookie, the personal assistant page
+import cookie from "virtual:cookie";
 
-const assets = { local: JSON.parse(local as string), html: html as string, js: js as string, css: css as string, sw: sw as string, manifest: manifest as string, icons: JSON.parse(icons as string) as Record<string, string> };
+const assets = { local: JSON.parse(local as string), html: html as string, js: js as string, css: css as string, sw: sw as string, manifest: manifest as string, icons: JSON.parse(icons as string) as Record<string, string>, cookie: JSON.parse(cookie as string) as { html: string; js: string; css: string } };
 
 export default {
   fetch(req: Request, env: Env): Promise<Response> {
