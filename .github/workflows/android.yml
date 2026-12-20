@@ -104,6 +104,8 @@ jobs:
           cp app-release-bundle.aab "../out/FrozenGPT-$VERSION_NAME.aab"
           (cd ../out && sha256sum * > SHA256SUMS)
           fp="$(keytool -list -v -keystore android.keystore -alias android -storepass "$BUBBLEWRAP_KEYSTORE_PASSWORD" | awk '/SHA256:/{print $2; exit}')"
+          # A certificate fingerprint is public; print it so the site link can be set from the log too.
+          echo "Signing key SHA-256 fingerprint: $fp"
           {
             echo "## FrozenGPT Android $VERSION_NAME"
             echo ""
