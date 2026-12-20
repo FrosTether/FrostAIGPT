@@ -7,7 +7,7 @@ import { govern } from "../lib/governor.ts";
 //   siteAccess → roomAccess → resolvePlan → checkAsk → open → chooseKey → claim → ask → save → settle
 
 import { PLANS, resolvePlan, checkAsk, checkFeature, ownerIds, type Plan, type ProviderId, type Subscription } from "../lib/plans.ts";
-import { chooseKey, claim, settle, priceOf, costCents, monthStart, ENV_KEY, type D1Like } from "../lib/billing.ts";
+import { chooseKey, claim, settle, priceOf, costCents, monthStart, usageReport, ENV_KEY, type D1Like } from "../lib/billing.ts";
 import { ADAPTERS, ask, listModels, explainFailure, type Turn, type Img } from "../lib/providers.ts";
 import { seal, open } from "../lib/vault.ts";
 import { QOINME_HTML } from "../lib/qoinme.ts";
@@ -265,7 +265,7 @@ async function runProvider(args: {
     const cost = choice.sponsored && price
       ? costCents(price, r.inputTokens ?? Math.ceil(args.promptChars / 3), r.outputTokens ?? args.output)
       : 0;
-    await settle(db, { userId: user.id, requestId, provider: pick.id }, { ok: true, costCents: cost, postId: saved!.id });
+    await settle(db, { userId: user.id, requestId, provider: pick.id }, { ok: true, costCents: cost, postId: saved!.id, inputTokens: r.inputTokens, outputTokens: r.outputTokens });
     return { ...base, ok: true, postId: saved!.id, text, sponsored: choice.sponsored, costCents: cost };
   } catch (e: any) {
     await settle(db, { userId: user.id, requestId, provider: pick.id }, { ok: false });
@@ -1069,6 +1069,15 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
     }
 
     // ----- private chats (like a chat app's history list) -----
+    if (req.method === "GET" && path === "/api/usage") {
+      // The AI cost page: this month by default, or ?month=YYYY-MM (UTC months).
+      const m = /^(\d{4})-(\d{2})$/.exec(url.searchParams.get("month") ?? "");
+      const from = m ? Date.UTC(+m[1], +m[2] - 1, 1) : monthStart(now);
+      const d = new Date(from);
+      const to = Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1);
+      const lines = await usageReport(db, env as Record<string, string | undefined>, user.id, from, to);
+      return json(200, { month: `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`, lines });
+    }
     if (req.method === "GET" && path === "/api/chats") {
       const plan = await loadPlan(db, env, user.id, now);
       const since = plan.historyDays == null ? 0 : now - plan.historyDays * 86_400_000;
