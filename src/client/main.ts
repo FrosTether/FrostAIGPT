@@ -1,6 +1,8 @@
 // FrozenGPT browser app. All sound-key cryptography runs here, on the device.
 import { createSoundKey, openSoundKey, challengeMessage, sign, b64, SoundKeyError, type Identity } from "../../lib/fotr.ts";
 
+import { workFiles, workZip } from "../../lib/work-artifacts.ts";
+
 type ProviderId = "openai" | "anthropic" | "xai" | "gemini" | "meta";
 const PROVIDERS: { id: ProviderId; label: string; color: string }[] = [
   { id: "anthropic", label: "Claude", color: "var(--anthropic)" },
@@ -924,9 +926,21 @@ async function loadFeed(failures: any[] = [], ask: typeof lastAsk = null) {
       labels.push({ label, color });
       const copy = h("button", { type: "button" }, "Copy");
       copy.onclick = () => copyText(a.body);
+      const sources = workFiles(a.body);
+      const download = sources.length ? h("button", { type: "button", title: "Generated source only; not run or tested" }, `Download source ZIP (${sources.length})`) : null;
+      if (download) download.onclick = () => {
+        const zip = workZip(a.body);
+        if (!zip) return;
+        const url = URL.createObjectURL(new Blob([zip], { type: "application/zip" }));
+        const link = h("a", { href: url, download: "frost-it-source.zip", hidden: true });
+        document.body.append(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      };
       return h("div", { className: "answer" + (a.kind === "review" ? " review" : "") + (verdict ? " verdict" : "") + (step && step === passes.length ? " final" : ""), style: `--c:${color}` },
         h("div", { className: "who" }, h("span", { className: "dot" }), label, verdict ? h("em", { className: "admin" }, "final word") : step ? h("em", { className: "admin" }, step === passes.length ? "final answer" : `step ${step} of ${passes.length}`) : a.kind !== "review" && isAdminLabel(a.author) ? h("em", { className: "admin" }, "admin") : null, h("small", {}, a.model ?? "")),
-        ...renderText(a.body), h("div", { className: "actions" }, copy));
+        ...renderText(a.body), h("div", { className: "actions" }, copy, download, download ? h("small", { className: "muted" }, "Generated source. Not run or tested.") : null));
     });
     if (last) for (const f of failures) {
       const pr = PROVIDERS.find((p) => p.id === f.provider);

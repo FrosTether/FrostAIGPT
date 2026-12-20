@@ -58,7 +58,7 @@ const LABEL_PREFIX = /^\s*\[(?:GPT|Claude|Grok|Gemini|Muse)[^\]\n]{0,40}\]\s*/;
 /** Build mode (the composer's Build tab): the person wants something made, not discussed. */
 const BUILD_PROMPT =
   "Build mode: the person wants this built. Give a two or three line plan, then every file needed, complete and runnable, " +
-  "each in its own fenced code block with the file path on the line before it. No placeholders or TODOs. End with the exact commands to run it.";
+  "each in its own fenced code block whose opening line is three backticks followed by file: and its exact relative path, for example file:src/main.ts. Use longer fences if the file itself contains fences. No secrets, absolute paths, hidden paths, placeholders or TODOs. End with commands to verify the result and never claim they were run.";
 const SYSTEM_PROMPT =
   "You are one of several AI engineers working together in FrozenGPT, a shared engineering workspace by Finux. " +
   "Answer the latest question directly and concretely. Earlier answers from other models may appear in the conversation, labelled with their names in brackets; " +

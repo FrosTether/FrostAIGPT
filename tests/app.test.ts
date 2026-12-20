@@ -322,6 +322,8 @@ test("Build mode tells the models to produce complete runnable files; Chat mode 
   await s.ob.req("/api/ask", { body: { room: "private", prompt: "a todo app", requestId: uuid(), intent: "build", providers: [{ id: "anthropic", model: "m1" }] } });
   const built = s.calls.filter((c) => c.url.includes("anthropic.com/v1/messages")).pop()!.body.system;
   assert.ok(built.includes("Build mode"));
+  assert.ok(built.includes("file:src/main.ts"));
+  assert.ok(built.includes("never claim they were run"));
   await s.ob.req("/api/ask", { body: { room: "private", prompt: "hi", requestId: uuid(), providers: [{ id: "anthropic", model: "m1" }] } });
   const chat = s.calls.filter((c) => c.url.includes("anthropic.com/v1/messages")).pop()!.body.system;
   assert.ok(!chat.includes("Build mode"));
@@ -459,6 +461,8 @@ test("installable app: manifest, service worker, icons; Android app link only wh
 
 test("private chats: separate conversations, listed newest first, private to their owner, deletable", async () => {
   const s = await setup();
+  let tick = Date.now();
+  s.ob.deps.now = () => tick++;
   const ask = (b: Browser, room: string, prompt: string) => b.req("/api/ask", { body: { room, prompt, requestId: uuid(), providers: [{ id: "anthropic", model: "m1" }] } });
   const a = "chat:" + "a".repeat(16), b = "chat:" + "b".repeat(16);
   assert.equal((await ask(s.ob, a, "first chat question")).status, 200);
