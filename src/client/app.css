@@ -368,3 +368,4 @@ body.amber{--ice:#ffc871;--ice2:#ffc871;background:radial-gradient(ellipse at to
 .pro-tag{font-size:11px;font-weight:700;letter-spacing:.04em;padding:2px 6px;border-radius:6px;background:var(--ice,#7fd1ff);color:#0e0f13;vertical-align:middle}
 
 .member-card{width:100%;max-width:420px;display:block;margin:8px auto 14px;border-radius:14px;box-shadow:0 6px 24px rgba(0,0,0,.35)}
+.more-models .row{gap:6px;margin-top:6px}.more-models select{flex:1}
