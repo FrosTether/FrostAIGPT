@@ -85,8 +85,8 @@ interface Me {
   plan: { id: string; label: string; maxProvidersPerAsk: number; crossReview: boolean; maxOwnedTeamRooms: number | null; asksPerHour: number | null; historyDays: number | null; sponsoredCentsPerMonth: number | null };
   subscription: { status: string; current_period_end: number; provider: string } | null;
   usage: { sponsoredSpentCents: number; sponsoredLimitCents: number | null; asksLastHour: number };
-  keys: string[]; serverKeys: string[]; processors: string[]; wallet?: string | null;
-  plans: { free: any; pro: any };
+  keys: string[]; serverKeys: string[]; processors: string[]; stripePlans?: ("light" | "pro")[]; wallet?: string | null;
+  plans: { free: any; light: any; pro: any };
 }
 let me: Me | null = null;
 let room = "private";
@@ -370,7 +370,7 @@ function renderNav() {
   chrome(true);
   const plan = $("plan");
   plan.textContent = me.owner ? "Owner · no limits" : `${me.plan.label} plan · ${me.usage.asksLastHour}/${me.plan.asksPerHour} this hour`;
-  $("btn-upgrade").hidden = me.owner || me.plan.id === "pro";
+  $("btn-upgrade").hidden = me.owner || me.plan.id !== "free";
   $("btn-admin").hidden = !me.owner;
   $("model-names").textContent = modelSummary();
 }
@@ -1095,7 +1095,7 @@ async function renderConnectors(box: HTMLElement) {
 
 function planModal() {
   const p = me!.plans;
-  const row = (label: string, f: (x: any) => string) => h("tr", {}, h("td", {}, label), h("td", {}, f(p.free)), h("td", {}, f(p.pro)));
+  const row = (label: string, f: (x: any) => string) => h("tr", {}, h("td", {}, label), h("td", {}, f(p.free)), h("td", {}, f(p.light)), h("td", {}, f(p.pro)));
   const yes = (b: boolean) => (b ? "✓" : "–");
   const action = h("div", { style: "margin-top:16px" });
   if (me!.owner) {
@@ -1107,19 +1107,23 @@ function planModal() {
     action.append(h("p", {}, "You're the owner, so you have no limits and are never charged."), share,
       h("p", { className: "small muted" }, `${link} opens FrozenGPT and takes people to Pro after they sign in, so their payment is linked to their account.`));
   }
-  else if (me!.plan.id === "pro" || (me!.subscription?.provider === "stripe" && me!.subscription.status !== "canceled")) {
+  else if (me!.plan.id !== "free" || (me!.subscription?.provider === "stripe" && me!.subscription.status !== "canceled")) {
     const sub = me!.subscription;
-    action.append(h("p", {}, me!.plan.id !== "pro" ? "Check the status of your existing Stripe subscription before making another payment." : `You're on Pro${sub ? ` until ${new Date(sub.current_period_end).toLocaleDateString()}` : ""}.`));
-    const manage = h("button", {}, "Manage or cancel");
+    action.append(h("p", {}, me!.plan.id === "free" ? "Check the status of your existing Stripe subscription before making another payment." : `You're on ${me!.plan.label}${sub ? ` until ${new Date(sub.current_period_end).toLocaleDateString()}` : ""}.${me!.plan.id === "light" ? " To move up to Pro, use Manage plan." : ""}`));
+    const manage = h("button", {}, "Manage plan");
     manage.onclick = async () => { try { location.href = (await api<{ url: string }>("/api/billing/portal", { body: {} })).url; } catch (e: any) { toast(e.message, true); } };
     action.append(manage);
   } else if (me!.processors.includes("stripe")) {
-    const card = h("button", { className: "primary" }, `Upgrade with card, ${money(p.pro.priceCents)}/month`);
-    card.onclick = async () => { card.disabled = true; try { location.href = (await api<{ url: string }>("/api/billing/checkout", { body: { processor: "stripe" } })).url; } catch (e: any) { toast(e.message, true); card.disabled = false; } };
-    action.append(card, h("p", { className: "small muted" }, "Bring your own API keys. Model usage is billed separately by each provider. Cancel through Stripe."));
+    const buy = (plan: "light" | "pro") => {
+      const b = h("button", { className: plan === "pro" ? "primary" : "" }, `Get ${p[plan].label}, ${money(p[plan].priceCents)}/month`);
+      b.onclick = async () => { b.disabled = true; try { location.href = (await api<{ url: string }>("/api/billing/checkout", { body: { processor: "stripe", plan } })).url; } catch (e: any) { toast(e.message, true); b.disabled = false; } };
+      return b;
+    };
+    const plans = (me!.stripePlans ?? ["pro"]).map(buy);
+    action.append(h("div", { className: "row", style: "flex-wrap:wrap;gap:8px" }, ...plans), h("p", { className: "small muted" }, "Bring your own API keys. Model usage is billed separately by each provider. Cancel any time through Stripe."));
   } else action.append(h("p", { className: "muted" }, "Upgrades open soon."));
   modal(h("h2", {}, "Plans"),
-    h("table", {}, h("tr", {}, h("th", {}), h("th", {}, "Free"), h("th", {}, `Pro · ${money(p.pro.priceCents)}/mo`)),
+    h("table", {}, h("tr", {}, h("th", {}), h("th", {}, "Free"), h("th", {}, `Light · ${money(p.light.priceCents)}/mo`), h("th", {}, `Pro · ${money(p.pro.priceCents)}/mo`)),
       row("Models per question", (x) => String(x.maxProvidersPerAsk)),
       row("Your own API keys", () => "✓"),
       row("Included model usage", (x) => (x.sponsoredCentsPerMonth ? `${money(x.sponsoredCentsPerMonth)}/mo` : "–")),
@@ -1248,18 +1252,18 @@ async function boot() {
     const box = $<HTMLTextAreaElement>("prompt");
     if (box) { box.value = shared.slice(0, 20000); box.focus(); box.dispatchEvent(new Event("input")); }
   }
-  if (new URLSearchParams(location.search).get("upgrade")) { history.replaceState(null, "", "/"); if (!me.owner && me.plan.id !== "pro") planModal(); }
+  if (new URLSearchParams(location.search).get("upgrade")) { history.replaceState(null, "", "/"); if (!me.owner && me.plan.id === "free") planModal(); }
   const billing = new URLSearchParams(location.search).get("billing");
   if (billing === "success") {
     history.replaceState(null, "", "/");
     toast("Thanks! Waiting for Stripe to confirm the payment…");
     // The webhook usually lands within seconds; check for up to a minute.
-    for (let i = 0; i < 20 && me.plan.id !== "pro"; i++) {
+    for (let i = 0; i < 20 && me.plan.id === "free"; i++) {
       await new Promise((r) => setTimeout(r, 3000));
       try { me = await api<Me>("/api/me"); } catch { /* keep waiting */ }
     }
-    if (me.plan.id === "pro") { workspace(); toast("You're on Pro now."); }
-    else toast("Stripe has not confirmed Pro yet. Refresh before trying another payment.");
+    if (me.plan.id !== "free") { workspace(); toast(`You're on ${me.plan.label} now.`); }
+    else toast("Stripe has not confirmed your plan yet. Refresh before trying another payment.");
   }
 }
 

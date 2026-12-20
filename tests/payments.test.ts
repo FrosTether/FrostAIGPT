@@ -271,3 +271,27 @@ test("past-due users manage their subscription, and Stripe failures stay private
   assert.equal((await portal.text()).includes(ENV.STRIPE_SECRET_KEY!), false);
   assert.equal(await stripeVerify("{}", "t=" + Math.floor(Date.now()/1000) + ",v1", ENV.STRIPE_WEBHOOK_SECRET!), false);
 });
+
+test("Light plan: its own Payment Link sells Light, a portal switch to the Pro price moves up to Pro", async () => {
+  const env: PayEnv = { ...LINK_ENV, STRIPE_LIGHT_LINK: "https://buy.stripe.com/test_light", STRIPE_LIGHT_LINK_ID: "plink_light" };
+  // Not for sale until its link is configured
+  const off = await handleBilling(new Request("https://x/api/billing/checkout", { method: "POST", body: '{"processor":"stripe","plan":"light"}' }), LINK_ENV, d1().db, FK);
+  assert.equal(off.status, 400);
+  const { db, raw } = d1();
+  const c = await handleBilling(new Request("https://x/api/billing/checkout", { method: "POST", body: '{"processor":"stripe","plan":"light"}' }), env, db, FK);
+  assert.equal(new URL((await c.json()).url).pathname, "/test_light");
+  const opts = await (await handleBilling(new Request("https://x/api/billing/options"), env, db, FK)).json();
+  assert.deepEqual(opts.stripePlans, ["light", "pro"]);
+  // The Light link at the Pro price is refused
+  await deliver(db, checkout({ payment_link: "plink_light" }), env);
+  assert.equal(sub(raw, FK), undefined);
+  await deliver(db, { ...checkout({ payment_link: "plink_light", amount_subtotal: 499, amount_total: 499 }), id: "evt_light" }, env);
+  const t = Math.floor(Date.now() / 1000);
+  const s = (id: string, amount: number, at: number) => ({ id, type: "customer.subscription.updated", created: at, data: { object: { id: "sub_1", customer: "cus_1", status: "active", items: { data: [{ price: { unit_amount: amount }, current_period_end: t + 30 * 86400 }] } } } });
+  await deliver(db, s("evl", 499, 101), env);
+  assert.equal(resolvePlan(FK, env, asSub(sub(raw, FK))).id, "light");
+  // Light users can't open a second subscription
+  assert.equal((await handleBilling(new Request("https://x/api/billing/checkout", { method: "POST", body: '{"processor":"stripe","plan":"pro"}' }), env, db, FK)).status, 409);
+  await deliver(db, s("evp", 1299, 102), env);
+  assert.equal(resolvePlan(FK, env, asSub(sub(raw, FK))).id, "pro");
+});

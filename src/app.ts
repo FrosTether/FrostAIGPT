@@ -14,7 +14,7 @@ import { QOINME_HTML } from "../lib/qoinme.ts";
 import { signBlob, openBlob, pkceS256, allowedRedirect, SCOPE, CODE_MS, ACCESS_MS, REFRESH_MS, REQUEST_MS, VERIFIER_RE, CHALLENGE_RE } from "../lib/oauth.ts";
 import { connectorName, connectorUrl, CONNECTOR_PREFIX, MAX_CONNECTORS, MCP_PROVIDERS, PRESETS, type Connector } from "../lib/connectors.ts";
 import { siteAccess, roomAccess, redeemInvite, sha256Hex } from "../lib/access.ts";
-import { handleBilling, enabledProcessors, type PayEnv } from "../lib/payments.ts";
+import { handleBilling, enabledProcessors, stripePlans, type PayEnv } from "../lib/payments.ts";
 import { verify, challengeMessage, userIdFromSpki, unb64, b64 } from "../lib/fotr.ts";
 
 export interface Env extends PayEnv {
@@ -736,6 +736,7 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
   if (req.method === "GET" && path === "/app.css") return new Response(assets.css, { headers: { "content-type": "text/css; charset=utf-8", "cache-control": "no-cache", ...SECURITY_HEADERS } });
   if (req.method === "GET" && path === "/health") return json(200, { ok: true });
   // Shareable upgrade link: opens the app and, once signed in, the Pro plan.
+  if (req.method === "GET" && path === "/light") return new Response(null, { status: 302, headers: { location: "/?upgrade=light", ...SECURITY_HEADERS } });
   if (req.method === "GET" && (path === "/pro" || path === "/upgrade")) return new Response(null, { status: 302, headers: { location: "/?upgrade=1", ...SECURITY_HEADERS } });
 
   // Qoin.me: the Frost.wav wallet home page (the wallet itself stays on the person's device).
@@ -858,8 +859,9 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
         keys: keys.results.map((k) => k.service).filter((k) => PROVIDERS.includes(k as ProviderId)),
         serverKeys: isOwner ? PROVIDERS.filter((p) => !!env[ENV_KEY[p]]) : [],
         processors: enabledProcessors(env),
+        stripePlans: enabledProcessors(env).includes("stripe") ? stripePlans(env) : [],
         wallet: walletUrl(env),
-        plans: { free: PLANS.free, pro: PLANS.pro },
+        plans: { free: PLANS.free, light: PLANS.light, pro: PLANS.pro },
       });
     }
 
