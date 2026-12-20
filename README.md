@@ -57,8 +57,16 @@ FrozenGPT is an installable web app: it has a manifest, icons, a service worker 
 | `STRIPE_SECRET_KEY`, `STRIPE_PRICE_PRO` | secret and var | optional API checkout mode takes precedence when both are set |
 | `PUBLIC_URL` | var | e.g. `https://frozengpt.finux.tech` |
 | `ANDROID_PACKAGE`, `ANDROID_CERT_SHA256` | vars, optional | turn on `/.well-known/assetlinks.json` for the Android app |
+| `GITHUB_TOKEN` | secret, optional | owner source panel: fine-grained token for this repo only (Contents and Pull requests read/write, Checks read) |
+| `SOURCE_REPO`, `SOURCE_BRANCH` | vars, optional | default `FrosTether/FrostAIGPT` and `main` |
 
 Send `checkout.session.completed`, `checkout.session.async_payment_succeeded` and `customer.subscription.*` events to `POST /api/billing/webhook/stripe`. Use the same Stripe mode for all settings. The Payment Link flow requires a paid USD 12.99 subscription with the account reference and a signed subscription period. Coupons and free trials are unsupported in this flow. Configure the customer portal before collecting payments. Apply migration 0006 before releasing the Worker.
+
+## User portal and owner admin panel
+
+- **Portal** (`/portal`, and `/` on menthol.finux.tech once that address points at this Worker): account ID, plan and billing, usage this hour, API keys and team rooms on one page. `/chat` opens the chat on the portal's address. The portal host list is in `lib/portal.ts`.
+- **Admin panel** (`/admin`, owner only): shows what's live and the latest FAM runs, lists open pull requests with their checks, and lets the owner edit files in the browser. Edits never touch the live site directly: **Propose change** commits them to a new `admin/…` branch and opens a pull request, FAM tests it, and **Merge** (only when every check passed, at the exact commit shown) squash-merges it into `main`, which deploys it.
+- Reading needs the owner's session. Proposing, merging and closing also need a fresh sound-key signature (the admin unlock), good for 15 minutes on that session only. Files under `.github/` can't be changed from the panel. Code: `lib/source.ts`, tests: `tests/source.test.ts`.
 
 ## Develop
 

@@ -1,5 +1,6 @@
 // Finux browser app. All sound-key cryptography runs here, on the device.
 import { createSoundKey, openSoundKey, challengeMessage, sign, b64, SoundKeyError, type Identity } from "../../lib/fotr.ts";
+import { isPortalHost } from "../../lib/portal.ts";
 
 type ProviderId = "openai" | "anthropic" | "xai" | "gemini" | "meta";
 const PROVIDERS: { id: ProviderId; label: string; color: string }[] = [
@@ -1030,10 +1031,10 @@ function settingsModal() {
         input.value = "";
         modelCache[p.id] = r.models.sort();
         toast(`${p.label} key works. ${r.models.length} models found.`);
-        me = await api<Me>("/api/me"); settingsModal(); workspace();
+        me = await api<Me>("/api/me"); settingsModal(); rerender();
       } catch (e: any) { toast(e.message, true); } finally { save.disabled = false; }
     };
-    del.onclick = async () => { await api(`/api/keys/${p.id}`, { method: "DELETE" }); delete modelCache[p.id]; me = await api<Me>("/api/me"); settingsModal(); workspace(); };
+    del.onclick = async () => { await api(`/api/keys/${p.id}`, { method: "DELETE" }); delete modelCache[p.id]; me = await api<Me>("/api/me"); settingsModal(); rerender(); };
     const [where, url] = KEY_PAGES[p.id];
     const get = h("a", { href: url, target: "_blank", rel: "noopener", className: "small" }, `Get a ${p.label} key at ${where} ↗`);
     return h("div", { className: "prov", style: `--c:${p.color};margin-bottom:10px` }, h("header", {}, p.label, has ? h("small", { className: "ok" }, "saved") : null), input, h("div", { className: "row", style: "margin-top:8px;align-items:center;flex-wrap:wrap" }, save, del, get));
@@ -1196,9 +1197,268 @@ async function adminModal() {
     if (btn instanceof HTMLButtonElement) btn.onclick = async () => { await api(`/api/admin/${active ? "revoke" : "approve"}`, { body: { userId: u.id } }); adminModal(); };
     return h("tr", {}, h("td", {}, u.name, h("div", { className: "mono small muted" }, u.id)), h("td", {}, active ? "member" : u.membership === "revoked" ? "revoked" : "waiting"), h("td", {}, btn));
   });
-  modal(h("h2", {}, "Admin"), invite,
+  const code = h("a", { className: "badge", href: "/admin" }, "Update code →");
+  modal(h("h2", {}, "Admin"), h("div", { className: "row" }, invite, code),
     h("h3", {}, "People"), h("table", {}, ...rows),
     h("h3", {}, "Recent activity"), h("table", {}, ...events.slice(0, 30).map((e) => h("tr", {}, h("td", { className: "small" }, new Date(e.created).toLocaleString()), h("td", {}, e.action), h("td", { className: "mono small" }, e.target ?? "")))));
+}
+
+// ---------- user portal ----------
+// One page for the account: plan, usage, keys, billing, rooms. At /portal on every Finux
+// address, and at / on the portal's own address (lib/portal.ts).
+let appMode: "chat" | "portal" | "admin" = "chat";
+function pickMode(): typeof appMode {
+  const p = location.pathname;
+  if (p === "/admin") return "admin";
+  if (p === "/portal" || (p === "/" && isPortalHost(location.host))) return "portal";
+  return "chat";
+}
+function rerender() { if (appMode === "portal") portalView(); else if (appMode === "admin" && me?.owner) sourceView(); else workspace(); }
+const chatHref = () => (isPortalHost(location.host) ? "/chat" : "/");
+
+function portalView() {
+  appMode = "portal";
+  chrome(false);
+  const m = me!;
+  const limit = m.plan.asksPerHour;
+  const used = m.usage.asksLastHour;
+  const pct = limit ? Math.min(100, Math.round((used / limit) * 100)) : 0;
+  const sub = m.subscription;
+  const btn = (label: string, fn: () => void, cls = "") => { const b = h("button", { type: "button", className: cls }, label); b.onclick = fn; return b; };
+  const keyRow = PROVIDERS.map((p) => h("span", { className: "chip" }, h("span", { className: "nm" }, p.label), m.keys.includes(p.id) ? h("span", { className: "ok" }, "✓") : h("span", { className: "muted" }, "–")));
+  $("view").replaceChildren(h("section", { className: "portal" },
+    h("h1", {}, `Hi, ${m.user.name}`),
+    h("p", { className: "muted" }, "Your Finux account in one place."),
+    h("div", { className: "portal-grid" },
+      h("div", { className: "card" },
+        h("h3", {}, "Account"),
+        h("label", {}, "Account ID"), h("div", { className: "row" }, h("span", { className: "mono" }, m.user.id), copyBtn(m.user.id)),
+        h("p", { className: "small muted" }, "Your sound key and passphrase are the only way in. Keep the file somewhere safe."),
+      ),
+      h("div", { className: "card" },
+        h("h3", {}, "Plan"),
+        h("p", {}, m.owner ? "Owner · no limits" : m.plan.label, sub && !m.owner && sub.status !== "canceled" ? h("span", { className: "small muted" }, ` · renews or ends ${new Date(sub.current_period_end).toLocaleDateString()}`) : null),
+        btn(m.owner || m.plan.id === "pro" ? "Plans and billing" : "Upgrade to Pro", planModal, m.owner || m.plan.id === "pro" ? "" : "primary"),
+      ),
+      h("div", { className: "card" },
+        h("h3", {}, "Usage"),
+        limit ? h("p", {}, `${used} of ${limit} questions this hour`) : h("p", {}, `${used} questions this hour, no limit`),
+        limit ? h("div", { className: "meter" }, h("i", { style: `width:${pct}%` })) : null,
+        m.usage.sponsoredLimitCents ? h("p", { className: "small muted" }, `Included usage: ${money(m.usage.sponsoredSpentCents)} of ${money(m.usage.sponsoredLimitCents)} this month`) : null,
+      ),
+      h("div", { className: "card" },
+        h("h3", {}, "API keys"),
+        h("div", { className: "chips-row" }, ...keyRow),
+        h("div", { className: "row portal-actions" }, btn("Manage keys and connectors", settingsModal)),
+      ),
+    ),
+    h("div", { className: "row portal-actions" },
+      h("a", { className: "badge", href: chatHref() }, "Open Finux chat →"),
+      btn("Team rooms", roomsModal),
+      m.owner ? btn("People and invites", adminModal) : null,
+      m.owner ? h("a", { className: "badge", href: "/admin" }, "Update code →") : null,
+      btn("Sign out", signOut, "quiet"),
+    ),
+  ));
+}
+
+// ---------- owner source panel ----------
+// Edits become a pull request on GitHub; FAM tests it; merging it deploys it.
+// Writes need a fresh sound-key unlock, good for 15 minutes.
+interface SrcFile { path: string; size: number; sha: string; editable: boolean }
+interface Staged { path: string; content?: string; delete?: boolean; baseSha: string | null }
+const src = { files: [] as SrcFile[], staged: new Map<string, Staged>(), open: null as null | { path: string; sha: string | null; content: string }, filter: "" };
+
+async function unlockAdmin(): Promise<boolean> {
+  return new Promise((resolve) => {
+    const file = h("input", { type: "file", accept: ".wav,audio/wav,audio/x-wav,audio/wave", required: true });
+    const pass = h("input", { type: "password", autocomplete: "current-password", required: true });
+    const go = h("button", { className: "primary", type: "submit" }, "Unlock for 15 minutes");
+    const form = h("form", {}, h("label", {}, "Your sound key (.wav)"), file, h("label", {}, "Passphrase"), pass, h("div", { className: "row portal-actions" }, go));
+    let done = false;
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      if (!file.files?.[0]) return;
+      go.disabled = true;
+      try {
+        const id = await openSoundKey(await file.files[0].arrayBuffer(), pass.value);
+        pass.value = "";
+        if (id.userId !== me!.user.id) throw new Error("That's a different sound key from the one signed in.");
+        const ch = await api<{ challengeId: string; nonce: string }>("/api/auth/challenge", { body: { purpose: "admin" } });
+        await api("/api/admin/unlock", { body: { challengeId: ch.challengeId, signature: await sign(id.signingKey, challengeMessage("admin", ch.challengeId, ch.nonce, location.host)) } });
+        done = true; closeModal(); toast("Unlocked for 15 minutes."); resolve(true);
+      } catch (err: any) { toast(err?.message ?? "Couldn't unlock.", true); go.disabled = false; }
+    };
+    modal(h("h2", {}, "Unlock code changes"),
+      h("p", {}, "Changing Finux's code needs your sound key again, even though you're signed in."),
+      form);
+    ($("modal") as HTMLDialogElement).addEventListener("close", () => { if (!done) resolve(false); }, { once: true });
+  });
+}
+/** Run a write; if the unlock lapsed, ask for the sound key and try once more. */
+async function adminWrite<T>(path: string, payload: unknown): Promise<T> {
+  try { return await api<T>(path, { body: payload }); }
+  catch (e: any) {
+    if (e instanceof ApiError && e.code === "locked" && (await unlockAdmin())) return api<T>(path, { body: payload });
+    throw e;
+  }
+}
+
+function checksBadge(state: string) {
+  const text = { success: "checks passed", failure: "checks failed", pending: "checks running", none: "no checks yet" }[state] ?? state;
+  return h("span", { className: "src-state " + state }, text);
+}
+function runBadge(r: any) {
+  const s = r.status !== "completed" ? "pending" : r.conclusion === "success" ? "success" : "failure";
+  return h("span", { className: "src-state " + s }, r.status !== "completed" ? r.status.replace("_", " ") : r.conclusion);
+}
+
+async function sourceView() {
+  appMode = "admin";
+  chrome(false);
+  if (location.pathname !== "/admin") history.replaceState(null, "", "/admin");
+  const view = $("view");
+  view.replaceChildren(h("section", { className: "src" }, h("p", { className: "muted" }, "Loading your code from GitHub…")));
+  let st: any;
+  try { st = await api("/api/admin/source/status"); } catch (e: any) { view.replaceChildren(h("section", { className: "src" }, h("p", { className: "bad" }, e.message))); return; }
+  const top = h("div", { className: "row src-top" },
+    h("h1", {}, "Update Finux's code"), h("span", { className: "spacer" }),
+    st.unlockedUntil ? h("span", { className: "src-state success" }, `unlocked until ${new Date(st.unlockedUntil).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`) : h("span", { className: "src-state none" }, "locked"),
+    (() => { const b = h("button", { type: "button", className: "quiet" }, st.unlockedUntil ? "Lock" : "Unlock"); b.onclick = async () => { if (st.unlockedUntil) await api("/api/admin/source/lock", { body: {} }); else await unlockAdmin(); sourceView(); }; return b; })(),
+    h("a", { className: "badge", href: isPortalHost(location.host) ? "/" : "/portal" }, "Account"),
+    h("a", { className: "badge", href: chatHref() }, "Chat"),
+  );
+  if (!st.configured) {
+    view.replaceChildren(h("section", { className: "src" }, top, h("div", { className: "card" },
+      h("h3", {}, "Connect GitHub first"),
+      h("p", {}, `The panel needs a GitHub token for ${st.repo}. Add it in Cloudflare as a secret named GITHUB_TOKEN on the frozengpt Worker.`),
+      h("p", { className: "small muted" }, "Make it a fine-grained token for that one repository, with Contents and Pull requests set to read and write, and Checks set to read."))));
+    return;
+  }
+  const live = h("div", { className: "card" },
+    h("h3", {}, "Live now"),
+    h("p", {}, h("a", { href: st.head.url, target: "_blank", rel: "noopener" }, st.head.message || st.head.sha.slice(0, 7)), h("span", { className: "small muted" }, st.head.date ? ` · ${new Date(st.head.date).toLocaleString()}` : "")),
+    st.runs.length ? h("table", {}, ...st.runs.map((r: any) => h("tr", {},
+      h("td", {}, h("a", { href: r.url, target: "_blank", rel: "noopener" }, r.name)), h("td", {}, runBadge(r)),
+      h("td", { className: "small muted" }, `${r.sha.slice(0, 7)} · ${new Date(r.created).toLocaleString()}`)))) : h("p", { className: "small muted" }, "No deploy runs yet."),
+    h("p", { className: "small muted" }, `Every merge into ${st.branch} runs FAM, which tests, builds and deploys the site.`));
+
+  const pulls = h("div", { className: "card" }, h("h3", {}, "Proposed changes"),
+    st.pulls.length ? h("table", {}, ...st.pulls.map((p: any) => {
+      const mergeBtn = h("button", { type: "button", className: "primary tiny", disabled: p.checks !== "success" || p.draft || p.fromFork }, "Merge");
+      mergeBtn.onclick = () => confirmMerge(p);
+      const closeBtn = h("button", { type: "button", className: "quiet tiny", disabled: p.fromFork }, "Close");
+      closeBtn.onclick = async () => { closeBtn.disabled = true; try { await adminWrite("/api/admin/source/close", { number: p.number }); toast(`Closed #${p.number}.`); sourceView(); } catch (e: any) { toast(e.message, true); closeBtn.disabled = false; } };
+      return h("tr", {}, h("td", {}, h("a", { href: p.url, target: "_blank", rel: "noopener" }, `#${p.number} ${p.title}`), p.draft ? h("span", { className: "small muted" }, " · draft") : null),
+        h("td", {}, checksBadge(p.checks)), h("td", { className: "row" }, mergeBtn, closeBtn));
+    })) : h("p", { className: "small muted" }, "Nothing waiting."));
+
+  view.replaceChildren(h("section", { className: "src" }, top, live, pulls, editorCard()));
+  if (!src.files.length) loadTree();
+}
+
+function confirmMerge(p: any) {
+  const go = h("button", { className: "primary" }, `Merge #${p.number}`);
+  go.onclick = async () => {
+    go.disabled = true;
+    try { await adminWrite("/api/admin/source/merge", { number: p.number, headSha: p.headSha }); closeModal(); toast(`Merged #${p.number}. FAM is deploying it now.`); src.files = []; sourceView(); }
+    catch (e: any) { toast(e.message, true); go.disabled = false; }
+  };
+  modal(h("h2", {}, `Put #${p.number} live?`), h("p", {}, p.title),
+    h("p", {}, "Merging puts this change on frozengpt.finux.tech in a few minutes, for everyone. You can undo it later by proposing a change that reverts it."),
+    h("div", { className: "row portal-actions" }, go));
+}
+
+async function loadTree() {
+  try { src.files = (await api<{ files: SrcFile[] }>("/api/admin/source/tree")).files; renderFileList(); }
+  catch (e: any) { toast(e.message, true); }
+}
+function renderFileList() {
+  const box = document.querySelector<HTMLElement>(".src-files");
+  if (!box) return;
+  const q = src.filter.toLowerCase();
+  const list = src.files.filter((f) => !q || f.path.toLowerCase().includes(q)).slice(0, 300);
+  box.replaceChildren(...list.map((f) => {
+    const b = h("button", { type: "button", className: (src.open?.path === f.path ? "on " : "") + (src.staged.has(f.path) ? "staged" : ""), disabled: !f.editable, title: f.editable ? f.path : "Edited on GitHub only" }, f.path);
+    b.onclick = () => openSource(f.path);
+    return b;
+  }));
+}
+async function openSource(path: string) {
+  const staged = src.staged.get(path);
+  try {
+    if (staged && !staged.delete) src.open = { path, sha: staged.baseSha, content: staged.content ?? "" };
+    else { const f = await api<{ path: string; sha: string; content: string }>(`/api/admin/source/file?path=${encodeURIComponent(path)}`); src.open = { path: f.path, sha: f.sha, content: f.content }; }
+    renderEditor(); renderFileList();
+  } catch (e: any) { toast(e.message, true); }
+}
+
+function editorCard(): HTMLElement {
+  const filter = h("input", { type: "search", placeholder: "Find a file, like src/app.ts", value: src.filter });
+  filter.oninput = () => { src.filter = filter.value; renderFileList(); };
+  const add = h("button", { type: "button" }, "New file");
+  add.onclick = () => {
+    const path = h("input", { type: "text", placeholder: "lib/new-file.ts" });
+    const ok = h("button", { className: "primary" }, "Create");
+    ok.onclick = () => {
+      const p = path.value.trim().replace(/^\/+/, "");
+      if (!p || p.split("/").includes("..") || p.startsWith(".github/")) return toast("Pick a path inside the repo, outside .github.", true);
+      if (src.files.some((f) => f.path === p)) return toast("That file already exists. Open it from the list.", true);
+      src.open = { path: p, sha: null, content: "" }; closeModal(); renderEditor();
+    };
+    modal(h("h2", {}, "New file"), h("label", {}, "Path"), path, h("div", { className: "row portal-actions" }, ok));
+  };
+  return h("div", { className: "card" }, h("h3", {}, "Edit files"),
+    h("div", { className: "src-grid" },
+      h("div", {}, h("div", { className: "row" }, filter, add), h("div", { className: "src-files" }, h("p", { className: "small muted" }, "Loading files…"))),
+      h("div", { className: "src-editor" }, h("p", { className: "muted" }, "Pick a file to edit."))),
+    h("div", { className: "src-staged" }));
+}
+
+function renderEditor() {
+  const box = document.querySelector<HTMLElement>(".src-editor");
+  if (!box || !src.open) return;
+  const o = src.open;
+  const area = h("textarea", { className: "code-edit", spellcheck: false, autocapitalize: "off", autocomplete: "off", wrap: "off" });
+  area.value = o.content;
+  area.onkeydown = (e: KeyboardEvent) => {
+    if (e.key === "Tab" && !e.shiftKey) { e.preventDefault(); const s = area.selectionStart; area.setRangeText("  ", s, area.selectionEnd, "end"); }
+  };
+  const keep = h("button", { type: "button", className: "primary" }, "Keep this edit");
+  keep.onclick = () => {
+    src.staged.set(o.path, { path: o.path, content: area.value, baseSha: o.sha });
+    o.content = area.value; renderStaged(); renderFileList(); toast(`${o.path} added to your change.`);
+  };
+  const del = h("button", { type: "button", className: "danger", disabled: !o.sha }, "Delete file");
+  del.onclick = () => { if (!o.sha) return; src.staged.set(o.path, { path: o.path, delete: true, baseSha: o.sha }); src.open = null; box.replaceChildren(h("p", { className: "muted" }, "Pick a file to edit.")); renderStaged(); renderFileList(); };
+  box.replaceChildren(h("div", { className: "row" }, h("span", { className: "mono" }, o.path), o.sha ? null : h("span", { className: "small muted" }, "new file")), area, h("div", { className: "row portal-actions" }, keep, del));
+}
+
+function renderStaged() {
+  const box = document.querySelector<HTMLElement>(".src-staged");
+  if (!box) return;
+  if (!src.staged.size) { box.replaceChildren(); return; }
+  const title = h("input", { type: "text", maxLength: 120, placeholder: "What does this change do?" });
+  const send = h("button", { type: "button", className: "primary" }, "Propose change");
+  send.onclick = async () => {
+    if (!title.value.trim()) return toast("Say what the change does.", true);
+    send.disabled = true;
+    try {
+      const r = await adminWrite<{ number: number; url: string }>("/api/admin/source/propose", { title: title.value.trim(), changes: [...src.staged.values()] });
+      src.staged.clear(); src.open = null; src.files = [];
+      toast(`Opened #${r.number}. FAM is testing it; merge it here once checks pass.`);
+      sourceView();
+    } catch (e: any) { toast(e.message, true); send.disabled = false; }
+  };
+  box.replaceChildren(h("h3", { className: "sub" }, `Your change (${src.staged.size} file${src.staged.size > 1 ? "s" : ""})`),
+    ...[...src.staged.values()].map((s) => {
+      const x = h("button", { type: "button", className: "quiet tiny" }, "Remove");
+      x.onclick = () => { src.staged.delete(s.path); renderStaged(); renderFileList(); };
+      return h("div", { className: "row" }, h("span", { className: "mono" }, s.path), h("span", { className: "small muted" }, s.delete ? "delete" : s.baseSha ? "edit" : "new"), x);
+    }),
+    h("label", {}, "Title"), title,
+    h("p", { className: "small muted" }, "This opens a pull request on GitHub. Nothing goes live until you merge it."),
+    h("div", { className: "row portal-actions" }, send));
 }
 
 // ---------- boot ----------
@@ -1241,6 +1501,9 @@ async function boot() {
     await api("/api/invites/redeem", { body: { token: inviteFromHash() } }).then(() => toast("Invite accepted.")).catch((e) => toast(e.message, true));
     history.replaceState(null, "", location.pathname + location.search);
   }
+  appMode = pickMode();
+  if (appMode === "portal") return portalView();
+  if (appMode === "admin") { if (me.owner) return sourceView(); appMode = "chat"; history.replaceState(null, "", "/"); }
   room = newChatId();
   workspace();
   connectModal();
