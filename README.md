@@ -75,7 +75,8 @@ npm run build   # dist/worker.js
 ## Use FrozenGPT inside ChatGPT (or Claude)
 
 FrozenGPT is also a remote MCP server at `https://frozengpt.finux.tech/mcp` with OAuth 2.1 sign-in
-(dynamic client registration, PKCE S256). In ChatGPT: Settings → Apps & Connectors → Advanced → Developer mode,
-then Create app with that URL and OAuth. ChatGPT opens FrozenGPT, you sign in with your sound key and tap Allow.
+(dynamic client registration, PKCE S256). In ChatGPT on the web: chatgpt.com/plugins → + → Add custom MCP server,
+enter that URL, choose OAuth, then Create as a plugin. ChatGPT opens FrozenGPT; sign in with your sound key and tap Allow.
+Then type @ in a ChatGPT chat and pick FrozenGPT.
 Tools: `ask_frozengpt` (asks your own AIs with your own keys; `ai` = auto, team, claude, gpt, grok, gemini, muse)
 and `recent_frozengpt_answers`. Tokens are HMAC-signed with FINUX_VAULT (1 h access, 30 day refresh); no new tables.
