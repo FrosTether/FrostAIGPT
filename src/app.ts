@@ -1,5 +1,5 @@
 import { govern } from "../lib/governor.ts";
-import { fit as waivFit, parse as waivParse } from "./client/waiv-fit.mjs";
+import { fit as waivFit, parse as waivParse, validate as waivValidate, key as waivKey } from "./client/waiv-fit.mjs";
 // Finux request handling.
 // Sign-in is by fOTR sound key: the browser signs a one-time server challenge
 // with the key unlocked from the user's WAV + passphrase. The server keeps
@@ -238,12 +238,15 @@ async function waivModel(db: D1Like) {
 }
 /** FrostWAIV's answer, saved like any other. No lesson means no answer, unless the team asked to see it. */
 async function runWaiv(db: D1Like, user: User, room: string, requestId: string, prompt: string, showMiss: boolean, now: number) {
+  // The member's own lessons answer first, then the shared FrostWAIV the owner approved.
+  const own = await db.prepare(`SELECT lessons, count FROM waiv_user_lessons WHERE user_id=?`).bind(user.id).first<{ lessons: string; count: number }>();
+  const mineHit = own ? waivFit(JSON.parse(own.lessons)).predict(prompt) : null;
   const m = await waivModel(db);
-  if (!m) return showMiss ? { provider: WAIV.id, model: "no-lessons", ok: false as const, code: "no_lessons", message: "FrostWAIV has no lessons yet. The site owner can add a lesson pack in Admin." } : null;
-  const hit = m.model.predict(prompt);
+  if (!m && !own) return showMiss ? { provider: WAIV.id, model: "no-lessons", ok: false as const, code: "no_lessons", message: "FrostWAIV has no lessons yet. Teach it in My FrostWAIV lessons." } : null;
+  const hit = mineHit ?? m?.model.predict(prompt) ?? null;
   if (!hit && !showMiss) return null;
   const text = hit ? hit.row.a : "I don't have a lesson for that yet.";
-  const model = `lessons-${m.count}`;
+  const model = mineHit ? `my-lessons-${own!.count}` : `lessons-${m?.count ?? 0}`;
   await db.prepare(`INSERT OR IGNORE INTO posts (owner, repo, room, author, body, sent, request_id, kind, provider, model) VALUES (?, NULL, ?, ?, ?, ?, ?, 'answer', ?, ?)`)
     .bind(user.id, room, WAIV.label, text, now, requestId, WAIV.id, model).run();
   const saved = await db.prepare(`SELECT id, body FROM posts WHERE owner=? AND room=? AND request_id=? AND kind='answer' AND author=?`)
@@ -1246,7 +1249,46 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
 
     if (req.method === "GET" && path === "/api/waiv") {
       const r = await db.prepare(`SELECT count, updated FROM waiv_pack WHERE id=1`).bind().first<{ count: number; updated: number }>();
-      return json(200, { lessons: r?.count ?? 0, updated: r?.updated ?? null });
+      const mine = await db.prepare(`SELECT count FROM waiv_user_lessons WHERE user_id=?`).bind(user.id).first<{ count: number }>();
+      return json(200, { lessons: (r?.count ?? 0) + (mine?.count ?? 0), shared: r?.count ?? 0, mine: mine?.count ?? 0, updated: r?.updated ?? null });
+    }
+    // The trainer, open to every member. Their own lessons stay private to them.
+    if (path === "/api/waiv/mine") {
+      if (req.method === "GET") {
+        const r = await db.prepare(`SELECT lessons FROM waiv_user_lessons WHERE user_id=?`).bind(user.id).first<{ lessons: string }>();
+        return json(200, { lessons: r ? JSON.parse(r.lessons) : [] });
+      }
+      if (req.method === "POST") {
+        // Either a whole lesson file to replace them, or one lesson to add or change.
+        const b = await body<{ text: string; q: string; a: string; remove: string }>(req, WAIV_MAX_TEXT + 1000);
+        const cur = await db.prepare(`SELECT lessons FROM waiv_user_lessons WHERE user_id=?`).bind(user.id).first<{ lessons: string }>();
+        let lessons: { q: string; a: string }[] = cur ? JSON.parse(cur.lessons) : [];
+        try {
+          if (typeof b.text === "string") {
+            if (b.text.length > WAIV_MAX_TEXT) return err(400, "Choose a lesson file up to 900 KB.");
+            lessons = waivParse(b.text);
+          } else if (typeof b.remove === "string") {
+            lessons = lessons.filter((l) => waivKey(l.q) !== waivKey(b.remove!));
+          } else {
+            lessons = waivValidate([...lessons.filter((l) => waivKey(l.q) !== waivKey(String(b.q ?? ""))), { q: b.q, a: b.a }]);
+          }
+        } catch (e: any) { return err(400, String(e?.message ?? "That lesson can't be saved.")); }
+        if (!lessons.length) await db.prepare(`DELETE FROM waiv_user_lessons WHERE user_id=?`).bind(user.id).run();
+        else await db.prepare(`INSERT INTO waiv_user_lessons (user_id, lessons, count, updated) VALUES (?, ?, ?, ?)
+          ON CONFLICT(user_id) DO UPDATE SET lessons=excluded.lessons, count=excluded.count, updated=excluded.updated`)
+          .bind(user.id, JSON.stringify(lessons), lessons.length, now).run();
+        return json(200, { ok: true, lessons: lessons.length });
+      }
+    }
+    if (req.method === "POST" && path === "/api/waiv/suggest") {
+      // A lesson for the shared FrostWAIV. It waits for the owner, so nobody else can change it.
+      const b = await body<{ q: string; a: string }>(req);
+      let one;
+      try { [one] = waivValidate([{ q: b.q, a: b.a }]); } catch (e: any) { return err(400, String(e?.message ?? "That lesson can't be sent.")); }
+      const waiting = await db.prepare(`SELECT COUNT(*) AS n FROM waiv_suggestions WHERE user_id=? AND status='waiting'`).bind(user.id).first<{ n: number }>();
+      if ((waiting?.n ?? 0) >= 50) return err(429, "You have 50 lessons waiting for approval. Try again once some are reviewed.");
+      await db.prepare(`INSERT INTO waiv_suggestions (user_id, q, a, created) VALUES (?, ?, ?, ?)`).bind(user.id, one.q, one.a, now).run();
+      return json(200, { ok: true });
     }
 
     // ----- private chats (like a chat app's history list) -----
@@ -1380,6 +1422,29 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
           ]);
         }
         await audit(db, user.id, path.endsWith("approve") ? "member.approve" : "member.revoke", id, null, now);
+        return json(200, { ok: true });
+      }
+      if (req.method === "GET" && path === "/api/admin/waiv/suggestions") {
+        const r = await db.prepare(`SELECT s.id, s.q, s.a, s.created, u.name FROM waiv_suggestions s LEFT JOIN users u ON u.id = s.user_id WHERE s.status='waiting' ORDER BY s.id LIMIT 100`).bind().all<any>();
+        return json(200, { suggestions: r.results ?? [] });
+      }
+      if (req.method === "POST" && path === "/api/admin/waiv/review") {
+        // Approve adds the lesson to the shared FrostWAIV; reject just closes it.
+        const { id, approve } = await body<{ id: number; approve: boolean }>(req);
+        const s0 = await db.prepare(`SELECT q, a FROM waiv_suggestions WHERE id=? AND status='waiting'`).bind(Number(id)).first<{ q: string; a: string }>();
+        if (!s0) return err(404, "That lesson isn't waiting any more.");
+        if (approve) {
+          const cur = await db.prepare(`SELECT lessons FROM waiv_pack WHERE id=1`).bind().first<{ lessons: string }>();
+          let lessons;
+          try { lessons = waivValidate([...(cur ? JSON.parse(cur.lessons) : []).filter((l: any) => waivKey(l.q) !== waivKey(s0.q)), s0]); }
+          catch (e: any) { return err(400, String(e?.message ?? "That lesson can't be added.")); }
+          const stored = JSON.stringify(lessons);
+          await db.prepare(`INSERT INTO waiv_pack (id, lessons, count, hash, updated, updated_by) VALUES (1, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET lessons=excluded.lessons, count=excluded.count, hash=excluded.hash, updated=excluded.updated, updated_by=excluded.updated_by`)
+            .bind(stored, lessons.length, await sha256Hex(stored), now, user.id).run();
+        }
+        await db.prepare(`UPDATE waiv_suggestions SET status=? WHERE id=?`).bind(approve ? "approved" : "rejected", Number(id)).run();
+        await audit(db, user.id, approve ? "waiv.approve" : "waiv.reject", String(id), null, now);
         return json(200, { ok: true });
       }
       if (req.method === "POST" && path === "/api/admin/waiv") {

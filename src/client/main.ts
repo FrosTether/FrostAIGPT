@@ -863,6 +863,7 @@ const SUGGESTIONS = ["Review this code for bugs", "Explain this error", "Write a
 const FLAKE = '<svg class="flake" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M4.9 6l14.2 12M19.1 6L4.9 18M12 2l-2 2m2-2l2 2M12 22l-2-2m2 2l2-2M4.9 6l.4 2.7M4.9 6l2.7-.4M19.1 18l-.4-2.7m.4 2.7l-2.7.4M19.1 6l-2.7-.4m2.7.4l-.4 2.7M4.9 18l2.7.4M4.9 18l.4-2.7"/></svg>';
 
 function workspace() {
+  companionButton();
   // Frost.It Pro: Pro subscribers (and the owner) see it in the name, with image making unlocked.
   if (FROSTIT && me) for (const el of document.querySelectorAll(".logo")) el.innerHTML = me.owner || me.plan.id === "pro" ? 'Frost<b>.It</b> <small class="pro-tag">Pro</small>' : "Frost<b>.It</b>";
   const draft = $<HTMLTextAreaElement>("prompt");
@@ -1515,7 +1516,17 @@ async function invitesModal(roomId?: string, roomName?: string) {
 }
 
 async function adminModal() {
-  const [{ users }, { events }] = await Promise.all([api<{ users: any[] }>("/api/admin/users"), api<{ events: any[] }>("/api/admin/audit")]);
+  const [{ users }, { events }, { suggestions }] = await Promise.all([api<{ users: any[] }>("/api/admin/users"), api<{ events: any[] }>("/api/admin/audit"),
+    api<{ suggestions: { id: number; q: string; a: string; name: string | null }[] }>("/api/admin/waiv/suggestions").catch(() => ({ suggestions: [] }))]);
+  // Lessons members suggested for the shared FrostWAIV. Only the ones you approve go in.
+  const review = (id: number, approve: boolean) => async () => {
+    try { await api("/api/admin/waiv/review", { body: { id, approve } }); if (approve) waivLessons += 1; adminModal(); } catch (e: any) { toast(e.message, true); }
+  };
+  const waiting = suggestions.map((x) => {
+    const yes = h("button", { className: "primary" }, "Approve"); yes.onclick = review(x.id, true);
+    const no = h("button", {}, "Reject"); no.onclick = review(x.id, false);
+    return h("div", { className: "invite-row" }, h("div", {}, h("strong", {}, x.q), h("div", { className: "small" }, x.a), h("div", { className: "small muted" }, `From ${x.name ?? "a member"}`)), h("div", { className: "row" }, yes, no));
+  });
   const invite = h("button", { className: "primary" }, "Invites");
   invite.onclick = () => invitesModal();
   const rows = users.map((u) => {
@@ -1541,6 +1552,7 @@ async function adminModal() {
     } catch (e: any) { toast(e.message, true); }
   };
   modal(h("h2", {}, "Admin"), h("div", { className: "row" }, invite, lessons, lessonFile, code),
+    ...(waiting.length ? [h("h3", {}, `Lessons waiting for you (${waiting.length})`), ...waiting] : []),
     h("h3", {}, "People"), h("table", {}, ...rows),
     h("h3", {}, "Recent activity"), h("table", {}, ...events.slice(0, 30).map((e) => h("tr", {}, h("td", { className: "small" }, new Date(e.created).toLocaleString()), h("td", {}, e.action), h("td", { className: "mono small" }, e.target ?? "")))));
 }
@@ -2032,4 +2044,53 @@ async function chainModal() {
       ...c.blocks.map((b) => h("tr", {}, h("td", { className: "mono" }, `#${b.height}`), h("td", { className: "small" }, when(b.time)), h("td", { className: "mono small", title: b.miner }, short(b.miner)), h("td", {}, b.payout)))),
     h("p", { className: "small muted" }, "From the Frost.it chain explorer. A new block comes about every 5 minutes."),
   );
+}
+
+// ---------- Frost.It, the companion on every page ----------
+/** The FrostWAIV trainer, open to every member: their own private lessons, and suggestions for the shared one. */
+async function trainerModal() {
+  let lessons: { q: string; a: string }[] = [];
+  try { lessons = (await api<{ lessons: { q: string; a: string }[] }>("/api/waiv/mine")).lessons; } catch (e: any) { return toast(e.message, true); }
+  const q = h("input", { type: "text", placeholder: "When someone asks…", maxLength: 480, "aria-label": "Question" });
+  const a = h("textarea", { placeholder: "Frost.It answers…", maxLength: 4000, rows: 3, "aria-label": "Answer" });
+  const share = h("input", { type: "checkbox" });
+  const save = h("button", { className: "primary" }, "Teach it");
+  save.onclick = async () => {
+    try {
+      await api("/api/waiv/mine", { body: { q: q.value, a: a.value } });
+      if (share.checked) await api("/api/waiv/suggest", { body: { q: q.value, a: a.value } });
+      toast(share.checked ? "Saved, and sent to the owner to add for everyone." : "Saved. Frost.It answers you with it now.");
+      await loadWaiv(); trainerModal();
+    } catch (e: any) { toast(e.message, true); }
+  };
+  const file = h("input", { type: "file", hidden: true });
+  const upload = h("button", {}, "Load a lesson file");
+  upload.onclick = () => file.click();
+  file.onchange = async () => {
+    const f = file.files?.[0]; if (!f) return;
+    if (lessons.length && !confirm(`Replace your ${lessons.length} lessons with this file?`)) return;
+    try { const r = await api<{ lessons: number }>("/api/waiv/mine", { body: { text: await f.text() } }); toast(`Frost.It now has ${r.lessons} of your lessons.`); await loadWaiv(); trainerModal(); }
+    catch (e: any) { toast(e.message, true); }
+  };
+  const rows = lessons.slice().reverse().map((l) => {
+    const del = h("button", { className: "tiny", "aria-label": `Remove the lesson "${l.q}"` }, "✕");
+    del.onclick = async () => { try { await api("/api/waiv/mine", { body: { remove: l.q } }); await loadWaiv(); trainerModal(); } catch (e: any) { toast(e.message, true); } };
+    return h("div", { className: "invite-row" }, h("div", {}, h("strong", {}, l.q), h("div", { className: "small" }, l.a)), del);
+  });
+  modal(h("h2", {}, "Teach Frost.It"),
+    h("p", { className: "small muted" }, "Your lessons are private to you, and Frost.It answers you from them first. Tick the box to suggest one for everyone; the owner approves it before it's added."),
+    q, a, h("label", { className: "check" }, share, h("span", {}, "Suggest this for everyone's Frost.It")), h("div", { className: "row" }, save, upload, file),
+    h("h3", {}, lessons.length ? `Your lessons (${lessons.length})` : "No lessons yet"), ...rows);
+}
+
+/** Frost.It's button on every page: talk to it, teach it, or have it make an image. */
+function companionButton() {
+  if (document.getElementById("frostit-fab")) return;
+  const b = h("button", { id: "frostit-fab", className: "frostit-fab", "aria-label": "Frost.It" }, "❄");
+  b.onclick = () => {
+    const talk = h("button", { className: "primary" }, "Talk to Frost.It"); talk.onclick = () => { closeModal(); voiceConference(); };
+    const teach = h("button", {}, "Teach Frost.It"); teach.onclick = () => { closeModal(); trainerModal(); };
+    modal(h("h2", {}, "Frost.It"), h("p", { className: "small muted" }, "Your companion across LibreTY. It picks the best AI for each question and learns from your lessons."), h("div", { className: "row" }, talk, teach));
+  };
+  document.body.append(b);
 }

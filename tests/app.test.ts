@@ -930,3 +930,27 @@ test("invites carry the name of who they're for, shown in the invite list", asyn
   const list = (await s.ob.req("/api/invites")).json.invites;
   assert.deepEqual(list.map((i: any) => i.label).sort(), ["", "Track's End crew b"]);
 });
+
+test("FrostWAIV trainer for everyone: private lessons answer their owner, suggestions wait for the site owner", async () => {
+  const s = await setup();
+  const alice = await member(s, 2, "Alice");
+  const bob = await member(s, 3, "Bob");
+  assert.equal((await alice.req("/api/waiv/mine", { body: { q: "What's my dog's name?", a: "Your dog is Biscuit." } })).json.lessons, 1);
+  assert.equal((await alice.req("/api/waiv/mine", { body: { q: "", a: "x" } })).status, 400);
+  assert.equal((await alice.req("/api/waiv")).json.mine, 1);
+  // Alice's lesson answers Alice, and nobody else.
+  const ask = (who: any, prompt: string) => who.req("/api/ask", { body: { room: "private", prompt, requestId: uuid(), providers: [], waiv: true, mode: "team" } });
+  assert.equal((await ask(alice, "what's my dog's name")).json.results[0].text, "Your dog is Biscuit.");
+  assert.equal((await ask(bob, "what's my dog's name")).json.results[0].ok, false);
+  // A suggestion goes in only when the owner approves it.
+  assert.equal((await bob.req("/api/waiv/suggest", { body: { q: "What is Finux?", a: "Jacob's open source ecosystem." } })).status, 200);
+  assert.equal((await bob.req("/api/admin/waiv/suggestions")).status, 403);
+  const list = (await s.ob.req("/api/admin/waiv/suggestions")).json.suggestions;
+  assert.deepEqual(list.map((x: any) => [x.q, x.name]), [["What is Finux?", "Bob"]]);
+  assert.equal((await ask(alice, "what is finux")).json.results[0].text, "I don't have a lesson for that yet.");
+  await s.ob.req("/api/admin/waiv/review", { body: { id: list[0].id, approve: true } });
+  assert.equal((await ask(alice, "what is finux")).json.results[0].text, "Jacob's open source ecosystem.");
+  assert.equal((await s.ob.req("/api/admin/waiv/review", { body: { id: list[0].id, approve: true } })).status, 404);
+  // Removing a lesson.
+  assert.equal((await alice.req("/api/waiv/mine", { body: { remove: "What's my dog's name?" } })).json.lessons, 0);
+});

@@ -5,3 +5,4 @@ export function fit(rows: Pair[]): {
 export const MAX: number
 export function parse(data: string): Pair[]
 export function validate(rows: unknown): Pair[]
+export function key(s: string): string
