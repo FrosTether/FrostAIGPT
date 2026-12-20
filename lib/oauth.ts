@@ -9,7 +9,7 @@ const unb64u = (s: string) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(
 
 export const SCOPE = "frozengpt";
 export const CODE_MS = 120_000;
-export const ACCESS_MS = 3_600_000;
+export const ACCESS_MS = 300_000; // 300 s: a leaked access token dies in 5 minutes; clients renew with the refresh token (Jacob, Dec 20)
 export const REFRESH_MS = 30 * 86_400_000;
 export const REQUEST_MS = 15 * 60_000;
 
