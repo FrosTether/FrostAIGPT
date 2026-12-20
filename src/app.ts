@@ -9,6 +9,7 @@ import { PLANS, resolvePlan, checkAsk, checkFeature, ownerIds, type Plan, type P
 import { chooseKey, claim, settle, priceOf, costCents, monthStart, ENV_KEY, type D1Like } from "../lib/billing.ts";
 import { ADAPTERS, ask, listModels, explainFailure, type Turn, type Img } from "../lib/providers.ts";
 import { seal, open } from "../lib/vault.ts";
+import { QOINME_HTML } from "../lib/qoinme.ts";
 import { connectorName, connectorUrl, CONNECTOR_PREFIX, MAX_CONNECTORS, MCP_PROVIDERS, PRESETS, type Connector } from "../lib/connectors.ts";
 import { siteAccess, roomAccess, redeemInvite, sha256Hex } from "../lib/access.ts";
 import { handleBilling, enabledProcessors, type PayEnv } from "../lib/payments.ts";
@@ -157,9 +158,9 @@ async function userConnectors(db: D1Like, env: Env, userId: string): Promise<Con
   return out;
 }
 
-function walletUrl(env: Env): string | null {
+function walletUrl(env: Env): string {
   const u = typeof env.FROST_WALLET_URL === "string" ? env.FROST_WALLET_URL.trim() : "";
-  return /^https:\/\/[^\s]+$/.test(u) ? u : null;
+  return /^https:\/\/[^\s]+$/.test(u) ? u : "/qoinme";
 }
 
 async function userKey(db: D1Like, env: Env, userId: string, provider: ProviderId): Promise<string | null> {
@@ -485,6 +486,15 @@ export async function handle(req: Request, rawEnv: Env, assets: Assets, deps: De
   if (req.method === "GET" && path === "/health") return json(200, { ok: true });
   // Shareable upgrade link: opens the app and, once signed in, the Pro plan.
   if (req.method === "GET" && (path === "/pro" || path === "/upgrade")) return new Response(null, { status: 302, headers: { location: "/?upgrade=1", ...SECURITY_HEADERS } });
+
+  // Qoin.me: the Frost.wav wallet home page (the wallet itself stays on the person's device).
+  if (req.method === "GET" && (path === "/qoinme" || path === "/wallet")) {
+    return new Response(QOINME_HTML, { headers: {
+      "content-type": "text/html; charset=utf-8", "cache-control": "no-cache",
+      "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+      ...SECURITY_HEADERS,
+    } });
+  }
 
   // Installable app (PWA) and the Android app link.
   if (req.method === "GET" && path === "/sw.js" && assets.sw) {

@@ -507,3 +507,11 @@ test("connectors: sealed, token never returned, sent to Claude and GPT as remote
   assert.equal((await ob.req("/api/connectors/stripe", { method: "DELETE" })).status, 200);
   assert.deepEqual((await ob.req("/api/connectors")).json.connectors.map((c: any) => c.name), ["deepwiki"]);
 });
+
+test("Qoin.me wallet page is served and the Frost.wav button points to it by default", async () => {
+  const s = await setup();
+  const page = await s.ob.req("/qoinme");
+  assert.equal(page.status, 200);
+  assert.match(page.res.headers.get("content-security-policy") ?? "", /default-src 'none'/);
+  assert.equal((await s.ob.req("/api/me")).json.wallet, "/qoinme");
+});

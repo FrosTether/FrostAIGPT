@@ -968,7 +968,7 @@ function settingsModal() {
   const wallet = me!.wallet
     ? h("div", { className: "prov wallet", style: "--c:var(--ice);margin-bottom:14px" },
         h("header", {}, "Frost.wav wallet"),
-        h("p", { className: "small muted", style: "margin:4px 0 8px" }, "Your Frost wallet for FrostQoin and Frost services."),
+        h("p", { className: "small muted", style: "margin:4px 0 8px" }, "Your FrostQoin wallet. It stays on your device; Qoin.me shows how to get it, claim your name and run a QoinWeaver."),
         Object.assign(h("button", { type: "button", className: "primary" }, "Open Frost.wav ↗"), { onclick: () => window.open(me!.wallet!, "_blank", "noopener") }))
     : null;
   const conn = h("div", { id: "connectors" }, h("p", { className: "small muted" }, "Loading connectors…"));
