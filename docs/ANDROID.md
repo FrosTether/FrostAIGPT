@@ -74,12 +74,13 @@ Then add these Worker settings (variables) to `frozengpt` in Cloudflare:
 | `ANDROID_PACKAGE` | `tech.finux.frozengpt` |
 | `ANDROID_CERT_SHA256` | the fingerprint(s), comma-separated, like `AB:CD:…` (32 pairs) |
 
-Check that https://frozengpt.finux.tech/.well-known/assetlinks.json now returns your package name. Until it does, the app still works, but Chrome shows an address bar at the top.
+Check that https://libregpt.finux.tech/.well-known/assetlinks.json now returns your package name. Until it does, the app still works, but Chrome shows an address bar at the top.
 
 ## What the web app already does for Android
 
 - **Manifest:** name, standalone display, black theme, 192/512 icons and a maskable icon for adaptive launchers.
 - **Offline shell:** a service worker caches the app's own files so it opens instantly and shows the sign-in page offline. It never caches `/api/`, so conversations, keys and files always come fresh from the server.
 - **Phone-first layout:** safe-area padding, a sticky composer, a collapsible model picker, and paste or attach for screenshots.
+- **Open with (Android app only):** the APK lists LibreTY in Android's Open with menu for sound key .wav files (fills in the sign-in form), .json lesson files, and text, code and .html files (attached to your next question, up to 200,000 characters). An app installed from Chrome can't appear there. Files only reach the app after the site is linked to the APK's signing key (the two Worker settings above).
 - **Share sheet:** once installed (either way above), the app shows up in Android's Share menu. Shared text and links land in the message box, and shared photos or text files are attached to the next question. Shared files stay on the phone until you send them.
 - **Sign-in:** the fOTR sound key `.wav` is picked with Android's file picker, so keep it somewhere the phone can reach, like Drive or Downloads.
