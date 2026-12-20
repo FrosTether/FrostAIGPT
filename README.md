@@ -16,7 +16,7 @@ Losing the WAV or the passphrase means losing the account. The owner can let the
 
 ## Plans (lib/plans.ts)
 
-| | Free | Pro ($12.99/mo) | Owner |
+| | Free | Pro ($13/mo) | Owner |
 |---|---|---|---|
 | Models per question | 2 | 5 | 5 |
 | Own API keys | ✓ | ✓ | ✓ |
@@ -60,7 +60,7 @@ FrozenGPT is an installable web app: it has a manifest, icons, a service worker 
 | `GITHUB_TOKEN` | secret, optional | owner source panel: fine-grained token for this repo only (Contents and Pull requests read/write, Checks read) |
 | `SOURCE_REPO`, `SOURCE_BRANCH` | vars, optional | default `FrosTether/FrostAIGPT` and `main` |
 
-Send `checkout.session.completed`, `checkout.session.async_payment_succeeded` and `customer.subscription.*` events to `POST /api/billing/webhook/stripe`. Use the same Stripe mode for all settings. The Payment Link flow requires a paid USD 12.99 subscription with the account reference and a signed subscription period. Coupons and free trials are unsupported in this flow. Configure the customer portal before collecting payments. Apply migration 0006 before releasing the Worker.
+Send `checkout.session.completed`, `checkout.session.async_payment_succeeded` and `customer.subscription.*` events to `POST /api/billing/webhook/stripe`. Use the same Stripe mode for all settings. The Payment Link flow requires a paid USD subscription at the plan price in `lib/plans.ts` (UBI formula: Light $5, Pro $13 a month) with the account reference and a signed subscription period. Coupons and free trials are unsupported in this flow. Configure the customer portal before collecting payments. Apply migration 0006 before releasing the Worker.
 
 ## User portal and owner admin panel
 
