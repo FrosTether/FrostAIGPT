@@ -53,7 +53,8 @@ public final class MainActivity extends Activity {
             secret=vault.get("secret");code=vault.get("code");
             paired="true".equals(vault.get("paired"))&&secret!=null;
             draft=value(vault.get("draft"));lastAnswer=value(vault.get("answer"));
-            requestId=vault.get("requestId");pendingPrompt=vault.get("pendingPrompt");pendingAi=vault.get("pendingAi");
+            String pending=vault.get("pending");
+            if(pending!=null){JSONObject saved=new JSONObject(pending);requestId=saved.getString("id");pendingPrompt=saved.getString("prompt");pendingAi=saved.getString("ai");}
         }catch(Exception e){storeOk=false;paired=false;}
         home();
     }
@@ -78,12 +79,12 @@ public final class MainActivity extends Activity {
         boolean round=getResources().getConfiguration().isScreenRound();int pad=dp(round?23:14);
         content.setPadding(pad,dp(round?25:14),pad,dp(round?30:14));
         scroll.addView(content,new ScrollView.LayoutParams(-1,-2));setContentView(scroll);
-        add(text("❄   FINUX WRIST",11,CYAN,true),-2,4);add(text(title,22,WHITE,true),-2,5);
+        add(text("❄   COOKAIR",11,CYAN,true),-2,4);add(text(title,22,WHITE,true),-2,5);
         if(!subtitle.isEmpty())add(text(subtitle,12,MUTE,false),-2,13);
         status=text("",12,GOLD,false);add(status,-2,6);
     }
     private void home(){
-        page("Code from your wrist",paired?"Frost.it connected":"Frost.it · offline drafts");
+        page("Code from your wrist",paired?"Frost.it pairing saved":"Frost.it · offline drafts");
         if(!storeOk)status("Secure storage unavailable. Reinstall or clear data before pairing.");
         button("Voice coding prompt",true,this::voice);
         button("Type / edit prompt",false,this::compose);
@@ -139,7 +140,10 @@ public final class MainActivity extends Activity {
     private void choose(String title,String[] values,int selected,Pick pick){
         new AlertDialog.Builder(this).setTitle(title).setSingleChoiceItems(values,selected,(d,i)->{d.dismiss();pick.selected(i);}).setNegativeButton("Cancel",null).show();
     }
-    private void persistPending(){save("requestId",requestId);save("pendingPrompt",pendingPrompt);save("pendingAi",pendingAi);}
+    private void persistPending(){
+        try {save("pending",requestId==null?null:new JSONObject().put("id",requestId).put("prompt",pendingPrompt).put("ai",pendingAi).toString());}
+        catch(Exception e){storeOk=false;status("Could not persist pending request.");}
+    }
     private void clearPending(){requestId=null;pendingPrompt=null;pendingAi=null;persistPending();}
     private void pendingPage(){
         page("Pending request","Only retry the same request ID");
@@ -180,7 +184,7 @@ public final class MainActivity extends Activity {
         });
     }
     private void pairPage(){
-        page(paired?"Frost.it connected":"Pair with Frost.it","No sound key or API key on your watch");
+        page(paired?"Watch pairing saved":"Pair with Frost.it","No sound key or API key on your watch");
         if(paired){
             button("Check connection",true,this::checkPair);
             button("Revoke this watch",false,()->new AlertDialog.Builder(this).setTitle("Revoke this watch?")

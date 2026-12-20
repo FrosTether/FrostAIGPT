@@ -1,4 +1,4 @@
-# Finux Wrist — Frost.it coding companion
+# CookAir — Frost.it coding companion
 
 Native Wear OS source for Pixel Watch (API 30+). Voice or keyboard prompts, project/mode/model selection, encrypted drafts, explicit send approval, recent private Finux answers, and watch grant revocation.
 

@@ -1,4 +1,4 @@
-name: Finux Wrist APK
+name: CookAir APK
 on:
   push:
     branches: ['wear/pixel-watch']
@@ -30,12 +30,12 @@ jobs:
         run: |
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose app/build/outputs/apk/debug/app-debug.apk
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging app/build/outputs/apk/debug/app-debug.apk
-          cp app/build/outputs/apk/debug/app-debug.apk Finux-Wrist-pixel-watch.apk
-          sha256sum Finux-Wrist-pixel-watch.apk > SHA256SUMS.txt
+          cp app/build/outputs/apk/debug/app-debug.apk CookAir-pixel-watch.apk
+          sha256sum CookAir-pixel-watch.apk > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: Finux-Wrist-Pixel-Watch
+          name: CookAir-Pixel-Watch
           path: |
-            Finux-Wrist-pixel-watch.apk
+            CookAir-pixel-watch.apk
             SHA256SUMS.txt
           if-no-files-found: error
