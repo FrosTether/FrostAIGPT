@@ -119,9 +119,9 @@ test("Stripe webhook route rejects bad signatures and applies good ones", async 
 test("BTCPay: USD invoice creation, settled invoice adds 31 days, re-delivery once, unsettled ignored", async () => {
   const { db, raw } = d1();
   const invoices: Record<string, any> = {
-    inv1: { status: "Settled", currency: "USD", amount: "10.00", metadata: { finuxUserId: "alice", finuxPlan: "pro" } },
-    inv2: { status: "Settled", currency: "USD", amount: "10.00", metadata: { finuxUserId: "alice", finuxPlan: "pro" } },
-    inv3: { status: "Processing", currency: "USD", amount: "10.00", metadata: { finuxUserId: "alice", finuxPlan: "pro" } },
+    inv1: { status: "Settled", currency: "USD", amount: "12.99", metadata: { finuxUserId: "alice", finuxPlan: "pro" } },
+    inv2: { status: "Settled", currency: "USD", amount: "12.99", metadata: { finuxUserId: "alice", finuxPlan: "pro" } },
+    inv3: { status: "Processing", currency: "USD", amount: "12.99", metadata: { finuxUserId: "alice", finuxPlan: "pro" } },
     cheap: { status: "Settled", currency: "USD", amount: "0.01", metadata: { finuxUserId: "alice", finuxPlan: "pro" } },
   };
   let created: any;
@@ -132,7 +132,7 @@ test("BTCPay: USD invoice creation, settled invoice adds 31 days, re-delivery on
 
   const c = await handleBilling(new Request("https://x/api/billing/checkout", { method: "POST", body: '{"processor":"btcpay"}' }), ENV, db, "alice", f);
   assert.equal((await c.json()).url, "https://pay.example/i/new");
-  assert.deepEqual([created.amount, created.currency, created.metadata.finuxUserId], ["10.00", "USD", "alice"]);
+  assert.deepEqual([created.amount, created.currency, created.metadata.finuxUserId], ["12.99", "USD", "alice"]);
 
   const hook = async (invoiceId: string, type = "InvoiceSettled") => {
     const body = JSON.stringify({ type, invoiceId, storeId: "store1", deliveryId: `d-${invoiceId}-${Math.random()}`, timestamp: Math.floor(Date.now() / 1000) });
@@ -179,4 +179,42 @@ test("Stripe checkout: an active Pro user can't subscribe twice; a returning cus
   const again = await handleBilling(new Request("https://x/api/billing/checkout", { method: "POST", body: '{"processor":"stripe"}' }), ENV, db, "alice", f);
   assert.equal(again.status, 200);
   assert.equal(new URLSearchParams((seen as any).init.body).get("customer"), "cus_9");
+});
+
+const LINK_ENV: PayEnv = { OWNER_USER_IDS: "jacob", STRIPE_WEBHOOK_SECRET: "whsec_test", STRIPE_PAYMENT_LINK: "https://buy.stripe.com/test_abc", STRIPE_PORTAL_LINK: "https://billing.stripe.com/p/login/xyz" };
+const FK = "fk_" + "a".repeat(40);
+
+test("Payment Link: checkout opens the link tagged with the account; payment turns Pro on; renewals and cancels follow", async () => {
+  const { db, raw } = d1();
+  const c = await handleBilling(new Request("https://x/api/billing/checkout", { method: "POST", body: '{"processor":"stripe"}' }), LINK_ENV, db, FK);
+  assert.equal(c.status, 200);
+  const url = new URL((await c.json()).url);
+  assert.equal(url.hostname, "buy.stripe.com");
+  assert.equal(url.searchParams.get("client_reference_id"), FK);
+  const t = Math.floor(Date.now() / 1000);
+  // The subscription event can arrive before the checkout one: it isn't recorded, so Stripe's retry applies it later.
+  const early = { id: "evs0", type: "customer.subscription.created", created: t, data: { object: { id: "sub_L", customer: "cus_L", status: "active", items: { data: [{ current_period_end: t + 30 * 86400 }] } } } };
+  assert.equal(await applyEvent(db, LINK_ENV, stripeEvent(early)), "ignored");
+  const done = { id: "evc1", type: "checkout.session.completed", created: t, data: { object: { mode: "subscription", payment_status: "paid", client_reference_id: FK, subscription: "sub_L", customer: "cus_L" } } };
+  const body = JSON.stringify(done);
+  const hook = await handleBilling(new Request("https://x/api/billing/webhook/stripe", { method: "POST", body, headers: { "stripe-signature": stripeSig(body) } }), LINK_ENV, db, null);
+  assert.equal((await hook.json()).result, "applied");
+  assert.equal(resolvePlan(FK, LINK_ENV, asSub(sub(raw, FK))).id, "pro");
+  assert.equal(await applyEvent(db, LINK_ENV, stripeEvent(early)), "applied"); // the retry lands now
+  assert.equal(sub(raw, FK).current_period_end, (t + 30 * 86400) * 1000);
+  const cancel = { id: "evs2", type: "customer.subscription.deleted", created: t + 5, data: { object: { id: "sub_L", customer: "cus_L", status: "canceled", items: { data: [{ current_period_end: t + 30 * 86400 }] } } } };
+  assert.equal(await applyEvent(db, LINK_ENV, stripeEvent(cancel)), "applied");
+  assert.equal(resolvePlan(FK, LINK_ENV, asSub(sub(raw, FK))).id, "free");
+});
+
+test("Payment Link: a bad account id or unpaid checkout grants nothing; Manage opens the portal link", async () => {
+  const { db, raw } = d1();
+  const t = Math.floor(Date.now() / 1000);
+  for (const [id, obj] of [["e1", { mode: "subscription", payment_status: "unpaid", client_reference_id: FK, subscription: "sub_X" }], ["e2", { mode: "subscription", payment_status: "paid", client_reference_id: "jacob' OR 1=1", subscription: "sub_X" }]] as const) {
+    assert.equal(await applyEvent(db, LINK_ENV, stripeEvent({ id, type: "checkout.session.completed", created: t, data: { object: obj } })), "ignored");
+  }
+  assert.equal(sub(raw, FK), undefined);
+  raw.prepare(`INSERT INTO subscriptions (user_id, plan, status, current_period_end, provider, external_ref, customer_ref, last_event_at, updated) VALUES (?, 'pro', 'active', ?, 'stripe', 'sub_Y', 'cus_Y', 0, 0)`).run(FK, Date.now() + 1e9);
+  const p = await handleBilling(new Request("https://x/api/billing/portal", { method: "POST" }), LINK_ENV, db, FK);
+  assert.equal((await p.json()).url, "https://billing.stripe.com/p/login/xyz");
 });

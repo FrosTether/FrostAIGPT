@@ -922,7 +922,15 @@ function planModal() {
   const row = (label: string, f: (x: any) => string) => h("tr", {}, h("td", {}, label), h("td", {}, f(p.free)), h("td", {}, f(p.pro)));
   const yes = (b: boolean) => (b ? "✓" : "–");
   const action = h("div", { style: "margin-top:16px" });
-  if (me!.owner) action.append(h("p", {}, "You're the owner, so you have no limits and are never charged."));
+  if (me!.owner) {
+    const share = h("button", { className: "primary" }, "Share the Pro link");
+    const link = `${location.origin}/pro`;
+    share.onclick = async () => {
+      try { if (navigator.share) await navigator.share({ title: "FrozenGPT Pro", text: "Five AIs in one chat. Get FrozenGPT Pro:", url: link }); else { await copyText(link); toast("Pro link copied."); } } catch { /* share sheet closed */ }
+    };
+    action.append(h("p", {}, "You're the owner, so you have no limits and are never charged."), share,
+      h("p", { className: "small muted" }, `${link} opens FrozenGPT and takes people to Pro after they sign in, so their payment is linked to their account.`));
+  }
   else if (me!.plan.id === "pro") {
     const sub = me!.subscription;
     action.append(h("p", {}, `You're on Pro${sub ? ` until ${new Date(sub.current_period_end).toLocaleDateString()}` : ""}.`));
@@ -1030,6 +1038,7 @@ async function boot() {
   }
   room = newChatId();
   workspace();
+  if (new URLSearchParams(location.search).get("upgrade")) { history.replaceState(null, "", "/"); if (!me.owner && me.plan.id !== "pro") planModal(); }
   const billing = new URLSearchParams(location.search).get("billing");
   if (billing === "success") {
     history.replaceState(null, "", "/");

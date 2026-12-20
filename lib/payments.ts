@@ -18,6 +18,10 @@ export interface PayEnv {
   STRIPE_SECRET_KEY?: string;
   STRIPE_WEBHOOK_SECRET?: string;
   STRIPE_PRICE_PRO?: string;
+  /** No-code alternative to the API: a Stripe Payment Link (https://buy.stripe.com/...) for the Pro subscription. */
+  STRIPE_PAYMENT_LINK?: string;
+  /** Stripe's no-code customer portal login link (https://billing.stripe.com/p/login/...). */
+  STRIPE_PORTAL_LINK?: string;
   BTCPAY_URL?: string; // e.g. https://pay.finux.tech
   BTCPAY_STORE_ID?: string;
   BTCPAY_API_KEY?: string;
@@ -33,7 +37,7 @@ export type PayEvent =
       eventId: string;
       type: string;
       at: number; // event time, unix ms
-      userId: string;
+      userId: string | null; // null: find the user by the subscription id (Payment Link subscriptions carry no metadata)
       status: "active" | "trialing" | "past_due" | "canceled";
       periodEnd: number;
       externalRef: string | null;
@@ -73,15 +77,33 @@ function stripeStatus(s: string): "active" | "trialing" | "past_due" | "canceled
   return null; // "incomplete": payment not done yet, grant nothing
 }
 
+const USER_ID_RE = /^fk_[0-9a-f]{40}$/;
+
 export function stripeEvent(evt: any): PayEvent {
   const base = { provider: "stripe" as const, eventId: String(evt.id), type: String(evt.type) };
+  // Payment Link checkout: the app adds ?client_reference_id=<account id> to the link, so the
+  // finished checkout says who paid. Pro starts now; the subscription's own events keep it in sync.
+  if (evt.type === "checkout.session.completed") {
+    const s = evt.data?.object ?? {};
+    const userId = String(s.client_reference_id ?? "");
+    const subId = typeof s.subscription === "string" ? s.subscription : s.subscription?.id;
+    if (s.mode !== "subscription" || !USER_ID_RE.test(userId) || !subId || (s.payment_status !== "paid" && s.payment_status !== "no_payment_required")) {
+      return { kind: "ignore", ...base };
+    }
+    return {
+      kind: "set", ...base, at: Number(evt.created) * 1000, userId, status: "active",
+      periodEnd: Number(evt.created) * 1000 + 32 * 86_400_000, // provisional until the subscription event lands
+      externalRef: subId,
+      customerRef: typeof s.customer === "string" ? s.customer : s.customer?.id ?? null,
+    };
+  }
   if (!String(evt.type).startsWith("customer.subscription.")) return { kind: "ignore", ...base };
   const sub = evt.data?.object ?? {};
-  const userId = sub.metadata?.user_id;
+  const userId = typeof sub.metadata?.user_id === "string" ? sub.metadata.user_id : null;
   const status = evt.type === "customer.subscription.deleted" ? "canceled" : stripeStatus(String(sub.status));
   // current_period_end moved onto subscription items in newer API versions.
   const end = sub.current_period_end ?? sub.items?.data?.[0]?.current_period_end;
-  if (!userId || !status || !Number.isFinite(end)) return { kind: "ignore", ...base };
+  if (!status || !Number.isFinite(end) || (!userId && !sub.id)) return { kind: "ignore", ...base };
   return {
     kind: "set",
     ...base,
@@ -134,13 +156,22 @@ export async function btcpayEvent(env: PayEnv, evt: any, f: Fetch = fetch): Prom
 
 // ---------- apply ----------
 export async function applyEvent(db: D1Like, env: PayEnv, ev: PayEvent, now = Date.now()): Promise<"applied" | "duplicate" | "ignored"> {
+  if (ev.kind === "set" && !ev.userId) {
+    // A subscription bought through the Payment Link: find whose it is by its id.
+    const row = ev.externalRef
+      ? await db.prepare(`SELECT user_id FROM subscriptions WHERE provider='stripe' AND external_ref=?`).bind(ev.externalRef).first<{ user_id: string }>()
+      : null;
+    // Not linked yet (this event beat checkout.session.completed): don't record it, so Stripe's retry can apply it later.
+    if (!row) return "ignored";
+    ev = { ...ev, userId: row.user_id };
+  }
   const userId = ev.kind === "ignore" ? null : ev.userId;
   const first = await db
     .prepare(`INSERT OR IGNORE INTO payment_events (provider, event_id, user_id, type, received) VALUES (?, ?, ?, ?, ?)`)
     .bind(ev.provider, ev.eventId, userId, ev.type, now)
     .run();
   if (first.meta.changes === 0) return "duplicate";
-  if (ev.kind === "ignore" || ownerIds(env).has(ev.userId)) return "ignored";
+  if (ev.kind === "ignore" || ownerIds(env).has(ev.userId!)) return "ignored";
 
   if (ev.kind === "set") {
     await db
@@ -180,9 +211,17 @@ export async function applyEvent(db: D1Like, env: PayEnv, ev: PayEvent, now = Da
 // ---------- HTTP routes ----------
 const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
+/** The Payment Link, if it's a real buy.stripe.com link. */
+function paymentLink(env: PayEnv): string | null {
+  try {
+    const u = new URL(env.STRIPE_PAYMENT_LINK ?? "");
+    return u.protocol === "https:" && u.hostname === "buy.stripe.com" ? u.toString() : null;
+  } catch { return null; }
+}
+
 export function enabledProcessors(env: PayEnv): ProcessorId[] {
   const out: ProcessorId[] = [];
-  if (env.STRIPE_SECRET_KEY && env.STRIPE_WEBHOOK_SECRET && env.STRIPE_PRICE_PRO) out.push("stripe");
+  if (env.STRIPE_WEBHOOK_SECRET && ((env.STRIPE_SECRET_KEY && env.STRIPE_PRICE_PRO) || paymentLink(env))) out.push("stripe");
   if (env.BTCPAY_URL && env.BTCPAY_STORE_ID && env.BTCPAY_API_KEY && env.BTCPAY_WEBHOOK_SECRET) out.push("btcpay");
   return out;
 }
@@ -232,6 +271,12 @@ export async function handleBilling(req: Request, env: PayEnv, db: D1Like, userI
       return reply(409, { error: "You're already on Pro. Use Manage plan to change or cancel it." });
     }
     try {
+      if (processor === "stripe" && paymentLink(env) && !(env.STRIPE_SECRET_KEY && env.STRIPE_PRICE_PRO)) {
+        // No API key: send them to the Payment Link, tagged with their account so the webhook knows who paid.
+        const u = new URL(paymentLink(env)!);
+        u.searchParams.set("client_reference_id", userId);
+        return reply(200, { url: u.toString() });
+      }
       if (processor === "stripe") {
         // Reuse the Stripe customer from an earlier subscription so their history and card stay in one place.
         const who: Record<string, string> = current?.provider === "stripe" && current.customer_ref ? { customer: current.customer_ref } : {};
@@ -267,6 +312,9 @@ export async function handleBilling(req: Request, env: PayEnv, db: D1Like, userI
 
   if (req.method === "POST" && path === "/portal") {
     const row = await db.prepare(`SELECT provider, customer_ref FROM subscriptions WHERE user_id=?`).bind(userId).first<{ provider: string; customer_ref: string | null }>();
+    if (row?.provider === "stripe" && env.STRIPE_PORTAL_LINK?.startsWith("https://billing.stripe.com/") && !env.STRIPE_SECRET_KEY) {
+      return reply(200, { url: env.STRIPE_PORTAL_LINK });
+    }
     if (row?.provider !== "stripe" || !row.customer_ref || !procs.includes("stripe")) {
       return reply(400, { error: "Crypto plans are prepaid; there's nothing to cancel. Pro ends at the paid-through date." });
     }

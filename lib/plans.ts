@@ -44,7 +44,7 @@ export const PLANS: Record<PlanId, Plan> = {
   pro: {
     id: "pro",
     label: "Pro",
-    priceCents: 1000,
+    priceCents: 1299, // matches the Stripe Payment Link (Jacob, Dec 19)
     // Bring your own keys: the owner's server keys are never spent on customers (Jacob, Dec 19).
     sponsoredCentsPerMonth: 0,
     maxProvidersPerAsk: 5,

@@ -459,6 +459,8 @@ export async function handle(req: Request, rawEnv: Env, assets: Assets, deps: De
   if (req.method === "GET" && path === "/app.js") return new Response(assets.js, { headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-cache", ...SECURITY_HEADERS } });
   if (req.method === "GET" && path === "/app.css") return new Response(assets.css, { headers: { "content-type": "text/css; charset=utf-8", "cache-control": "no-cache", ...SECURITY_HEADERS } });
   if (req.method === "GET" && path === "/health") return json(200, { ok: true });
+  // Shareable upgrade link: opens the app and, once signed in, the Pro plan.
+  if (req.method === "GET" && (path === "/pro" || path === "/upgrade")) return new Response(null, { status: 302, headers: { location: "/?upgrade=1", ...SECURITY_HEADERS } });
 
   // Installable app (PWA) and the Android app link.
   if (req.method === "GET" && path === "/sw.js" && assets.sw) {
