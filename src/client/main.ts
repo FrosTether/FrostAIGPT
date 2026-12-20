@@ -1,4 +1,5 @@
 // Liberty browser app. All sound-key cryptography runs here, on the device.
+import { cleanKey, detectProvider, KEY_GUIDE } from "../../lib/keyhelp.ts";
 import { createSoundKey, openSoundKey, challengeMessage, sign, b64, SoundKeyError, type Identity } from "../../lib/fotr.ts";
 
 type ProviderId = "openai" | "anthropic" | "xai" | "gemini" | "meta";
@@ -732,6 +733,13 @@ function workspace() {
 
 function emptyState(): HTMLElement {
   const flake = h("div"); flake.innerHTML = FLAKE;
+  if (me && !me.keys.length && !me.serverKeys.length) {
+    const go = h("button", { className: "primary" }, "Connect an AI");
+    go.onclick = settingsModal;
+    return h("div", { className: "empty" }, flake.firstElementChild!, h("h1", {}, "Connect your first AI"),
+      h("p", { className: "muted" }, "Paste one API key from Claude, GPT, Gemini or Grok. It takes about a minute, and each AI bills you directly."),
+      h("div", { className: "suggest" }, go));
+  }
   if (easy) return h("div", { className: "empty" }, flake.firstElementChild!, h("h1", {}, "Hi, I'm Frost.it. Ask me anything."),
     h("p", { className: "muted" }, "Type below, or tap the microphone and talk."),
     h("div", { className: "suggest" }, ...EASY_SUGGESTIONS.map((t) => {
@@ -1018,25 +1026,59 @@ async function loadFeed(failures: any[] = [], ask: typeof lastAsk = null) {
 
 // ---------- modals ----------
 function settingsModal() {
+  const after = async (r: { provider: ProviderId; label: string; models: string[] }) => {
+    modelCache[r.provider] = r.models.sort();
+    enabled[r.provider] = true; localStorage.setItem("fz_enabled", JSON.stringify(enabled));
+    toast(`${r.label} is connected. ${r.models.length} models are ready.`);
+    me = await api<Me>("/api/me"); settingsModal(); workspace();
+  };
+
+  // 1. Paste any key: we work out which AI it's for.
+  const quick = h("input", { type: "password", placeholder: "Paste an API key from any AI", autocomplete: "off", spellcheck: false, "aria-label": "API key" });
+  const hint = h("p", { className: "small muted", style: "margin:6px 0 0" }, "Claude, GPT, Gemini and Grok keys are recognised automatically.");
+  const quickSave = h("button", { className: "primary", disabled: true }, "Connect");
+  quick.oninput = () => {
+    const k = cleanKey(quick.value);
+    const p = detectProvider(k);
+    quickSave.disabled = k.length < 10;
+    hint.textContent = !k ? "Claude, GPT, Gemini and Grok keys are recognised automatically."
+      : p ? `Looks like a ${KEY_GUIDE[p].label} key.` : "We can't tell which AI this is for. Paste it in that AI's box below.";
+    hint.className = "small " + (p ? "ok" : "muted");
+  };
+  quickSave.onclick = async () => {
+    quickSave.disabled = true; quickSave.textContent = "Checking…";
+    try { const r = await api<{ provider: ProviderId; label: string; models: string[] }>("/api/keys/auto", { body: { key: quick.value } }); quick.value = ""; await after(r); }
+    catch (e: any) { hint.textContent = e.message; hint.className = "small bad"; }
+    finally { quickSave.textContent = "Connect"; quickSave.disabled = !quick.value; }
+  };
+
+  // 2. One row per AI: where to get a key, plain steps, and a box for it.
   const rows = PROVIDERS.map((p) => {
+    const g = KEY_GUIDE[p.id];
     const has = me!.keys.includes(p.id);
-    const input = h("input", { type: "password", placeholder: has ? "Saved. Paste a new key to replace it." : `${p.label} API key`, autocomplete: "off" });
-    const save = h("button", { className: "primary" }, "Test and save");
+    const input = h("input", { type: "password", placeholder: has ? "Connected. Paste a new key to replace it." : `Paste your ${p.label} key`, autocomplete: "off", spellcheck: false });
+    const msg = h("p", { className: "small muted", style: "margin:6px 0 0" });
+    const save = h("button", { className: "primary" }, has ? "Replace" : "Connect");
     const del = h("button", { className: "danger", hidden: !has }, "Remove");
     save.onclick = async () => {
       save.disabled = true;
-      try {
-        const r = await api<{ models: string[] }>(`/api/keys/${p.id}`, { method: "PUT", body: { key: input.value.trim() } });
-        input.value = "";
-        modelCache[p.id] = r.models.sort();
-        toast(`${p.label} key works. ${r.models.length} models found.`);
-        me = await api<Me>("/api/me"); settingsModal(); workspace();
-      } catch (e: any) { toast(e.message, true); } finally { save.disabled = false; }
+      try { const r = await api<{ provider: ProviderId; label: string; models: string[] }>(`/api/keys/${p.id}`, { method: "PUT", body: { key: input.value } }); input.value = ""; await after(r); }
+      catch (e: any) { msg.textContent = e.message; msg.className = "small bad"; }
+      finally { save.disabled = false; }
     };
     del.onclick = async () => { await api(`/api/keys/${p.id}`, { method: "DELETE" }); delete modelCache[p.id]; me = await api<Me>("/api/me"); settingsModal(); workspace(); };
-    const [where, url] = KEY_PAGES[p.id];
-    const get = h("a", { href: url, target: "_blank", rel: "noopener", className: "small" }, `Get a ${p.label} key at ${where} ↗`);
-    return h("div", { className: "prov", style: `--c:${p.color};margin-bottom:10px` }, h("header", {}, p.label, has ? h("small", { className: "ok" }, "saved") : null), input, h("div", { className: "row", style: "margin-top:8px;align-items:center;flex-wrap:wrap" }, save, del, get));
+    const open = Object.assign(h("a", { href: g.url, target: "_blank", rel: "noopener", className: "badge", style: "text-decoration:none;display:inline-block" }, `Get a key at ${g.site} ↗`), {});
+    const steps = h("details", { open: !has && !me!.keys.length && p.id === "gemini" },
+      h("summary", { className: "small" }, "How to get one"),
+      h("ol", { className: "small", style: "margin:6px 0 0;padding-left:20px" },
+        h("li", {}, "Tap ", h("b", {}, `Get a key at ${g.site}`), " and sign in."),
+        h("li", {}, "Create a new API key and copy it."),
+        h("li", {}, "Come back here, paste it in the box and tap ", h("b", {}, "Connect"), ".")),
+      h("p", { className: "small muted", style: "margin:6px 0 0" }, g.note));
+    return h("div", { className: "prov", style: `--c:${p.color};margin-bottom:10px` },
+      h("header", {}, p.label, has ? h("small", { className: "ok" }, "connected ✓") : null),
+      h("div", { style: "margin:6px 0" }, open), steps, input,
+      h("div", { className: "row", style: "margin-top:8px;align-items:center;flex-wrap:wrap" }, save, del), msg);
   });
   const wallet = me!.wallet
     ? h("div", { className: "prov wallet", style: "--c:var(--ice);margin-bottom:14px" },
@@ -1045,19 +1087,12 @@ function settingsModal() {
         Object.assign(h("button", { type: "button", className: "primary" }, "Open Frost.wav ↗"), { onclick: () => window.open(me!.wallet!, "_blank", "noopener") }))
     : null;
   const conn = h("div", { id: "connectors" }, h("p", { className: "small muted" }, "Loading connectors…"));
-  modal(h("h2", {}, "Your API keys"),
-    h("p", { className: "small muted" }, "Bring your own keys: each AI bills you directly, never Liberty. Keys are tested with the provider, then encrypted on the server (AES-256-GCM) and never shown again or sent to your browser."),
+  modal(h("h2", {}, "Connect your AIs"),
+    h("p", { className: "small muted" }, "You only need one key to start. Each AI bills you directly, never Liberty. Keys are checked with the AI, then locked on the server (AES-256-GCM) and never shown again."),
+    h("div", { className: "prov", style: "--c:var(--cyan);margin-bottom:14px" }, h("header", {}, "Quick connect"), quick, hint, h("div", { style: "margin-top:8px" }, quickSave)),
     ...(wallet ? [wallet] : []), ...rows, conn);
   renderConnectors(conn);
 }
-
-const KEY_PAGES: Record<ProviderId, [string, string]> = {
-  anthropic: ["console.anthropic.com", "https://console.anthropic.com/settings/keys"],
-  openai: ["platform.openai.com", "https://platform.openai.com/api-keys"],
-  xai: ["console.x.ai", "https://console.x.ai/"],
-  gemini: ["aistudio.google.com", "https://aistudio.google.com/apikey"],
-  meta: ["dev.meta.ai", "https://dev.meta.ai/"],
-};
 
 interface ConnectorList { connectors: { name: string; url: string; hasToken: boolean }[]; presets: { name: string; label: string; url: string; tokenHelp: string }[]; max: number }
 async function renderConnectors(box: HTMLElement) {

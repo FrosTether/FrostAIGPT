@@ -15,6 +15,7 @@ import { signBlob, openBlob, pkceS256, allowedRedirect, SCOPE, CODE_MS, ACCESS_M
 import { connectorName, connectorUrl, CONNECTOR_PREFIX, MAX_CONNECTORS, MCP_PROVIDERS, PRESETS, type Connector } from "../lib/connectors.ts";
 import { siteAccess, roomAccess, redeemInvite, sha256Hex } from "../lib/access.ts";
 import { handleBilling, enabledProcessors, type PayEnv } from "../lib/payments.ts";
+import { cleanKey, detectProvider, explainKeyCheck, KEY_GUIDE } from "../lib/keyhelp.ts";
 import { verify, challengeMessage, userIdFromSpki, unb64, b64 } from "../lib/fotr.ts";
 
 export interface Env extends PayEnv {
@@ -959,23 +960,29 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
       const keys = await db.prepare(`SELECT service FROM provider_keys WHERE owner=?`).bind(user.id).all<{ service: string }>();
       return json(200, { keys: keys.results.map((k) => k.service).filter((k) => PROVIDERS.includes(k as ProviderId)) });
     }
+    // Save a key. PUT /api/keys/<provider>, or POST /api/keys/auto to tell the provider from the key itself.
     const keyMatch = path.match(/^\/api\/keys\/(openai|anthropic|xai|gemini|meta)$/);
-    if (keyMatch && req.method === "PUT") {
-      const provider = keyMatch[1] as ProviderId;
+    if ((keyMatch && req.method === "PUT") || (req.method === "POST" && path === "/api/keys/auto")) {
       if (!env.FINUX_VAULT) return err(503, "Key storage isn't set up on this server yet.");
       const { key } = await body<{ key: string }>(req);
-      const k = typeof key === "string" ? key.trim() : "";
-      if (!/^[!-~]{10,1024}$/.test(k)) return err(400, "Paste the full API key.");
+      const k = cleanKey(key);
+      const provider = keyMatch ? (keyMatch[1] as ProviderId) : detectProvider(k);
+      if (!provider) return err(400, "We couldn't tell which AI that key is for. Pick the AI below and paste it there.", { code: "unknown_provider" });
+      if (!/^[!-~]{10,1024}$/.test(k)) return err(400, "That doesn't look like a whole API key. Copy it again and paste all of it.");
+      const guessed = detectProvider(k);
+      if (keyMatch && guessed && guessed !== provider) {
+        return err(400, `That looks like a ${KEY_GUIDE[guessed].label} key, not a ${KEY_GUIDE[provider].label} key. Paste it in the ${KEY_GUIDE[guessed].label} box instead.`, { code: "wrong_provider", provider: guessed });
+      }
       let models: string[];
       try {
         models = await listModels(provider, k, { fetchImpl: deps.fetchImpl, timeoutMs: 20_000 });
-      } catch {
-        return err(400, `Could not verify your ${ADAPTERS[provider].label} key. Check it and try again.`);
+      } catch (e: any) {
+        return err(400, explainKeyCheck(provider, { status: e?.status, message: e?.message }), { code: "key_rejected", provider });
       }
       await db.prepare(`INSERT INTO provider_keys (owner, service, sealed) VALUES (?, ?, ?) ON CONFLICT(owner, service) DO UPDATE SET sealed=excluded.sealed`)
         .bind(user.id, provider, await seal(env.FINUX_VAULT, user.id, provider, k)).run();
       await audit(db, user.id, "key.replace", provider, null, now);
-      return json(200, { ok: true, models: models.slice(0, 300) });
+      return json(200, { ok: true, provider, label: KEY_GUIDE[provider].label, models: models.slice(0, 300) });
     }
     if (keyMatch && req.method === "DELETE") {
       await db.prepare(`DELETE FROM provider_keys WHERE owner=? AND service=?`).bind(user.id, keyMatch[1]).run();
