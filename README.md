@@ -93,6 +93,18 @@ Then type @ in a ChatGPT chat and pick FrozenGPT.
 Tools: `ask_frozengpt` (asks your own AIs with your own keys; `ai` = auto, team, claude, gpt, grok, gemini, muse)
 and `recent_frozengpt_answers`. Tokens are HMAC-signed with FINUX_VAULT (1 h access, 30 day refresh). Migration 0006 adds grant tracking. Previously issued app tokens require reconnecting. Rotation and revocation leave browser sessions and sound keys separate.
 
+## Claude plugin
+
+Install Finux in Claude Code in one step:
+
+```
+/plugin install finux --marketplace FrosTether/frostaigpt
+```
+
+On older Claude Code: `/plugin marketplace add FrosTether/FrostAIGPT`, then `/plugin install finux@finux`.
+
+Then run `/mcp`, pick `finux` and sign in with your sound key. The plugin (`plugins/finux`) holds only the public MCP link `https://frozengpt.finux.tech/mcp`, a how-to skill and the `/finux:ask-team` command. In Claude.ai or the Claude app, add the same link under Settings > Connectors > Add custom connector.
+
 ## Run an independent node
 
 See [Frost.it Local](node/README.md) for the standalone open-weight model recipe and optional direct-message Signal bridge. The Worker serves the guide and client files under `/local`. It has no access to your Signal account or local model.

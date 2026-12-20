@@ -1,0 +1,10 @@
+{
+  "name": "finux",
+  "version": "1.0.0",
+  "description": "Ask your own AIs in Finux (Frost.it) from Claude: Claude, GPT, Grok, Gemini and Muse side by side, signed in with your fOTR sound key.",
+  "author": { "name": "FrosTether" },
+  "homepage": "https://frozengpt.finux.tech",
+  "repository": "https://github.com/FrosTether/FrostAIGPT",
+  "license": "AGPL-3.0-or-later",
+  "keywords": ["finux", "frost.it", "mcp", "multi-model"]
+}
