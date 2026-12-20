@@ -85,3 +85,14 @@ test("server fallback keeps shared text, drops files, and opens the app", async 
   const empty = await handle(new Request("https://frozengpt.finux.tech/share-target", { method: "POST", body: "junk" }), {} as any, { html: "", js: "", css: "" }, {});
   assert.equal(empty.headers.get("location"), "/");
 });
+
+test("Android 'Open with': the web manifest and the Android app list the same files, on the main address", () => {
+  const web = JSON.parse(read("src/client/manifest.webmanifest")).file_handlers;
+  const twa = JSON.parse(read("android/twa-manifest.json"));
+  assert.equal(web.length, 1);
+  assert.equal(web[0].action, "/?open=file");
+  for (const t of ["audio/wav", "application/json", "text/plain"]) assert.ok(web[0].accept[t], t);
+  assert.equal(twa.host, "libregpt.finux.tech");
+  assert.equal(twa.fileHandlers[0].actionUrl, "https://libregpt.finux.tech/?open=file");
+  for (const t of Object.keys(web[0].accept)) assert.ok(twa.fileHandlers[0].mimeTypes.includes(t), t);
+});

@@ -226,6 +226,29 @@ $("btn-governor").onclick = () => {
 let lastAsk: { prompt: string; requestId: string; providers: { id: ProviderId; model: string; role?: string }[]; crossReview: boolean; attachments: Att[]; mode?: "chain" | "runner"; admins?: ProviderId[]; intent?: "chat" | "build" } | null = null;
 let pending: Att[] = [];
 
+// ---------- Android "Open with" ----------
+// The LibreTY Android app lists itself for sound keys, lesson files and text/code files.
+// Chrome hands the opened file to the page through the launch queue.
+let launched: File[] = [];
+const isWav = (f: File) => /\.wav$/i.test(f.name) || /wav/i.test(f.type);
+const launchReady = new Promise<void>((done) => {
+  const lq = (window as any).launchQueue;
+  if (!lq || !new URLSearchParams(location.search).has("open")) return done();
+  setTimeout(done, 2000);
+  lq.setConsumer(async (params: { files?: { getFile(): Promise<File> }[] }) => {
+    for (const handle of params.files ?? []) { try { launched.push(await handle.getFile()); } catch { /* skip unreadable */ } }
+    done();
+    if (me?.member && $("prompt")) await useLaunchedFiles(); // app was already open
+  });
+});
+async function useLaunchedFiles() {
+  const files = launched.splice(0);
+  if (!files.length) return;
+  if (files.some(isWav)) toast("You're already signed in. Opened sound keys aren't needed now.");
+  const rest = files.filter((f) => !isWav(f));
+  if (rest.length) await addFiles(rest);
+}
+
 // ---------- auth views ----------
 function inviteFromHash(): string {
   const m = location.hash.match(/invite=([0-9a-f]{48})/);
@@ -277,6 +300,13 @@ function signInForm(): HTMLElement {
     h("label", {}, "Your sound key (.wav)"), file,
     h("label", {}, "Passphrase"), pass,
     h("div", { style: "margin-top:16px" }, go), status);
+  const key = launched.find(isWav);
+  if (key) {
+    // Opened from Android's "Open with": the sound key is already picked.
+    launched = launched.filter((f) => f !== key);
+    const dt = new DataTransfer(); dt.items.add(key); file.files = dt.files;
+    status.textContent = `Sound key ${key.name} is ready. Type your passphrase to sign in.`;
+  }
   form.onsubmit = async (e) => {
     e.preventDefault();
     if (!file.files?.[0]) return;
@@ -1718,6 +1748,7 @@ async function connectModal() {
 }
 
 async function boot() {
+  await launchReady;
   try {
     me = await api<Me>("/api/me");
   } catch (e: any) {
@@ -1754,6 +1785,8 @@ async function boot() {
     if (box) { box.value = shared.slice(0, 20000); box.focus(); box.dispatchEvent(new Event("input")); }
   }
   if (sharedFiles.length) await addFiles(sharedFiles);
+  if (q.has("open")) history.replaceState(null, "", "/");
+  await useLaunchedFiles();
   if (new URLSearchParams(location.search).get("upgrade")) { history.replaceState(null, "", "/"); if (!me.owner && me.plan.id === "free") planModal(); }
   const billing = new URLSearchParams(location.search).get("billing");
   if (billing === "success") {

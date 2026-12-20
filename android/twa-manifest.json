@@ -1,6 +1,6 @@
 {
   "packageId": "tech.finux.frozengpt",
-  "host": "frozengpt.finux.tech",
+  "host": "libregpt.finux.tech",
   "name": "LibreTY by Finux",
   "launcherName": "LibreTY",
   "display": "standalone",
@@ -14,13 +14,17 @@
   "backgroundColor": "#000000",
   "enableNotifications": false,
   "startUrl": "/?source=android",
-  "iconUrl": "https://frozengpt.finux.tech/icon-512.png",
-  "maskableIconUrl": "https://frozengpt.finux.tech/icon-maskable-512.png",
+  "iconUrl": "https://libregpt.finux.tech/icon-512.png",
+  "maskableIconUrl": "https://libregpt.finux.tech/icon-maskable-512.png",
   "splashScreenFadeOutDuration": 300,
   "signingKey": { "path": "./android.keystore", "alias": "android" },
   "appVersion": "1.0.0",
   "appVersionCode": 1,
   "shortcuts": [],
+  "fileHandlers": [{
+    "actionUrl": "https://libregpt.finux.tech/?open=file",
+    "mimeTypes": ["audio/wav", "audio/x-wav", "audio/wave", "audio/vnd.wave", "application/json", "text/plain", "text/markdown", "text/csv", "text/html", "text/x-python", "text/javascript"]
+  }],
   "shareTarget": {
     "action": "/share-target",
     "method": "POST",
@@ -31,19 +35,18 @@
     }
   },
   "generatorApp": "bubblewrap-cli",
-  "webManifestUrl": "https://frozengpt.finux.tech/manifest.webmanifest",
+  "webManifestUrl": "https://libregpt.finux.tech/manifest.webmanifest",
   "fallbackType": "customtabs",
   "features": {},
   "alphaDependencies": { "enabled": false },
   "enableSiteSettingsShortcut": true,
   "isChromeOSOnly": false,
   "isMetaQuest": false,
-  "fullScopeUrl": "https://frozengpt.finux.tech/",
+  "fullScopeUrl": "https://libregpt.finux.tech/",
   "minSdkVersion": 24,
   "fingerprints": [],
   "additionalTrustedOrigins": [],
   "retainedBundles": [],
   "protocolHandlers": [],
-  "fileHandlers": [],
   "displayOverride": []
 }
