@@ -81,4 +81,5 @@ Check that https://frozengpt.finux.tech/.well-known/assetlinks.json now returns 
 - **Manifest:** name, standalone display, black theme, 192/512 icons and a maskable icon for adaptive launchers.
 - **Offline shell:** a service worker caches the app's own files so it opens instantly and shows the sign-in page offline. It never caches `/api/`, so conversations, keys and files always come fresh from the server.
 - **Phone-first layout:** safe-area padding, a sticky composer, a collapsible model picker, and paste or attach for screenshots.
+- **Share sheet:** once installed (either way above), the app shows up in Android's Share menu. Shared text and links land in the message box, and shared photos or text files are attached to the next question. Shared files stay on the phone until you send them.
 - **Sign-in:** the fOTR sound key `.wav` is picked with Android's file picker, so keep it somewhere the phone can reach, like Drive or Downloads.

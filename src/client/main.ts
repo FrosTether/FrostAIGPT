@@ -1623,14 +1623,19 @@ async function boot() {
     history.replaceState(null,"",location.pathname+location.search);
     checkWAIV();
   }
-  // Opened from Android's share sheet: put the shared text and link in the message box.
+  // Opened from Android's share sheet: put the shared text and link in the message box
+  // and attach any shared files. The service worker keeps them in a device-only inbox.
   const q = new URLSearchParams(location.search);
-  const shared = [q.get("share_title"), q.get("share_text"), q.get("share_url")].filter((v, i, a) => v && a.indexOf(v) === i).join("\n");
+  let sharedText = [q.get("share_title"), q.get("share_text"), q.get("share_url")];
+  let sharedFiles: File[] = [];
+  if (q.get("shared") === "1") ({ text: sharedText, files: sharedFiles } = await openShareInbox());
+  const shared = sharedText.filter((v, i, a) => v && a.indexOf(v) === i).join("\n");
+  if (shared || sharedFiles.length || q.has("shared")) history.replaceState(null, "", "/");
   if (shared) {
-    history.replaceState(null, "", "/");
     const box = $<HTMLTextAreaElement>("prompt");
     if (box) { box.value = shared.slice(0, 20000); box.focus(); box.dispatchEvent(new Event("input")); }
   }
+  if (sharedFiles.length) await addFiles(sharedFiles);
   if (new URLSearchParams(location.search).get("upgrade")) { history.replaceState(null, "", "/"); if (!me.owner && me.plan.id === "free") planModal(); }
   const billing = new URLSearchParams(location.search).get("billing");
   if (billing === "success") {
@@ -1644,6 +1649,30 @@ async function boot() {
     if (me.plan.id !== "free") { workspace(); toast(`You're on ${me.plan.label} now.`); }
     else toast("Stripe has not confirmed your plan yet. Refresh before trying another payment.");
   }
+}
+
+// ---------- Android share sheet ----------
+/** Reads and empties the share inbox that sw.js filled. Shares older than an hour are dropped. */
+async function openShareInbox(): Promise<{ text: (string | null)[]; files: File[] }> {
+  const none = { text: [] as (string | null)[], files: [] as File[] };
+  if (!("caches" in self)) return none;
+  try {
+    const inbox = await caches.open("finux-share-inbox");
+    const meta = await inbox.match("/share-inbox/meta");
+    const out = none;
+    if (meta) {
+      const m = await meta.json() as { at: number; text: string[]; files: number };
+      if (Date.now() - m.at < 3_600_000) {
+        out.text = m.text;
+        for (let i = 0; i < Math.min(m.files, 6); i++) {
+          const r = await inbox.match(`/share-inbox/${i}`);
+          if (r) out.files.push(new File([await r.blob()], decodeURIComponent(r.headers.get("x-name") ?? `shared-${i + 1}`), { type: r.headers.get("content-type") ?? "" }));
+        }
+      }
+    }
+    await caches.delete("finux-share-inbox");
+    return out;
+  } catch { return none; }
 }
 
 // ---------- installable app ----------
