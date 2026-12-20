@@ -864,6 +864,18 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
   if (req.method === "GET" && path === "/light") return new Response(null, { status: 302, headers: { location: "/?upgrade=light", ...SECURITY_HEADERS } });
   if (req.method === "GET" && (path === "/pro" || path === "/upgrade")) return new Response(null, { status: 302, headers: { location: "/?upgrade=1", ...SECURITY_HEADERS } });
 
+  // Membership card check: anyone who scans a card's QR code sees whether it's valid.
+  const card = /^\/card\/([0-9a-f]{20})$/.exec(path);
+  if (req.method === "GET" && card) {
+    const u = await db.prepare(`SELECT id, name, created FROM users WHERE card_id=?`).bind(card[1]).first<{ id: string; name: string; created: number }>();
+    const valid = !!u && await siteAccess(db, env, u.id);
+    return new Response(cardPage(u ? { name: u.name, created: u.created } : null, valid), { status: u ? 200 : 404, headers: {
+      "content-type": "text/html; charset=utf-8", "cache-control": "no-store",
+      "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+      ...SECURITY_HEADERS,
+    } });
+  }
+
   // Qoin.me: the Frost.wav wallet home page (the wallet itself stays on the person's device).
   if (req.method === "GET" && (path === "/qoinme" || path === "/wallet")) {
     return new Response(QOINME_HTML, { headers: {
@@ -1181,6 +1193,19 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
       }
     }
 
+    if (req.method === "GET" && path === "/api/card") {
+      // The member's card: their name, when they joined, and a card number for the QR check.
+      if (!(await siteAccess(db, env, user.id))) return err(403, "Cards are for members.");
+      let row = await db.prepare(`SELECT name, created, card_id FROM users WHERE id=?`).bind(user.id).first<{ name: string; created: number; card_id: string | null }>();
+      if (row && !row.card_id) {
+        const id = [...crypto.getRandomValues(new Uint8Array(10))].map((b) => b.toString(16).padStart(2, "0")).join("");
+        await db.prepare(`UPDATE users SET card_id=? WHERE id=? AND card_id IS NULL`).bind(id, user.id).run();
+        row = await db.prepare(`SELECT name, created, card_id FROM users WHERE id=?`).bind(user.id).first();
+      }
+      const base = typeof env.PUBLIC_URL === "string" && /^https:\/\/[^/\s]+$/.test(env.PUBLIC_URL) ? env.PUBLIC_URL : url.origin;
+      return json(200, { name: row!.name, since: row!.created, cardId: row!.card_id, checkUrl: `${base}/card/${row!.card_id}` });
+    }
+
     if (req.method === "GET" && path === "/api/waiv") {
       const r = await db.prepare(`SELECT count, updated FROM waiv_pack WHERE id=1`).bind().first<{ count: number; updated: number }>();
       return json(200, { lessons: r?.count ?? 0, updated: r?.updated ?? null });
@@ -1458,4 +1483,16 @@ export function githubRawUrl(input: string): string | null {
     return `https://raw.githubusercontent.com/${seg.slice(0, 3).join("/")}/${seg.slice(3).join("/")}`;
   }
   return null;
+}
+
+function cardPage(u: { name: string; created: number } | null, valid: boolean): string {
+  const esc = (t: string) => t.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+  const since = u ? new Date(u.created).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric", timeZone: "UTC" }) : "";
+  const body = !u ? "<h1>No such card</h1><p>This card number isn't one wav.finux.tech issued.</p>"
+    : valid ? `<h1 class="ok">Valid member card</h1><p class="name">${esc(u.name)}</p><p>Member since ${since}</p>`
+    : `<h1 class="bad">Not a current member</h1><p class="name">${esc(u.name)}</p><p>This card is no longer valid.</p>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Member card check · wav.finux.tech</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;margin:0;background:#111;color:#eee;display:grid;place-items:center;min-height:100vh;text-align:center}main{padding:32px;max-width:420px}
+.band{background:#000;color:#fff;font-weight:900;font-size:40px;letter-spacing:2px;padding:6px 20px;border-radius:12px}.ok{color:#7ef0a4}.bad{color:#ff8a8a}.name{font-size:24px;font-weight:700}small{color:#999}</style>
+</head><body><main><div class="band">PRESS</div>${body}<small>Issued by wav.finux.tech, an independent media outlet. Checked just now.</small></main></body></html>`;
 }

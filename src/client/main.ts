@@ -1,4 +1,5 @@
 import {check,recommend} from "./waiv-route.ts";
+import { cardSvg, cardPng, type Card } from "./member-card.ts";
 // Finux browser app. All sound-key cryptography runs here, on the device.
 import { cleanKey, detectProvider, KEY_GUIDE } from "../../lib/keyhelp.ts";
 import { createSoundKey, openSoundKey, challengeMessage, sign, b64, SoundKeyError, type Identity } from "../../lib/fotr.ts";
@@ -1904,9 +1905,10 @@ $("scrim").onclick = closeDrawer;
 $("btn-new").onclick = () => openRoom(newChatId());
 $("btn-new2").onclick = () => openRoom(newChatId());
 $("model-pill").onclick = modelSheet;
-for (const id of ["btn-settings", "btn-costs", "btn-easy", "btn-rooms", "btn-admin", "plan", "btn-upgrade", "btn-install"]) $(id).addEventListener("click", closeDrawer);
+for (const id of ["btn-settings", "btn-costs", "btn-card", "btn-easy", "btn-rooms", "btn-admin", "plan", "btn-upgrade", "btn-install"]) $(id).addEventListener("click", closeDrawer);
 $("btn-settings").onclick = settingsModal;
 $("btn-costs").onclick = () => costsModal();
+$("btn-card").onclick = () => cardModal();
 $("btn-easy").onclick = () => { setEasy(!easy); workspace(); };
 setEasy(easy);
 $("btn-upgrade").onclick = planModal;
@@ -1960,4 +1962,22 @@ async function costsModal(monthOffset = 0) {
     ...blocks,
     ...(untracked ? [h("p", { className: "small muted" }, `${untracked} earlier answer${untracked === 1 ? "" : "s"} came before token counting started, so they show no tokens.`)] : []),
     h("p", { className: "small muted" }, "Calls on your own keys are billed by each AI company. Failed answers cost nothing here."));
+}
+
+/** The member's PRESS card from wav.finux.tech, with their name, join date and a QR check. */
+async function cardModal() {
+  let c: Card;
+  try { c = await api<Card>("/api/card"); } catch (e: any) { return toast(e.message, true); }
+  const svg = cardSvg(c);
+  const pic = h("img", { className: "member-card", alt: `Membership card for ${c.name}`, src: URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" })) });
+  const save = h("button", { className: "primary" }, "Save card");
+  save.onclick = async () => {
+    try {
+      const png = await cardPng(svg);
+      const file = new File([png], "membership-card.png", { type: "image/png" });
+      if ((navigator as any).canShare?.({ files: [file] })) await navigator.share({ files: [file], title: "Membership card" });
+      else Object.assign(h("a", { href: URL.createObjectURL(png), download: "membership-card.png" }), {}).click();
+    } catch (e: any) { if (e?.name !== "AbortError") toast(e.message, true); }
+  };
+  modal(h("h2", {}, "Membership card"), pic, h("div", { className: "row" }, save), h("p", { className: "small muted" }, "Anyone who scans the code sees whether your card is valid."));
 }
