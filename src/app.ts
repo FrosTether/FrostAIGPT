@@ -37,6 +37,7 @@ export interface Env extends PayEnv {
   GITHUB_TOKEN?: string; // owner source panel: fine-grained token for this repo only
   SOURCE_REPO?: string; // default FrosTether/FrostAIGPT
   SOURCE_BRANCH?: string; // default main
+  CHAIN_URL?: string; // Frost.it chain explorer JSON, default https://see.finux.tech/api/chain
   [k: string]: unknown;
 }
 
@@ -1225,6 +1226,11 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
       return json(200, { name: row!.name, since: row!.created, cardId: row!.card_id, checkUrl: `${base}/card/${row!.card_id}` });
     }
 
+    if (req.method === "GET" && path === "/api/chain") {
+      // The QoreChain view in Frost.it: the explorer's own replayed, verified chain, read-only.
+      return json(200, await chainView(env, deps, now));
+    }
+
     if (req.method === "GET" && path === "/api/waiv") {
       const r = await db.prepare(`SELECT count, updated FROM waiv_pack WHERE id=1`).bind().first<{ count: number; updated: number }>();
       return json(200, { lessons: r?.count ?? 0, updated: r?.updated ?? null });
@@ -1514,4 +1520,39 @@ function cardPage(u: { name: string; created: number } | null, valid: boolean): 
 <style>body{font:16px/1.5 system-ui,sans-serif;margin:0;background:#111;color:#eee;display:grid;place-items:center;min-height:100vh;text-align:center}main{padding:32px;max-width:420px}
 .band{background:#000;color:#fff;font-weight:900;font-size:40px;letter-spacing:2px;padding:6px 20px;border-radius:12px}.ok{color:#7ef0a4}.bad{color:#ff8a8a}.name{font-size:24px;font-weight:700}small{color:#999}</style>
 </head><body><main><div class="band">PRESS</div>${body}<small>Issued by wav.finux.tech, an independent media outlet. Checked just now.</small></main></body></html>`;
+}
+
+// ---------- QoreChain view (Frost.it explorer, read-only) ----------
+let chainCache: { at: number; body: unknown } | null = null;
+async function chainView(env: Env, deps: Deps, now: number): Promise<unknown> {
+  if (chainCache && now - chainCache.at < 15_000) return chainCache.body;
+  const src = typeof env.CHAIN_URL === "string" && /^https:\/\/[^\s]+$/.test(env.CHAIN_URL) ? env.CHAIN_URL : "https://see.finux.tech/api/chain";
+  let body: unknown;
+  try {
+    const r = await (deps.fetchImpl ?? fetch)(src, { redirect: "manual", signal: AbortSignal.timeout(8_000), headers: { accept: "application/json" } });
+    const text = r.ok ? await r.text() : "";
+    const j = text && text.length < 2_000_000 ? JSON.parse(text) : null;
+    const hex = (v: unknown) => (typeof v === "string" && /^[0-9a-f]{64}$/.test(v) ? v : "");
+    const amt = (v: unknown) => (typeof v === "string" && /^[0-9.]{1,32}$/.test(v) ? v : "");
+    if (!j || !Array.isArray(j.blocks)) throw new Error("bad");
+    body = {
+      ok: true,
+      network: typeof j.network === "string" ? j.network.replace(/[^\w-]/g, "").slice(0, 24) : "",
+      height: Number.isSafeInteger(j.height) ? j.height : 0,
+      issued: amt(j.issued),
+      tip: hex(j.tip),
+      verified: j.verified === true,
+      blocks: j.blocks.slice(-30).reverse().map((b: any) => ({
+        height: Number.isSafeInteger(b?.height) ? b.height : 0,
+        id: hex(b?.id),
+        time: Number.isSafeInteger(b?.time) ? b.time : 0,
+        miner: hex(b?.miner),
+        payout: amt(b?.payout),
+      })),
+    };
+  } catch {
+    body = { ok: false, message: "The QoreChain explorer isn't answering right now. Try again in a minute." };
+  }
+  chainCache = { at: now, body };
+  return body;
 }
