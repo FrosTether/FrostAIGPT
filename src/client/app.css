@@ -162,7 +162,7 @@ dialog .close{margin-top:16px}
 :root{
   --bg:#0e0f13;--bg2:#13141a;--panel:#191a21;--panel2:#1f2029;--line:#2a2c36;--line2:#363a48;
   --text:#e8eaf0;--muted:#9aa0ae;--ice:#8fb4ff;--ice2:#7c9cff;--frost:#e8eaf0;
-  --openai:#7ef0c4;--anthropic:#f2b58a;--xai:#c9d4ff;--gemini:#8cc6ff;--meta:#c99bff;
+  --openai:#7ef0c4;--anthropic:#f2b58a;--xai:#c9d4ff;--gemini:#8cc6ff;--meta:#c99bff;--waiv:#7fd1ff;
   --grad:linear-gradient(90deg,#4f8cff,#9b72cb 55%,#d96570);
 }
 body{background:radial-gradient(1100px 480px at 50% -180px,rgba(124,120,255,.16),transparent 70%),var(--bg);background-attachment:fixed}
