@@ -16,6 +16,20 @@ function qr(url: string, x: number, y: number, size: number): string {
   return `<rect x="${x}" y="${y}" width="${size}" height="${size}" fill="#fff"/><path d="${d}" fill="#000"/>`;
 }
 
+/** Deacon's mark: a dodecahedron seen face-on. */
+function dodecahedron(cx: number, cy: number, r: number): string {
+  const pt = (deg: number, k: number) => `${(cx + Math.cos((deg * Math.PI) / 180) * r * k).toFixed(1)} ${(cy + Math.sin((deg * Math.PI) / 180) * r * k).toFixed(1)}`;
+  const face = [0, 1, 2, 3, 4].map((i) => -90 + 72 * i);
+  // The silhouette is a decagon; each front vertex runs straight out to the decagon corner
+  // behind it, so the five faces around the front one are pentagons.
+  const outer = Array.from({ length: 10 }, (_, i) => -90 + 36 * i);
+  const front = `M${pt(face[0], 0.5)}` + face.slice(1).map((a) => `L${pt(a, 0.5)}`).join("") + "Z";
+  let d = front + `M${pt(outer[0], 1)}` + outer.slice(1).map((a) => `L${pt(a, 1)}`).join("") + "Z";
+  for (const a of face) d += `M${pt(a, 0.5)}L${pt(a, 1)}`;
+  return `<circle cx="${cx}" cy="${cy}" r="${r * 1.12}" fill="none" stroke="#000" stroke-width="5"/>
+<path d="${front}" fill="#cfe6ff"/><path d="${d}" fill="none" stroke="#000" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/>`;
+}
+
 export function cardSvg(c: Card): string {
   const since = new Date(c.since).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" });
   const name = c.name.length > 24 ? c.name.slice(0, 23) + "…" : c.name;
@@ -34,14 +48,15 @@ export function cardSvg(c: Card): string {
 <rect x="4" y="4" width="${W - 8}" height="${H - 8}" rx="34" fill="#fff" stroke="#000" stroke-width="8"/>
 <path d="M4 38a34 34 0 0 1 34-34h${W - 76}a34 34 0 0 1 34 34v172H4z" fill="#000"/>
 <text x="${W / 2}" y="180" text-anchor="middle" fill="#fff" ${heavy} font-size="176" letter-spacing="4">PRESS</text>
-<text x="${W / 2}" y="262" text-anchor="middle" fill="#000" ${sans} font-weight="800" font-size="40">MEMBER CARD</text>
-${qr(c.checkUrl, 56, 296, 250)}
-<text x="336" y="360" fill="#555" ${sans} font-size="24">Member</text>
-<text x="336" y="${360 + nameSize + 6}" fill="#000" ${sans} font-weight="800" font-size="${nameSize}">${esc(name)}</text>
-<text x="336" y="${360 + nameSize + 56}" fill="#555" ${sans} font-size="22">Card no. ${esc(c.cardId.replace(/(.{5})(?=.)/g, "$1 "))}</text>
-<text x="336" y="${360 + nameSize + 92}" fill="#555" ${sans} font-size="20">Scan the code to check this card.</text>
-<text x="${W / 2}" y="640" text-anchor="middle" fill="#000" ${stencil} font-size="82">WAV.FINUX.TECH</text>
-${lines.map((l, i) => `<text x="${W / 2}" y="${712 + i * 46}" text-anchor="middle" fill="#000" ${sans} font-size="35">${esc(l)}</text>`).join("\n")}
+<text x="${W / 2}" y="258" text-anchor="middle" fill="#000" ${sans} font-weight="800" font-size="40">AUTHORIZED BY</text>
+${dodecahedron(230, 385, 92)}
+<text x="230" y="535" text-anchor="middle" fill="#000" ${heavy} font-size="44" letter-spacing="6">DEACON</text>
+${qr(c.checkUrl, 560, 280, 230)}
+<text x="675" y="532" text-anchor="middle" fill="#555" ${sans} font-size="20">Scan to check this card</text>
+<text x="${W / 2}" y="${590 + Math.round(nameSize / 3)}" text-anchor="middle" fill="#000" ${sans} font-weight="800" font-size="${nameSize}">${esc(name)}</text>
+<text x="${W / 2}" y="${626 + Math.round(nameSize / 3)}" text-anchor="middle" fill="#555" ${sans} font-size="22">Member · Card no. ${esc(c.cardId.replace(/(.{5})(?=.)/g, "$1 "))}</text>
+<text x="${W / 2}" y="${706 + Math.round(nameSize / 3)}" text-anchor="middle" fill="#000" ${stencil} font-size="72">WAV.FINUX.TECH</text>
+${lines.map((l, i) => `<text x="${W / 2}" y="${758 + Math.round(nameSize / 3) + i * 38}" text-anchor="middle" fill="#000" ${sans} font-size="31">${esc(l)}</text>`).join("\n")}
 <text x="40" y="988" fill="#000" ${sans} font-size="30"><tspan font-weight="800">Member since:</tspan> ${esc(since)}</text>
 <text x="${W - 40}" y="988" text-anchor="end" fill="#000" ${sans} font-style="italic" font-weight="700" font-size="24">https://wav.finux.tech</text>
 <path d="M4 1010h${W - 8}v47a34 34 0 0 1-34 34H38a34 34 0 0 1-34-34z" fill="#000"/>
