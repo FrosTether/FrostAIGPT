@@ -479,3 +479,31 @@ test("private chats: separate conversations, listed newest first, private to the
   assert.equal((await s.ob.req(`/api/posts?room=${a}`)).json.posts.length, 0);
   assert.deepEqual((await s.ob.req("/api/chats")).json.chats.map((c: any) => c.title), ["second chat question"]);
 });
+
+test("connectors: sealed, token never returned, sent to Claude and GPT as remote MCP, not to Grok", async () => {
+  const s = await setup({ XAI_API_KEY: "xai-owner-key-123", FROST_WALLET_URL: "https://wallet.example.com/frost" });
+  const ob = s.ob;
+  assert.equal((await ob.req("/api/connectors/stripe", { method: "PUT", body: { url: "http://mcp.stripe.com" } })).status, 400);
+  assert.equal((await ob.req("/api/connectors/stripe", { method: "PUT", body: { url: "https://127.0.0.1/mcp" } })).status, 400);
+  assert.equal((await ob.req("/api/connectors/bad%20name!", { method: "PUT", body: { url: "https://mcp.stripe.com" } })).status, 400);
+  assert.equal((await ob.req("/api/connectors/stripe", { method: "PUT", body: { url: "https://mcp.stripe.com", token: "rk_agent_secret_123456" } })).status, 200);
+  assert.equal((await ob.req("/api/connectors/deepwiki", { method: "PUT", body: { url: "https://mcp.deepwiki.com/mcp" } })).status, 200);
+  const list = await ob.req("/api/connectors");
+  assert.deepEqual(list.json.connectors.map((c: any) => [c.name, c.hasToken]), [["deepwiki", false], ["stripe", true]]);
+  assert.doesNotMatch(JSON.stringify(list.json), /rk_agent_secret/);
+  const me = (await ob.req("/api/me")).json;
+  assert.ok(!me.keys.some((k: string) => k.startsWith("mcp:")));
+  assert.equal(me.wallet, "https://wallet.example.com/frost");
+
+  await ob.req("/api/ask", { body: { room: "private", prompt: "my balance?", requestId: uuid(), providers: [{ id: "openai", model: "m1" }, { id: "anthropic", model: "m1" }, { id: "xai", model: "m1" }] } });
+  const gpt = s.calls.find((c) => c.url.includes("/v1/responses"))!.body;
+  assert.deepEqual(gpt.tools.find((t: any) => t.server_label === "stripe"), { type: "mcp", server_label: "stripe", server_url: "https://mcp.stripe.com/", require_approval: "never", authorization: "rk_agent_secret_123456" });
+  const claude = s.calls.find((c) => c.url.includes("/v1/messages"))!.body;
+  assert.deepEqual(claude.mcp_servers.map((m: any) => m.name), ["deepwiki", "stripe"]);
+  assert.deepEqual(claude.tools, [{ type: "mcp_toolset", mcp_server_name: "deepwiki" }, { type: "mcp_toolset", mcp_server_name: "stripe" }]);
+  const grok = s.calls.find((c) => c.url.includes("api.x.ai/v1/chat"))!.body;
+  assert.equal(grok.tools, undefined);
+
+  assert.equal((await ob.req("/api/connectors/stripe", { method: "DELETE" })).status, 200);
+  assert.deepEqual((await ob.req("/api/connectors")).json.connectors.map((c: any) => c.name), ["deepwiki"]);
+});

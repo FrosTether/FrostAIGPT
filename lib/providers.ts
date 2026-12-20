@@ -3,6 +3,7 @@
 // timeouts and retries are shared. Keys never appear in errors or results.
 
 import type { ProviderId } from "./plans.ts";
+import type { Connector } from "./connectors.ts";
 
 export interface Img { mime: "image/png" | "image/jpeg" | "image/webp"; data: string } // base64
 export interface Turn { role: "user" | "assistant"; text: string; author?: string; images?: Img[] }
@@ -12,6 +13,8 @@ export interface AskInput {
   system: string;
   history: Turn[]; // already bounded by the caller
   maxOutputTokens: number;
+  /** Remote MCP servers the provider may call (Claude and GPT only). */
+  connectors?: Connector[];
 }
 
 export interface AskResult {
@@ -58,6 +61,9 @@ export const ADAPTERS: Record<ProviderId, Adapter> = {
               : { role: t.role, content: t.text }),
           max_output_tokens: i.maxOutputTokens,
           store: false,
+          ...(i.connectors?.length
+            ? { tools: i.connectors.map((c) => ({ type: "mcp", server_label: c.name, server_url: c.url, require_approval: "never", ...(c.token ? { authorization: c.token } : {}) })) }
+            : {}),
         },
         { authorization: `Bearer ${key}` },
       ),
@@ -94,8 +100,14 @@ export const ADAPTERS: Record<ProviderId, Adapter> = {
             t.images?.length
               ? { role: t.role, content: [...t.images.map((m) => ({ type: "image", source: { type: "base64", media_type: m.mime, data: m.data } })), { type: "text", text: t.text }] }
               : { role: t.role, content: t.text }),
+          ...(i.connectors?.length
+            ? {
+                mcp_servers: i.connectors.map((c) => ({ type: "url", url: c.url, name: c.name, ...(c.token ? { authorization_token: c.token } : {}) })),
+                tools: i.connectors.map((c) => ({ type: "mcp_toolset", mcp_server_name: c.name })),
+              }
+            : {}),
         },
-        { "x-api-key": key, "anthropic-version": "2023-06-01" },
+        { "x-api-key": key, "anthropic-version": "2023-06-01", ...(i.connectors?.length ? { "anthropic-beta": "mcp-client-2025-11-20" } : {}) },
       ),
     }),
     parse: (j, model) => ({
@@ -263,7 +275,7 @@ export interface CallOpts {
   sleep?: (ms: number) => Promise<void>;
 }
 
-async function send(provider: ProviderId, key: string, b: Built, o: CallOpts): Promise<any> {
+async function send(provider: ProviderId, key: string, b: Built, o: CallOpts, secrets: string[] = [key]): Promise<any> {
   const f = o.fetchImpl ?? fetch;
   const retries = o.retries ?? 2;
   const sleep = o.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
@@ -281,7 +293,7 @@ async function send(provider: ProviderId, key: string, b: Built, o: CallOpts): P
         const e = JSON.parse(body);
         detail += ` ${e.error?.message ?? e.message ?? ""}`.trimEnd();
       } catch {}
-      err = new ProviderError(provider, res.status, redact(detail, [key]).slice(0, 300), transient);
+      err = new ProviderError(provider, res.status, redact(detail, secrets).slice(0, 300), transient);
     } catch (e: any) {
       if (e instanceof ProviderError) throw e;
       err = new ProviderError(provider, null, e?.name === "AbortError" ? "timed out" : "network error", true);
@@ -296,7 +308,8 @@ async function send(provider: ProviderId, key: string, b: Built, o: CallOpts): P
 export async function ask(provider: ProviderId, key: string, input: AskInput, o: CallOpts = {}): Promise<AskResult> {
   const a = ADAPTERS[provider];
   const bounded = { ...input, history: boundHistory(input.history, a.historyChars) };
-  return a.parse(await send(provider, key, a.build(key, bounded), o), input.model);
+  const secrets = [key, ...(input.connectors ?? []).map((c) => c.token ?? "").filter(Boolean)];
+  return a.parse(await send(provider, key, a.build(key, bounded), o, secrets), input.model);
 }
 
 /** Test connection and fetch real model IDs; used instead of hardcoded IDs. */

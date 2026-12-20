@@ -78,7 +78,7 @@ interface Me {
   plan: { id: string; label: string; maxProvidersPerAsk: number; crossReview: boolean; maxOwnedTeamRooms: number | null; asksPerHour: number | null; historyDays: number | null; sponsoredCentsPerMonth: number | null };
   subscription: { status: string; current_period_end: number; provider: string } | null;
   usage: { sponsoredSpentCents: number; sponsoredLimitCents: number | null; asksLastHour: number };
-  keys: string[]; serverKeys: string[]; processors: string[];
+  keys: string[]; serverKeys: string[]; processors: string[]; wallet?: string | null;
   plans: { free: any; pro: any };
 }
 let me: Me | null = null;
@@ -101,6 +101,35 @@ let chainSteps: { id: ProviderId; role: string }[] = (() => {
 const ROLE_IDEAS = ["Draft a plan", "Write the code", "Find bugs and fix them", "Critique and find gaps", "Make it simpler", "Write tests", "Give the final answer"];
 const saveChain = () => { localStorage.setItem("fz_chain", JSON.stringify(chainSteps)); localStorage.setItem("fz_mode", askMode); };
 const modelCache: Partial<Record<ProviderId, string[]>> = {};
+// Easy mode (for seniors and first-timers): big text, one AI picked for you, no extra buttons.
+let easy = localStorage.getItem("fz_easy") === "1";
+const EASY_ORDER: ProviderId[] = ["anthropic", "openai", "gemini", "xai", "meta"];
+const EASY_PREFER: Record<ProviderId, RegExp[]> = {
+  anthropic: [/sonnet/, /opus/, /claude/],
+  openai: [/^gpt-5(\.\d+)?$/, /^gpt-5/, /^gpt-4o$/, /^gpt/],
+  gemini: [/flash$/, /flash/, /pro/],
+  xai: [/^grok-\d[\w.]*$/, /grok/],
+  meta: [/muse/, /./],
+};
+function setEasy(on: boolean) {
+  easy = on; localStorage.setItem("fz_easy", on ? "1" : "0");
+  document.body.classList.toggle("easy", on);
+  $("btn-easy").textContent = on ? "Easy mode: on" : "Easy mode: off";
+}
+/** One AI the person can use, with a model picked for them. */
+async function easyPick(): Promise<{ id: ProviderId; model: string } | null> {
+  const usable = EASY_ORDER.filter((id) => me!.keys.includes(id) || me!.serverKeys.includes(id));
+  for (const id of usable) {
+    if (modelChoice[id]?.trim()) return { id, model: modelChoice[id]!.trim() };
+    try {
+      const list = modelCache[id] ?? (modelCache[id] = (await api<{ models: string[] }>(`/api/models/${id}`)).models.sort());
+      const newest = [...list].reverse();
+      const model = EASY_PREFER[id].map((re) => newest.find((m) => re.test(m) && !/(audio|realtime|image|embed|tts|search|mini|nano|lite|preview|vision)/.test(m))).find(Boolean) ?? newest[0];
+      if (model) { modelChoice[id] = model; localStorage.setItem("fz_models", JSON.stringify(modelChoice)); return { id, model }; }
+    } catch { /* try the next AI */ }
+  }
+  return null;
+}
 interface Att { name: string; mime: string; data: string; kind: "text" | "image"; size: number; preview?: string }
 let lastAsk: { prompt: string; requestId: string; providers: { id: ProviderId; model: string; role?: string }[]; crossReview: boolean; attachments: Att[]; mode?: "chain"; admins?: ProviderId[]; intent?: "chat" | "build" } | null = null;
 let pending: Att[] = [];
@@ -554,6 +583,7 @@ function modelSummary(): string {
   return on.length ? on.join(" · ") : "pick models";
 }
 
+const EASY_SUGGESTIONS = ["Explain this in simple words", "Help me write a message to my family", "Is this email a scam?", "What should I cook tonight?"];
 const SUGGESTIONS = ["Review this code for bugs", "Explain this error", "Write a Cloudflare Worker that…", "Compare two approaches"];
 const FLAKE = '<svg class="flake" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M4.9 6l14.2 12M19.1 6L4.9 18M12 2l-2 2m2-2l2 2M12 22l-2-2m2 2l2-2M4.9 6l.4 2.7M4.9 6l2.7-.4M19.1 18l-.4-2.7m.4 2.7l-2.7.4M19.1 6l-2.7-.4m2.7.4l-.4 2.7M4.9 18l2.7.4M4.9 18l.4-2.7"/></svg>';
 
@@ -597,6 +627,16 @@ function workspace() {
   send.onclick = async () => {
     const text = prompt.value.trim();
     if (!text) return;
+    if (easy) {
+      const pick = await easyPick();
+      if (!pick) { settingsModal(); return toast("Add one AI key first. Ask the person who set this up for you.", true); }
+      const sig = JSON.stringify([room, text, pick, "easy", pending.map((a) => [a.name, a.size])]);
+      if (!lastAsk || (lastAsk as any).sig !== sig) {
+        lastAsk = { prompt: text, requestId: crypto.randomUUID(), providers: [pick], crossReview: false, attachments: [...pending], admins: [], intent: "chat" };
+        (lastAsk as any).sig = sig;
+      }
+      return runAsk(lastAsk, send, () => { prompt.value = ""; grow(); pending = []; renderChips(); });
+    }
     const chain = askMode === "chain";
     const providers = chain
       ? chainSteps.map((s) => ({ id: s.id, model: (modelChoice[s.id] ?? "").trim(), role: s.role.trim() }))
@@ -612,11 +652,15 @@ function workspace() {
     await runAsk(lastAsk, send, () => { prompt.value = ""; grow(); pending = []; renderChips(); });
   };
 
-  const box = h("div", { className: "box" }, chips, h("div", { className: "row" }, plus, prompt, send));
+  const talk = h("button", { type: "button", className: "round talk", "aria-label": "Talk instead of typing" });
+  talk.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3"/></svg>';
+  talk.onclick = voiceConference;
+  const box = h("div", { className: "box" }, chips, h("div", { className: "row" }, plus, prompt, talk, send));
   box.addEventListener("dragover", (e) => { e.preventDefault(); box.classList.add("drop"); });
   box.addEventListener("dragleave", () => box.classList.remove("drop"));
   box.addEventListener("drop", (e) => { e.preventDefault(); box.classList.remove("drop"); if (e.dataTransfer?.files.length) addFiles(e.dataTransfer.files); });
-  const foot = h("div", { className: "foot" }, room.startsWith("team:") ? "Team room: everyone here sees this chat." : "AIs can make mistakes. Check important code.");
+  if (easy) prompt.placeholder = "Type your question";
+  const foot = h("div", { className: "foot" }, easy ? "Tap the microphone to talk, or type and press the arrow." : room.startsWith("team:") ? "Team room: everyone here sees this chat." : "AIs can make mistakes. Check important code.");
 
   $("view").replaceChildren(h("div", { className: "chat" },
     h("div", { id: "feed", className: "feed" }),
@@ -629,6 +673,13 @@ function workspace() {
 
 function emptyState(): HTMLElement {
   const flake = h("div"); flake.innerHTML = FLAKE;
+  if (easy) return h("div", { className: "empty" }, flake.firstElementChild!, h("h1", {}, "Hi, I'm Frost.it. Ask me anything."),
+    h("p", { className: "muted" }, "Type below, or tap the microphone and talk."),
+    h("div", { className: "suggest" }, ...EASY_SUGGESTIONS.map((t) => {
+      const b = h("button", {}, t);
+      b.onclick = () => { const p = (window as any).__prompt as HTMLTextAreaElement; p.value = t; p.focus(); p.dispatchEvent(new Event("input")); };
+      return b;
+    })));
   return h("div", { className: "empty" }, flake.firstElementChild!, h("h1", {}, intent === "build" ? "What should Frost.it build?" : "Hi, I'm Frost.it. What's on your mind?"),
     h("p", { className: "muted" }, `${modelSummary()} ${askMode === "solo" ? "is" : "are"} on it. Slide out the menu on the left to switch systems.`),
     h("div", { className: "suggest" }, ...SUGGESTIONS.map((t) => {
@@ -910,11 +961,63 @@ function settingsModal() {
       } catch (e: any) { toast(e.message, true); } finally { save.disabled = false; }
     };
     del.onclick = async () => { await api(`/api/keys/${p.id}`, { method: "DELETE" }); delete modelCache[p.id]; me = await api<Me>("/api/me"); settingsModal(); workspace(); };
-    return h("div", { className: "prov", style: `--c:${p.color};margin-bottom:10px` }, h("header", {}, p.label, has ? h("small", { className: "ok" }, "saved") : null), input, h("div", { className: "row", style: "margin-top:8px" }, save, del));
+    const [where, url] = KEY_PAGES[p.id];
+    const get = h("a", { href: url, target: "_blank", rel: "noopener", className: "small" }, `Get a ${p.label} key at ${where} ↗`);
+    return h("div", { className: "prov", style: `--c:${p.color};margin-bottom:10px` }, h("header", {}, p.label, has ? h("small", { className: "ok" }, "saved") : null), input, h("div", { className: "row", style: "margin-top:8px;align-items:center;flex-wrap:wrap" }, save, del, get));
   });
+  const wallet = me!.wallet
+    ? h("div", { className: "prov wallet", style: "--c:var(--ice);margin-bottom:14px" },
+        h("header", {}, "Frost.wav wallet"),
+        h("p", { className: "small muted", style: "margin:4px 0 8px" }, "Your Frost wallet for FrostQoin and Frost services."),
+        Object.assign(h("button", { type: "button", className: "primary" }, "Open Frost.wav ↗"), { onclick: () => window.open(me!.wallet!, "_blank", "noopener") }))
+    : null;
+  const conn = h("div", { id: "connectors" }, h("p", { className: "small muted" }, "Loading connectors…"));
   modal(h("h2", {}, "Your API keys"),
-    h("p", { className: "small muted" }, "Keys are tested with the provider, then encrypted on the server (AES-256-GCM) and never shown again or sent to your browser."),
-    ...rows);
+    h("p", { className: "small muted" }, "Bring your own keys: each AI bills you directly, never FrozenGPT. Keys are tested with the provider, then encrypted on the server (AES-256-GCM) and never shown again or sent to your browser."),
+    ...(wallet ? [wallet] : []), ...rows, conn);
+  renderConnectors(conn);
+}
+
+const KEY_PAGES: Record<ProviderId, [string, string]> = {
+  anthropic: ["console.anthropic.com", "https://console.anthropic.com/settings/keys"],
+  openai: ["platform.openai.com", "https://platform.openai.com/api-keys"],
+  xai: ["console.x.ai", "https://console.x.ai/"],
+  gemini: ["aistudio.google.com", "https://aistudio.google.com/apikey"],
+  meta: ["dev.meta.ai", "https://dev.meta.ai/"],
+};
+
+interface ConnectorList { connectors: { name: string; url: string; hasToken: boolean }[]; presets: { name: string; label: string; url: string; tokenHelp: string }[]; max: number }
+async function renderConnectors(box: HTMLElement) {
+  let d: ConnectorList;
+  try { d = await api<ConnectorList>("/api/connectors"); } catch (e: any) { box.replaceChildren(h("p", { className: "small bad" }, e.message)); return; }
+  const name = h("input", { placeholder: "Name, like stripe", autocomplete: "off", maxLength: 32 });
+  const url = h("input", { placeholder: "https://… server address", autocomplete: "off", inputMode: "url" });
+  const token = h("input", { type: "password", placeholder: "Token (if the server needs one)", autocomplete: "off" });
+  const help = h("p", { className: "small muted", style: "margin:6px 0 0" });
+  const add = h("button", { className: "primary" }, "Add connector");
+  add.onclick = async () => {
+    add.disabled = true;
+    try {
+      await api(`/api/connectors/${encodeURIComponent(name.value.trim().toLowerCase())}`, { method: "PUT", body: { url: url.value.trim(), token: token.value.trim() } });
+      toast(`${name.value.trim()} connected. Claude and GPT can use it now.`);
+      renderConnectors(box);
+    } catch (e: any) { toast(e.message, true); } finally { add.disabled = false; }
+  };
+  const presets = h("div", { className: "chips-row" }, ...d.presets.map((p) => {
+    const b = h("button", { type: "button", className: "tiny" }, `+ ${p.label}`);
+    b.onclick = () => { name.value = p.name; url.value = p.url; help.textContent = p.tokenHelp; token.focus(); };
+    return b;
+  }));
+  const list = d.connectors.map((c) => {
+    const rm = h("button", { className: "danger tiny" }, "Remove");
+    rm.onclick = async () => { await api(`/api/connectors/${encodeURIComponent(c.name)}`, { method: "DELETE" }); renderConnectors(box); };
+    return h("div", { className: "conn-row" }, h("div", {}, h("b", {}, c.name), h("div", { className: "small muted mono" }, c.url), c.hasToken ? h("small", { className: "ok" }, "token saved") : null), rm);
+  });
+  box.replaceChildren(
+    h("h3", { style: "margin:18px 0 4px" }, "Connectors (plugins)"),
+    h("p", { className: "small muted", style: "margin:0 0 8px" }, "Connect tools like Stripe or GitHub. Claude and GPT can then look things up and take actions there for you, using your token. Give each token only the access you want the AIs to have."),
+    ...list,
+    d.connectors.length < d.max ? h("div", { className: "prov", style: "--c:var(--ice)" }, presets, name, url, token, help, h("div", { className: "row", style: "margin-top:8px" }, add)) : h("p", { className: "small muted" }, `That's the limit of ${d.max} connectors.`));
 }
 
 function planModal() {
@@ -1076,8 +1179,10 @@ $("scrim").onclick = closeDrawer;
 $("btn-new").onclick = () => openRoom(newChatId());
 $("btn-new2").onclick = () => openRoom(newChatId());
 $("model-pill").onclick = modelSheet;
-for (const id of ["btn-settings", "btn-rooms", "btn-admin", "plan", "btn-upgrade", "btn-install"]) $(id).addEventListener("click", closeDrawer);
+for (const id of ["btn-settings", "btn-easy", "btn-rooms", "btn-admin", "plan", "btn-upgrade", "btn-install"]) $(id).addEventListener("click", closeDrawer);
 $("btn-settings").onclick = settingsModal;
+$("btn-easy").onclick = () => { setEasy(!easy); workspace(); };
+setEasy(easy);
 $("btn-upgrade").onclick = planModal;
 $("plan").onclick = planModal;
 $("btn-rooms").onclick = roomsModal;

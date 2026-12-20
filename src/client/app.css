@@ -221,3 +221,18 @@ h3.sub{font-size:14px;color:var(--muted);font-weight:600;margin:14px 0 6px}
 .sys-row.on{background:var(--panel2);border-color:var(--line2)}
 .sys-row.on .nm{font-weight:600}
 .sys-edit{font-size:13px;text-align:left;padding:6px 10px}
+/* talk button: only shown in Easy mode */
+.round.talk{display:none;background:var(--panel2);border:1px solid var(--line2);color:var(--text)}
+.prov a{color:var(--ice)}
+body.easy .pill .names{display:none}
+.chips-row{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px}
+.conn-row{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 10px;border:1px solid var(--line);border-radius:12px;margin-bottom:8px}
+.conn-row .mono{font-size:12px}
+.prov input + input{margin-top:6px}
+/* Easy mode: bigger everything, one AI, fewer buttons */
+body.easy #view,body.easy #modal,body.easy #drawer{zoom:1.25}
+body.easy .seg.intent,body.easy .round.plus,body.easy .admin-toggle,body.easy #btn-rooms{display:none!important}
+body.easy .round.talk{display:grid;width:48px;height:48px}
+body.easy .round.send{width:48px;height:48px}
+body.easy .suggest button{font-size:17px;padding:12px 16px}
+body.easy .answer .txt{line-height:1.7}

@@ -9,6 +9,7 @@ import { PLANS, resolvePlan, checkAsk, checkFeature, ownerIds, type Plan, type P
 import { chooseKey, claim, settle, priceOf, costCents, monthStart, ENV_KEY, type D1Like } from "../lib/billing.ts";
 import { ADAPTERS, ask, listModels, explainFailure, type Turn, type Img } from "../lib/providers.ts";
 import { seal, open } from "../lib/vault.ts";
+import { connectorName, connectorUrl, CONNECTOR_PREFIX, MAX_CONNECTORS, MCP_PROVIDERS, PRESETS, type Connector } from "../lib/connectors.ts";
 import { siteAccess, roomAccess, redeemInvite, sha256Hex } from "../lib/access.ts";
 import { handleBilling, enabledProcessors, type PayEnv } from "../lib/payments.ts";
 import { verify, challengeMessage, userIdFromSpki, unb64, b64 } from "../lib/fotr.ts";
@@ -25,6 +26,7 @@ export interface Env extends PayEnv {
   XAI_API_KEY?: string;
   GEMINI_API_KEY?: string;
   META_API_KEY?: string;
+  FROST_WALLET_URL?: string; // Frost.wav wallet link shown next to API keys
   [k: string]: unknown;
 }
 
@@ -139,6 +141,27 @@ async function sponsoredSpent(db: D1Like, userId: string, now: number): Promise<
   return r?.c ?? 0;
 }
 
+/** The person's connectors, unsealed. Bad rows are skipped, never shown. */
+async function userConnectors(db: D1Like, env: Env, userId: string): Promise<Connector[]> {
+  if (!env.FINUX_VAULT) return [];
+  const rows = await db.prepare(`SELECT service, sealed FROM provider_keys WHERE owner=? AND service LIKE 'mcp:%' ORDER BY service`)
+    .bind(userId).all<{ service: string; sealed: string }>();
+  const out: Connector[] = [];
+  for (const r of rows.results.slice(0, MAX_CONNECTORS)) {
+    try {
+      const c = JSON.parse(await open(env.FINUX_VAULT, userId, r.service, r.sealed));
+      const url = connectorUrl(c.url);
+      if (url) out.push({ name: r.service.slice(CONNECTOR_PREFIX.length), url, ...(c.token ? { token: String(c.token) } : {}) });
+    } catch { /* unreadable row: skip */ }
+  }
+  return out;
+}
+
+function walletUrl(env: Env): string | null {
+  const u = typeof env.FROST_WALLET_URL === "string" ? env.FROST_WALLET_URL.trim() : "";
+  return /^https:\/\/[^\s]+$/.test(u) ? u : null;
+}
+
 async function userKey(db: D1Like, env: Env, userId: string, provider: ProviderId): Promise<string | null> {
   const row = await db.prepare(`SELECT sealed FROM provider_keys WHERE owner=? AND service=?`).bind(userId, provider).first<{ sealed: string }>();
   if (!row || !env.FINUX_VAULT) return null;
@@ -215,8 +238,9 @@ async function runProvider(args: {
   }
   // ask → save → settle
   try {
-    const r = await ask(pick.id, choice.key, { model: pick.model, system: args.system ?? SYSTEM_PROMPT, history: args.history, maxOutputTokens: MAX_OUTPUT_TOKENS },
-      { fetchImpl: deps.fetchImpl, timeoutMs: 90_000 });
+    const connectors = MCP_PROVIDERS.includes(pick.id) ? await userConnectors(db, env, user.id) : [];
+    const r = await ask(pick.id, choice.key, { model: pick.model, system: args.system ?? SYSTEM_PROMPT, history: args.history, maxOutputTokens: MAX_OUTPUT_TOKENS, connectors },
+      { fetchImpl: deps.fetchImpl, timeoutMs: connectors.length ? 150_000 : 90_000 });
     const text = r.text.replace(LABEL_PREFIX, "").trim() || "(empty answer)";
     await db.prepare(
       `INSERT OR IGNORE INTO posts (owner, repo, room, author, body, sent, request_id, kind, provider, model) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -568,9 +592,10 @@ export async function handle(req: Request, rawEnv: Env, assets: Assets, deps: De
         user: { id: user.id, name: user.name },
         member, owner: isOwner, plan, subscription: sub,
         usage: { sponsoredSpentCents: await sponsoredSpent(db, user.id, now), sponsoredLimitCents: plan.sponsoredCentsPerMonth, asksLastHour: await asksLastHour(db, user.id, now) },
-        keys: keys.results.map((k) => k.service),
+        keys: keys.results.map((k) => k.service).filter((k) => !k.startsWith(CONNECTOR_PREFIX)),
         serverKeys: isOwner ? PROVIDERS.filter((p) => !!env[ENV_KEY[p]]) : [],
         processors: enabledProcessors(env),
+        wallet: walletUrl(env),
         plans: { free: PLANS.free, pro: PLANS.pro },
       });
     }
@@ -640,7 +665,7 @@ export async function handle(req: Request, rawEnv: Env, assets: Assets, deps: De
     // ----- provider keys (bring your own) -----
     if (req.method === "GET" && path === "/api/keys") {
       const keys = await db.prepare(`SELECT service FROM provider_keys WHERE owner=?`).bind(user.id).all<{ service: string }>();
-      return json(200, { keys: keys.results.map((k) => k.service) });
+      return json(200, { keys: keys.results.map((k) => k.service).filter((k) => !k.startsWith(CONNECTOR_PREFIX)) });
     }
     const keyMatch = path.match(/^\/api\/keys\/(openai|anthropic|xai|gemini|meta)$/);
     if (keyMatch && req.method === "PUT") {
@@ -665,6 +690,39 @@ export async function handle(req: Request, rawEnv: Env, assets: Assets, deps: De
       await audit(db, user.id, "key.delete", keyMatch[1], null, now);
       return json(200, { ok: true });
     }
+    // ----- connectors (remote MCP servers the AIs can use) -----
+    if (req.method === "GET" && path === "/api/connectors") {
+      const list = await userConnectors(db, env, user.id);
+      return json(200, {
+        connectors: list.map((c) => ({ name: c.name, url: c.url, hasToken: !!c.token })),
+        presets: PRESETS, max: MAX_CONNECTORS, providers: MCP_PROVIDERS,
+      });
+    }
+    const connMatch = path.match(/^\/api\/connectors\/([^/]+)$/);
+    if (connMatch && req.method === "PUT") {
+      if (!env.FINUX_VAULT) return err(503, "Connector storage isn't set up on this server yet.");
+      const name = connectorName(decodeURIComponent(connMatch[1]));
+      if (!name) return err(400, "Use a short name: letters, numbers, - or _.");
+      const b = await body<{ url: string; token?: string }>(req);
+      const url = connectorUrl(b.url);
+      if (!url) return err(400, "Use the server's public https:// address.");
+      const token = str(b.token, 2000);
+      const service = CONNECTOR_PREFIX + name;
+      const existing = await userConnectors(db, env, user.id);
+      if (!existing.some((c) => c.name === name) && existing.length >= MAX_CONNECTORS) return err(400, `You can add up to ${MAX_CONNECTORS} connectors.`);
+      await db.prepare(`INSERT INTO provider_keys (owner, service, sealed) VALUES (?, ?, ?) ON CONFLICT(owner, service) DO UPDATE SET sealed=excluded.sealed`)
+        .bind(user.id, service, await seal(env.FINUX_VAULT, user.id, service, JSON.stringify({ url, ...(token ? { token } : {}) }))).run();
+      await audit(db, user.id, "connector.replace", service, null, now);
+      return json(200, { ok: true });
+    }
+    if (connMatch && req.method === "DELETE") {
+      const name = connectorName(decodeURIComponent(connMatch[1]));
+      if (!name) return err(400, "Unknown connector.");
+      await db.prepare(`DELETE FROM provider_keys WHERE owner=? AND service=?`).bind(user.id, CONNECTOR_PREFIX + name).run();
+      await audit(db, user.id, "connector.delete", CONNECTOR_PREFIX + name, null, now);
+      return json(200, { ok: true });
+    }
+
     const modelsMatch = path.match(/^\/api\/models\/(openai|anthropic|xai|gemini|meta)$/);
     if (modelsMatch && req.method === "GET") {
       const provider = modelsMatch[1] as ProviderId;
