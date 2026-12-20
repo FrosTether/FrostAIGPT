@@ -1,32 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DatabaseSync } from "node:sqlite";
-import { readFileSync } from "node:fs";
+import { database } from "./database.ts";
 import { PLANS, resolvePlan, checkAsk, checkFeature } from "../lib/plans.ts";
-import { chooseKey, claim, settle, costCents, type D1Like } from "../lib/billing.ts";
+import { chooseKey, claim, settle, costCents, estimateBudget } from "../lib/billing.ts";
 import { ADAPTERS, ask, listModels, mergeRoles, redact, type AskInput } from "../lib/providers.ts";
 import { seal, open } from "../lib/vault.ts";
 import { roomAccess, siteAccess, redeemInvite, sha256Hex } from "../lib/access.ts";
 
 // Minimal D1 shim over SQLite, running the real migration.
-function d1(): D1Like {
-  const db = new DatabaseSync(":memory:");
-  db.exec(`CREATE TABLE posts(id INTEGER PRIMARY KEY, owner TEXT, repo TEXT, room TEXT, author TEXT, body TEXT, sent INTEGER);
-           CREATE TABLE provider_keys(owner TEXT, service TEXT, sealed TEXT, PRIMARY KEY(owner, service));`);
-  db.exec(readFileSync(new URL("../db/0002_freemium_multiuser.sql", import.meta.url), "utf8"));
-  return {
-    prepare: (sql) => ({
-      bind: (...v) => {
-        const st = db.prepare(sql);
-        return {
-          first: async () => (st.get(...(v as any[])) as any) ?? null,
-          run: async () => ({ meta: { changes: Number(st.run(...(v as any[])).changes) } }),
-          all: async () => ({ results: st.all(...(v as any[])) as any[] }),
-        };
-      },
-    }),
-  };
-}
+const d1 = () => database().db;
 
 const ENV = {
   OWNER_USER_IDS: "jacob",
@@ -79,14 +61,19 @@ test("Pro never spends the owner's server keys, even for priced models", async (
 test("sponsored budget engine (if a plan ever gets one): unpriced refused, budget enforced", async () => {
   const db = d1();
   const base = { db, env: ENV, userId: "bob", plan: { ...PLANS.pro, sponsoredCentsPerMonth: 500 }, userKey: null, promptChars: 3000, maxOutputTokens: 1000 };
-  const unpriced = await chooseKey({ ...base, provider: "anthropic", model: "x" });
+  // Even a priced, positive budget must never grant a customer an env key.
+  for (const plan of [base.plan, PLANS.owner]) {
+    const choice = await chooseKey({ ...base, plan, provider: "openai", model: "m1" });
+    assert.equal(!choice.ok && choice.code, "no_key");
+  }
+  const unpriced = await estimateBudget({ ...base, provider: "anthropic", model: "x" });
   assert.equal(!unpriced.ok && unpriced.code, "unpriced_model");
-  const c = await chooseKey({ ...base, provider: "openai", model: "m1" });
-  assert.ok(c.ok && c.sponsored);
+  const c = await estimateBudget({ ...base, provider: "openai", model: "m1" });
+  assert.ok(c.ok && !('key' in c));
   assert.equal(c.ok && c.reserveCents, costCents([100, 400], 1000, 1000)); // 1 cent
   // Fill the month's budget.
   await db.prepare(`INSERT INTO usage_ledger (user_id, request_id, provider, model, sponsored, cost_cents, status, created) VALUES ('bob','old','openai','m1',1,500,'done',?)`).bind(Date.now()).run();
-  const over = await chooseKey({ ...base, provider: "openai", model: "m1" });
+  const over = await estimateBudget({ ...base, provider: "openai", model: "m1" });
   assert.equal(!over.ok && over.code, "budget_exhausted");
 });
 

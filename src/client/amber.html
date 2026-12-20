@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Amber Instant Messenger</title>
+<link rel="stylesheet" href="/app.css">
+<script defer src="/amber.js"></script>
+</head>
+<body class="amber">
+<main class="local">
+<a href="/">← FrozenGPT</a>
+<h1>Amber <span>Instant Messenger</span></h1>
+<p>Write here, then paste and send in Signal. Your draft stays in this tab until you copy it.</p>
+<section class="card">
+<label for="contact">Signal contact link</label>
+<input type="url" id="contact" placeholder="https://signal.me/#eu/…" autocomplete="off" spellcheck="false">
+<label for="draft">Message</label>
+<textarea id="draft" rows="6" maxlength="4000" placeholder="Write a message…" autocomplete="off" spellcheck="false"></textarea>
+<div class="row"><button id="copy">Copy message</button><a id="open" class="badge" target="_blank" rel="noreferrer noopener" hidden>Open Signal ↗</a><button class="quiet" id="clear">Clear</button></div>
+<p role="status" aria-live="polite" id="status"></p>
+</section>
+<p class="muted">For a configured Frost.it bridge, start with <code>!frost </code>. Check the recipient in Signal before sending. Amber does not host an inbox or send messages automatically.</p>
+<a href="/local">Set up a local assistant ↗</a>
+</main></body></html>

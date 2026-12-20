@@ -1,3 +1,4 @@
+import { govern } from "../lib/governor.ts";
 // FrozenGPT (Finux Build Pro) request handling.
 // Sign-in is by fOTR sound key: the browser signs a one-time server challenge
 // with the key unlocked from the user's WAV + passphrase. The server keeps
@@ -32,7 +33,7 @@ export interface Env extends PayEnv {
   [k: string]: unknown;
 }
 
-export interface Assets { html: string; js: string; css: string; sw?: string; manifest?: string; icons?: Record<string, string> }
+export interface Assets { local?: Record<string, string>; html: string; js: string; css: string; sw?: string; manifest?: string; icons?: Record<string, string> }
 export interface Deps { fetchImpl?: typeof fetch; now?: () => number }
 
 const PROVIDERS: ProviderId[] = ["openai", "anthropic", "xai", "gemini", "meta"];
@@ -43,7 +44,7 @@ const CHALLENGE_MS = 120_000;
 const MAX_PENDING = 200;
 const MAX_PROMPT = 20_000;
 const MAX_ROLE = 200; // characters in one pass-off step's job description
-const MAX_OUTPUT_TOKENS = 2_000;
+
 const HISTORY_POSTS = 60;
 const MODEL_RE = /^[A-Za-z0-9._:\/-]{1,100}$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -204,7 +205,7 @@ type ProviderOutcome =
 
 async function runProvider(args: {
   db: D1Like; env: Env; plan: Plan; user: User; room: string; requestId: string; kind: "answer" | "review" | "pass";
-  pick: ProviderPick; history: Turn[]; promptChars: number; deps: Deps; now: number; retryFailed?: boolean; system?: string;
+  pick: ProviderPick; output: number; history: Turn[]; promptChars: number; deps: Deps; now: number; retryFailed?: boolean; system?: string;
 }): Promise<ProviderOutcome> {
   const { db, env, plan, user, room, requestId, kind, pick, deps, now } = args;
   const base = { provider: pick.id, model: pick.model };
@@ -213,7 +214,7 @@ async function runProvider(args: {
   const own = await userKey(db, env, user.id, pick.id);
   const choice = await chooseKey({
     db, env: env as Record<string, string | undefined>, plan, userId: user.id, provider: pick.id, model: pick.model,
-    userKey: own, promptChars: args.promptChars, maxOutputTokens: MAX_OUTPUT_TOKENS, now,
+    userKey: own, promptChars: args.promptChars, maxOutputTokens: args.output, now,
   });
   if (!choice.ok) return { ...base, ok: false, code: choice.code, message: choice.message };
   // claim (idempotent per user+request+provider; budget re-checked atomically)
@@ -241,7 +242,7 @@ async function runProvider(args: {
   // ask → save → settle
   try {
     const connectors = MCP_PROVIDERS.includes(pick.id) ? await userConnectors(db, env, user.id) : [];
-    const r = await ask(pick.id, choice.key, { model: pick.model, system: args.system ?? SYSTEM_PROMPT, history: args.history, maxOutputTokens: MAX_OUTPUT_TOKENS, connectors },
+    const r = await ask(pick.id, choice.key, { model: pick.model, system: args.system ?? SYSTEM_PROMPT, history: args.history, maxOutputTokens: args.output, connectors },
       { fetchImpl: deps.fetchImpl, timeoutMs: connectors.length ? 150_000 : 90_000 });
     const text = r.text.replace(LABEL_PREFIX, "").trim() || "(empty answer)";
     await db.prepare(
@@ -251,7 +252,7 @@ async function runProvider(args: {
       .bind(user.id, room, requestId, kind, label).first<{ id: number }>();
     const price = priceOf(env as Record<string, string | undefined>, pick.id, pick.model);
     const cost = choice.sponsored && price
-      ? costCents(price, r.inputTokens ?? Math.ceil(args.promptChars / 3), r.outputTokens ?? MAX_OUTPUT_TOKENS)
+      ? costCents(price, r.inputTokens ?? Math.ceil(args.promptChars / 3), r.outputTokens ?? args.output)
       : 0;
     await settle(db, { userId: user.id, requestId, provider: pick.id }, { ok: true, costCents: cost, postId: saved!.id });
     return { ...base, ok: true, postId: saved!.id, text, sponsored: choice.sponsored, costCents: cost };
@@ -324,7 +325,7 @@ function parseAttachments(v: unknown): { ok: true; files: { name: string; mime: 
 }
 
 async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: Deps, now: number): Promise<Response> {
-  const b = await body<{ room: string; prompt: string; requestId: string; providers: (ProviderPick & { role?: string })[]; crossReview: boolean; retry: boolean; attachments: InAtt[]; mode?: string; admins?: unknown; intent?: string }>(req, MAX_ASK_BODY);
+  const b = await body<{ room: string; prompt: string; requestId: string; providers: (ProviderPick & { role?: string })[]; crossReview: boolean; retry: boolean; attachments: InAtt[]; mode?: string; admins?: unknown; governor?: unknown; intent?: string }>(req, MAX_ASK_BODY);
   const chain = b.mode === "chain";
   const room = normRoom(b.room);
   const prompt = typeof b.prompt === "string" ? b.prompt.trim() : "";
@@ -349,9 +350,10 @@ async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: D
   // resolvePlan → checkAsk
   const plan = await loadPlan(db, env, user.id, now);
   const already = await db.prepare(`SELECT 1 AS x FROM usage_ledger WHERE user_id=? AND request_id=? LIMIT 1`).bind(user.id, requestId).first();
+  const recent = await asksLastHour(db, user.id, now);
   const gate = checkAsk(plan, picks.map((p) => p.id), {
     crossReview: !!b.crossReview && !chain,
-    asksInLastHour: already ? 0 : await asksLastHour(db, user.id, now), // a retry of the same question isn't a new ask
+    asksInLastHour: already ? 0 : recent, // a retry of the same question isn't a new ask
   });
   if (!gate.ok) return err(gate.code === "upgrade_required" ? 402 : 429, gate.message, { code: gate.code });
 
@@ -366,9 +368,16 @@ async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: D
 
   const posts = await roomPosts(db, user.id, room, plan, now, HISTORY_POSTS);
   const names = await nameMap(db, posts.map((p) => p.owner));
-  const kept = posts.filter((p) => !(p.request_id === requestId && p.kind !== "question"));
+  // On retry, anchor the context at this question, even if newer messages arrived.
+  const index = posts.findIndex(p => p.owner === user.id && p.request_id === requestId && p.kind === "question");
+  if (index < 0 || posts[index].body !== prompt) return err(409, "Start a new question to continue.");
+  const kept = posts.slice(0, index + 1);
   const atts = await attachmentsFor(db, user.id, room, kept.filter((p) => p.kind === "question").map((p) => p.request_id ?? ""), true);
-  const history = toTurns(kept, names, atts, requestId);
+  const { history, stats } = govern(toTurns(kept, names, atts, requestId), {
+    mode: b.governor, build: b.intent === "build", providers: picks.length,
+    files: atts.some(a => a.request_id === requestId), pressure: recent / plan.asksPerHour,
+  });
+  const output = stats.output;
   const askedNames = picks.map((p) => ADAPTERS[p.id].label).join(chain ? " → " : ", ");
   const system = chain
     ? `${SYSTEM_PROMPT} This is a FrostAIGPT pass-off chain: ${askedNames}. Each model builds on the work before it and hands a better version to the next.`
@@ -376,10 +385,10 @@ async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: D
   const promptChars = history.reduce((n, t) => n + t.text.length + (t.images?.length ?? 0) * 1500 * 3, system.length);
 
   const sys = b.intent === "build" ? `${system} ${BUILD_PROMPT}` : system;
-  if (chain) return json(200, { requestId, results: await runChain({ db, env, plan, user, room, requestId, picks, roles, history, system: sys, deps, now, retry: !!b.retry }), reviews: [] });
+  if (chain) return json(200, { requestId, governor: stats, results: await runChain({ db, env, plan, user, room, requestId, picks, roles, output, history, system: sys, deps, now, retry: !!b.retry }), reviews: [] });
 
   const settled = await Promise.allSettled(picks.map((pick) =>
-    runProvider({ db, env, plan, user, room, requestId, kind: "answer", pick, history, promptChars, deps, now, retryFailed: !!b.retry, system: sys })));
+    runProvider({ db, env, plan, user, room, requestId, kind: "answer", pick, output, history, promptChars, deps, now, retryFailed: !!b.retry, system: sys })));
   const results: ProviderOutcome[] = settled.map((s, i) =>
     s.status === "fulfilled" ? s.value : { provider: picks[i].id, model: picks[i].model, ok: false, code: "internal", message: "Something went wrong with this model." });
 
@@ -403,11 +412,11 @@ async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: D
     ];
     const chars = reviewHistory.reduce((n, t) => n + t.text.length, SYSTEM_PROMPT.length);
     const rs = await Promise.allSettled(reviewers.map((a) =>
-      runProvider({ db, env, plan, user, room, requestId: `${requestId}:review`, kind: "review", pick: { id: a.provider, model: a.model }, history: reviewHistory, promptChars: chars, deps, now, system: sys })));
+      runProvider({ db, env, plan, user, room, requestId: `${requestId}:review`, kind: "review", output, pick: { id: a.provider, model: a.model }, history: reviewHistory, promptChars: chars, deps, now, system: sys })));
     reviews = rs.map((s, i) =>
       s.status === "fulfilled" ? s.value : { provider: reviewers[i].provider, model: reviewers[i].model, ok: false, code: "internal", message: "Review failed." });
   }
-  return json(200, { requestId, results, reviews });
+  return json(200, { requestId, governor: stats, results, reviews });
 }
 
 /**
@@ -419,7 +428,7 @@ async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: D
  */
 async function runChain(a: {
   db: D1Like; env: Env; plan: Plan; user: User; room: string; requestId: string; picks: ProviderPick[]; roles: string[];
-  history: Turn[]; system: string; deps: Deps; now: number; retry: boolean;
+  output: number; history: Turn[]; system: string; deps: Deps; now: number; retry: boolean;
 }): Promise<ProviderOutcome[]> {
   const results: ProviderOutcome[] = [];
   const handed: Turn[] = [];
@@ -437,7 +446,7 @@ async function runChain(a: {
     const promptChars = history.reduce((s, t) => s + t.text.length + (t.images?.length ?? 0) * 1500 * 3, a.system.length);
     let out: ProviderOutcome;
     try {
-      out = await runProvider({ db: a.db, env: a.env, plan: a.plan, user: a.user, room: a.room, requestId: a.requestId, kind: "pass", pick, history, promptChars, deps: a.deps, now: a.now + i, retryFailed: a.retry, system: a.system });
+      out = await runProvider({ db: a.db, env: a.env, plan: a.plan, user: a.user, room: a.room, requestId: a.requestId, kind: "pass", pick, output: a.output, history, promptChars, deps: a.deps, now: a.now + i, retryFailed: a.retry, system: a.system });
     } catch {
       out = { provider: pick.id, model: pick.model, ok: false, code: "internal", message: "Something went wrong with this model." };
     }
@@ -509,7 +518,9 @@ async function handleConnect(req: Request, env: Env, db: D1Like, url: URL, deps:
     const b = await body<{ redirect_uris: unknown; client_name: unknown }>(req, 20_000);
     const uris = Array.isArray(b.redirect_uris) ? b.redirect_uris.map(allowedRedirect) : [];
     if (!uris.length || uris.length > 5 || uris.some((u) => !u)) return oauthErr(400, "invalid_redirect_uri", "Only ChatGPT and Claude redirect addresses are allowed.");
-    const name = (typeof b.client_name === "string" ? b.client_name : "AI app").replace(/[<>]/g, "").slice(0, 60);
+    // The consent screen must describe the verified callback, not a name chosen by the registrant.
+    const name = new URL(uris[0]!).hostname === "claude.ai" ? "Claude" : "ChatGPT";
+    if (uris.some((u) => new URL(u!).hostname !== new URL(uris[0]!).hostname)) return oauthErr(400, "invalid_redirect_uri", "Use one app per registration.");
     const client_id = await signBlob(vault, { t: "client", r: uris as string[], n: name });
     return json(201, { client_id, client_name: name, redirect_uris: uris, grant_types: ["authorization_code", "refresh_token"], response_types: ["code"], token_endpoint_auth_method: "none", client_id_issued_at: Math.floor(now / 1000) }, CORS);
   }
@@ -517,20 +528,22 @@ async function handleConnect(req: Request, env: Env, db: D1Like, url: URL, deps:
   if (req.method === "GET" && path === "/oauth/authorize") {
     const q = url.searchParams;
     const client = await openBlob(vault, q.get("client_id"), "client", now);
-    const redirect = q.get("redirect_uri") ?? client?.r[0] ?? "";
-    if (!client || !client.r.includes(redirect)) return new Response("Unknown app or redirect address.", { status: 400, headers: { "content-type": "text/plain", ...SECURITY_HEADERS } });
+    const redirect = allowedRedirect(q.get("redirect_uri"));
+    if (!client || !redirect || !client.r.includes(redirect)) return new Response("Unknown app or redirect address.", { status: 400, headers: { "content-type": "text/plain", ...SECURITY_HEADERS } });
     const back = (params: Record<string, string>) => {
       const u = new URL(redirect);
       for (const [k, v] of Object.entries({ ...params, iss: base })) u.searchParams.set(k, v);
       if (q.get("state")) u.searchParams.set("state", q.get("state")!);
       return new Response(null, { status: 302, headers: { location: u.toString(), ...SECURITY_HEADERS } });
     };
+    if ([...q.keys()].some((k) => q.getAll(k).length > 1) || (q.get("state") ?? "").length > 1024) return back({ error: "invalid_request" });
+    if (q.get("scope") && q.get("scope") !== SCOPE) return back({ error: "invalid_scope" });
     if (q.get("response_type") !== "code") return back({ error: "unsupported_response_type" });
     const ch = q.get("code_challenge") ?? "";
     if (q.get("code_challenge_method") !== "S256" || !CHALLENGE_RE.test(ch)) return back({ error: "invalid_request", error_description: "PKCE S256 is required." });
     const res = (q.get("resource") ?? resource).replace(/\/$/, "");
     if (res !== resource && res !== base) return back({ error: "invalid_target" });
-    const reqBlob = await signBlob(vault, { t: "req", c: q.get("client_id")!, r: redirect, ch, st: (q.get("state") ?? "").slice(0, 500), res, exp: now + REQUEST_MS });
+    const reqBlob = await signBlob(vault, { t: "req", g: randHex(16), c: q.get("client_id")!, r: redirect, ch, st: q.get("state") ?? "", res, exp: now + REQUEST_MS });
     // The app asks the person to sign in (sound key) and approve; see /api/oauth/*.
     return new Response(null, { status: 302, headers: { location: `/?connect=${encodeURIComponent(reqBlob)}`, ...SECURITY_HEADERS } });
   }
@@ -539,33 +552,45 @@ async function handleConnect(req: Request, env: Env, db: D1Like, url: URL, deps:
     const ct = req.headers.get("content-type") ?? "";
     const raw = await req.text();
     if (raw.length > 20_000) return oauthErr(400, "invalid_request", "Too large.");
-    const f = ct.includes("json") ? new URLSearchParams(Object.entries(JSON.parse(raw || "{}")).map(([k, v]) => [k, String(v)])) : new URLSearchParams(raw);
+    let f: URLSearchParams;
+    try {
+      f = ct.includes("json") ? new URLSearchParams(Object.entries(JSON.parse(raw)).map(([k, v]) => [k, String(v)])) : new URLSearchParams(raw);
+    } catch { return oauthErr(400, "invalid_request", "Invalid token request."); }
+    if ([...f.keys()].some((k) => f.getAll(k).length !== 1)) return oauthErr(400, "invalid_request", "Duplicate parameter.");
+    if (f.get("scope") && f.get("scope") !== SCOPE) return oauthErr(400, "invalid_scope", "Unsupported scope.");
     const grant = f.get("grant_type");
-    let user: string, client: string, res: string;
+    const invalid = () => oauthErr(400, "invalid_grant", "This authorization is invalid or expired. Connect again.");
+    let previous: string | null = null;
+    let auth;
     if (grant === "authorization_code") {
-      const code = await openBlob(vault, f.get("code"), "code", now);
-      if (!code) return oauthErr(400, "invalid_grant", "The code is wrong or expired.");
-      if (f.get("client_id") && f.get("client_id") !== code.c) return oauthErr(400, "invalid_grant", "Wrong app.");
-      if (f.get("redirect_uri") && f.get("redirect_uri") !== code.r) return oauthErr(400, "invalid_grant", "Wrong redirect.");
-      const v = f.get("code_verifier") ?? "";
-      if (!VERIFIER_RE.test(v) || (await pkceS256(v)) !== code.ch) return oauthErr(400, "invalid_grant", "PKCE check failed.");
-      // Single use: remember the code until it expires. Stored as an already-used challenge
-      // (used is set), so it can never be redeemed as a sign-in challenge.
-      const used = await db.prepare(`INSERT OR IGNORE INTO auth_challenges (id, nonce, purpose, expires, used) VALUES (?, '', 'login', ?, ?)`)
-        .bind(`oc_${await sha256Hex(f.get("code")!)}`, code.exp, now).run();
-      if (used.meta.changes !== 1) return oauthErr(400, "invalid_grant", "That code was already used.");
-      user = code.u; client = code.c; res = code.res;
+      auth = await openBlob(vault, f.get("code"), "code", now);
+      const verifier = f.get("code_verifier") ?? "";
+      if (!auth || f.get("client_id") !== auth.c || f.get("redirect_uri") !== auth.r ||
+          !allowedRedirect(auth.r) || !VERIFIER_RE.test(verifier) || (await pkceS256(verifier)) !== auth.ch) return invalid();
     } else if (grant === "refresh_token") {
-      const rt = await openBlob(vault, f.get("refresh_token"), "rt", now);
-      if (!rt) return oauthErr(400, "invalid_grant", "Sign in again.");
-      user = rt.u; client = rt.c; res = rt.res;
+      auth = await openBlob(vault, f.get("refresh_token"), "rt", now);
+      if (!auth || (f.has("client_id") && f.get("client_id") !== auth.c)) return invalid();
+      previous = await sha256Hex(f.get("refresh_token")!);
     } else return oauthErr(400, "unsupported_grant_type", "Use authorization_code or refresh_token.");
-    if (!(await siteAccess(db, env, user))) return oauthErr(400, "invalid_grant", "This account doesn't have access.");
-    return json(200, {
-      access_token: await signBlob(vault, { t: "at", u: user, res, exp: now + ACCESS_MS }),
-      token_type: "Bearer", expires_in: ACCESS_MS / 1000, scope: SCOPE,
-      refresh_token: await signBlob(vault, { t: "rt", u: user, c: client, res, exp: now + REFRESH_MS }),
-    }, CORS);
+
+    const { u, c, res, g } = auth;
+    if ((res !== resource && res !== base) || (f.has("resource") && f.get("resource")!.replace(/\/$/, "") !== res)) {
+      return oauthErr(400, "invalid_target", "Wrong resource.");
+    }
+    if (!(await siteAccess(db, env, u))) return invalid();
+    const refresh = await signBlob(vault, { t: "rt", g, u, c, res, jti: randHex(16), exp: now + REFRESH_MS });
+    const access = await signBlob(vault, { t: "at", g, u, res, exp: now + ACCESS_MS });
+    // A code can only transition a new approval from NULL. Refresh exchanges
+    // compare and swap the token digest, even for requests in the same millisecond.
+    const rotated = await db.prepare(`UPDATE oauth_grants SET refresh_hash=?, expires=?
+      WHERE id=? AND user_id=? AND expires>? AND refresh_hash IS ?`)
+      .bind(await sha256Hex(refresh), now + REFRESH_MS, g, u, now, previous).run();
+    if (rotated.meta.changes !== 1) {
+      if (previous) await db.prepare("DELETE FROM oauth_grants WHERE id=? AND user_id=?").bind(g, u).run();
+      return invalid();
+    }
+    return json(200, { access_token: access, token_type: "Bearer", expires_in: ACCESS_MS / 1000,
+      scope: SCOPE, refresh_token: refresh }, CORS);
   }
 
   if (path === "/mcp") {
@@ -575,7 +600,9 @@ async function handleConnect(req: Request, env: Env, db: D1Like, url: URL, deps:
     const at = auth.startsWith("Bearer ") ? await openBlob(vault, auth.slice(7), "at", now) : null;
     if (!at || (at.res !== resource && at.res !== base)) return json(401, { error: "invalid_token" }, { ...CORS, ...challenge });
     const user = await db.prepare(`SELECT id, name, status FROM users WHERE id=?`).bind(at.u).first<User>();
-    if (!user || !(await siteAccess(db, env, user.id))) return json(401, { error: "invalid_token" }, { ...CORS, ...challenge });
+    const grant = await db.prepare("SELECT 1 FROM oauth_grants WHERE id=? AND user_id=? AND refresh_hash IS NOT NULL AND expires>?")
+      .bind(at.g, at.u, now).first();
+    if (!grant || !user || !(await siteAccess(db, env, user.id))) return json(401, { error: "invalid_token" }, { ...CORS, ...challenge });
     let msg: any;
     try { msg = JSON.parse(await req.text()); } catch { return json(400, { jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }, CORS); }
     if (Array.isArray(msg)) return json(400, { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Batches aren't supported." } }, CORS);
@@ -620,11 +647,11 @@ const MCP_TOOLS = [
 async function callTool(env: Env, db: D1Like, user: User, name: string, args: any, deps: Deps, now: number) {
   const text = (t: string, isError = false) => ({ content: [{ type: "text", text: t }], isError });
   if (name === "recent_frozengpt_answers") {
-    const limit = Math.min(20, Math.max(1, Number(args?.limit) || 5));
+    const limit = Math.min(20, Math.max(1, Math.floor(Number(args?.limit) || 5)));
     const plan = await loadPlan(db, env, user.id, now);
-    const rows = await db.prepare(`SELECT request_id, kind, author, body FROM posts WHERE owner=? AND room NOT LIKE 'team:%' AND request_id IS NOT NULL ORDER BY id DESC LIMIT ?`)
-      .bind(user.id, limit * 8).all<{ request_id: string; kind: string; author: string; body: string }>();
-    const since = plan.historyDays == null ? null : plan.historyDays;
+    const rows = await db.prepare(`SELECT request_id, kind, author, body FROM posts WHERE owner=? AND room NOT LIKE 'team:%' AND request_id IS NOT NULL AND sent>=? ORDER BY id DESC LIMIT ?`)
+      .bind(user.id, plan.historyDays == null ? 0 : now - plan.historyDays * 86_400_000, limit * 8).all<{ request_id: string; kind: string; author: string; body: string }>();
+    const since = plan.historyDays;
     const groups = new Map<string, string[]>();
     for (const r of rows.results.reverse()) {
       const g = groups.get(r.request_id) ?? []; groups.set(r.request_id, g);
@@ -641,7 +668,8 @@ async function callTool(env: Env, db: D1Like, user: User, name: string, args: an
   const keyFor = async (p: ProviderId) => (await userKey(db, env, user.id, p)) ?? (isOwner ? ((env[ENV_KEY[p]] as string | undefined) ?? null) : null);
   const order: ProviderId[] = ["anthropic", "openai", "gemini", "xai", "meta"];
   const want = String(args?.ai ?? "auto");
-  const candidates = want === "team" ? order : want in AI_NAMES ? [AI_NAMES[want]] : order;
+  if (!["auto", "team"].includes(want) && !Object.hasOwn(AI_NAMES, want)) return text("Unknown AI.", true);
+  const candidates = Object.hasOwn(AI_NAMES, want) ? [AI_NAMES[want]] : order;
   const providers: ProviderPick[] = [];
   for (const p of candidates) {
     const key = await keyFor(p);
@@ -659,6 +687,15 @@ async function callTool(env: Env, db: D1Like, user: User, name: string, args: an
 }
 
 export async function handle(req: Request, rawEnv: Env, assets: Assets, deps: Deps = {}): Promise<Response> {
+  try {
+    return await route(req, rawEnv, assets, deps);
+  } catch {
+    // A database or transport exception may contain an input or a credential.
+    return err(500, "Server error. Try again.");
+  }
+}
+
+async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Promise<Response> {
   const env = stripeOnly(rawEnv);
   const url = new URL(req.url);
   const path = url.pathname;
@@ -669,6 +706,20 @@ export async function handle(req: Request, rawEnv: Env, assets: Assets, deps: De
   const connect = await handleConnect(req, env, db, url, deps, now);
   if (connect) return connect;
 
+  if (req.method === "GET" && path.startsWith("/local") && assets.local?.[path]) {
+    const html = path === "/local";
+    return new Response(assets.local[path], { headers: {
+      ...SECURITY_HEADERS, "cache-control": "no-cache",
+      "content-type": html ? "text/html; charset=utf-8" : "text/plain; charset=utf-8",
+      "content-security-policy": "default-src 'none'; style-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      ...(!html && path !== "/local/LICENSE" ? { "content-disposition": `attachment; filename="${path.split("/").pop()}"` } : {}),
+    } });
+  }
+  if (req.method === "GET" && ["/amber", "/amber.js"].includes(path) && assets.local?.[path]) {
+    return new Response(assets.local[path], { headers: { ...SECURITY_HEADERS, "cache-control": "no-store",
+      "content-type": path === "/amber" ? "text/html; charset=utf-8" : "text/javascript; charset=utf-8",
+      "content-security-policy": "default-src 'none'; style-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'" } });
+  }
   // Static app
   if (req.method === "GET" && (path === "/" || path === "/index.html")) {
     return new Response(assets.html, {
@@ -727,7 +778,7 @@ export async function handle(req: Request, rawEnv: Env, assets: Assets, deps: De
   // Every other API call must come from our own page.
   if (req.headers.get("x-finux") !== "build") return err(403, "Forbidden.");
 
-  try {
+  {
     // ----- fOTR sign-in -----
     if (req.method === "POST" && path === "/api/auth/challenge") {
       const { purpose } = await body<{ purpose: string }>(req);
@@ -791,6 +842,8 @@ export async function handle(req: Request, rawEnv: Env, assets: Assets, deps: De
     // ----- signed in from here on -----
     const user = await currentUser(req, db, now);
     if (!user) return err(401, "Sign in with your sound key.");
+    const expected = req.headers.get("x-frozen-account");
+    if (expected && expected !== user.id) return err(409, "The signed-in account changed. Reload before continuing.");
     const isOwner = ownerIds(env).has(user.id);
 
     if (req.method === "GET" && path === "/api/me") {
@@ -802,7 +855,7 @@ export async function handle(req: Request, rawEnv: Env, assets: Assets, deps: De
         user: { id: user.id, name: user.name },
         member, owner: isOwner, plan, subscription: sub,
         usage: { sponsoredSpentCents: await sponsoredSpent(db, user.id, now), sponsoredLimitCents: plan.sponsoredCentsPerMonth, asksLastHour: await asksLastHour(db, user.id, now) },
-        keys: keys.results.map((k) => k.service).filter((k) => !k.startsWith(CONNECTOR_PREFIX)),
+        keys: keys.results.map((k) => k.service).filter((k) => PROVIDERS.includes(k as ProviderId)),
         serverKeys: isOwner ? PROVIDERS.filter((p) => !!env[ENV_KEY[p]]) : [],
         processors: enabledProcessors(env),
         wallet: walletUrl(env),
@@ -824,19 +877,30 @@ export async function handle(req: Request, rawEnv: Env, assets: Assets, deps: De
       const b = req.method === "POST" ? await body<{ connect: string }>(req) : { connect: url.searchParams.get("connect") ?? "" };
       const r = await openBlob(env.FINUX_VAULT, b.connect, "req", now);
       const client = r ? await openBlob(env.FINUX_VAULT, r.c, "client", now) : null;
-      if (!r || !client || !client.r.includes(r.r)) return err(400, "That connect link expired. Start again from the app.");
-      if (req.method === "GET") return json(200, { app: client.n, host: new URL(r.r).hostname });
+      if (!r || !client || !allowedRedirect(r.r) || !client.r.includes(r.r)) return err(400, "That connect link expired. Start again from the app.");
+      const host = new URL(r.r).hostname;
+      if (path === "/api/oauth/request" && (req.method === "GET" || req.method === "POST")) {
+        return json(200, { app: host === "claude.ai" ? "Claude" : "ChatGPT", host });
+      }
       if (req.method !== "POST") return err(405, "Use POST.");
-      const code = await signBlob(env.FINUX_VAULT, { t: "code", u: user.id, c: r.c, r: r.r, ch: r.ch, res: r.res, exp: now + CODE_MS });
+      await db.prepare("DELETE FROM oauth_grants WHERE expires<=?").bind(now).run();
+      const grant = await db.prepare("INSERT OR IGNORE INTO oauth_grants (id, user_id, expires) VALUES (?, ?, ?)")
+        .bind(r.g, user.id, r.exp).run();
+      if (!grant.meta.changes) return err(400, "This request has already been approved.");
+      const code = await signBlob(env.FINUX_VAULT, { t: "code", g: r.g, u: user.id, c: r.c, r: r.r, ch: r.ch, res: r.res, exp: now + CODE_MS });
       const back = new URL(r.r);
       back.searchParams.set("code", code);
       back.searchParams.set("iss", origin(env, url));
       if (r.st) back.searchParams.set("state", r.st);
-      await audit(db, user.id, "oauth.approve", new URL(r.r).hostname, { app: client.n }, now);
+      await audit(db, user.id, "oauth.approve", host, null, now);
       return json(200, { redirect: back.toString() });
     }
 
-    // Billing options/checkout/portal for any signed-in user.
+    // Never sell a plan before the account can use it. Existing customers
+    // must retain access to cancellation even after membership is revoked.
+    if (path === "/api/billing/checkout" && !(await siteAccess(db, env, user.id))) {
+      return err(403, "Wait for access approval before subscribing.", { code: "pending" });
+    }
     if (path.startsWith("/api/billing/")) return handleBilling(req, env, db, user.id, deps.fetchImpl ?? fetch);
 
     // siteAccess: everything below needs an active membership.
@@ -893,20 +957,20 @@ export async function handle(req: Request, rawEnv: Env, assets: Assets, deps: De
     // ----- provider keys (bring your own) -----
     if (req.method === "GET" && path === "/api/keys") {
       const keys = await db.prepare(`SELECT service FROM provider_keys WHERE owner=?`).bind(user.id).all<{ service: string }>();
-      return json(200, { keys: keys.results.map((k) => k.service).filter((k) => !k.startsWith(CONNECTOR_PREFIX)) });
+      return json(200, { keys: keys.results.map((k) => k.service).filter((k) => PROVIDERS.includes(k as ProviderId)) });
     }
     const keyMatch = path.match(/^\/api\/keys\/(openai|anthropic|xai|gemini|meta)$/);
     if (keyMatch && req.method === "PUT") {
       const provider = keyMatch[1] as ProviderId;
       if (!env.FINUX_VAULT) return err(503, "Key storage isn't set up on this server yet.");
       const { key } = await body<{ key: string }>(req);
-      const k = str(key, 400);
-      if (k.length < 10) return err(400, "Paste the full API key.");
+      const k = typeof key === "string" ? key.trim() : "";
+      if (!/^[!-~]{10,1024}$/.test(k)) return err(400, "Paste the full API key.");
       let models: string[];
       try {
         models = await listModels(provider, k, { fetchImpl: deps.fetchImpl, timeoutMs: 20_000 });
-      } catch (e: any) {
-        return err(400, `${ADAPTERS[provider].label} didn't accept that key. ${String(e?.message ?? "").slice(0, 200)}`);
+      } catch {
+        return err(400, `Could not verify your ${ADAPTERS[provider].label} key. Check it and try again.`);
       }
       await db.prepare(`INSERT INTO provider_keys (owner, service, sealed) VALUES (?, ?, ?) ON CONFLICT(owner, service) DO UPDATE SET sealed=excluded.sealed`)
         .bind(user.id, provider, await seal(env.FINUX_VAULT, user.id, provider, k)).run();
@@ -933,8 +997,10 @@ export async function handle(req: Request, rawEnv: Env, assets: Assets, deps: De
       if (!name) return err(400, "Use a short name: letters, numbers, - or _.");
       const b = await body<{ url: string; token?: string }>(req);
       const url = connectorUrl(b.url);
-      if (!url) return err(400, "Use the server's public https:// address.");
-      const token = str(b.token, 2000);
+      if (!url) return err(400, "Use a public HTTPS address without query parameters or credentials.");
+      const token = typeof b.token === "string" ? b.token.trim() : "";
+      if (token && !/^[!-~]{8,2000}$/.test(token)) return err(400, "Check your connector token.");
+      if (token && (url.includes(token) || name.includes(token))) return err(400, "Keep tokens in the token field only.");
       const service = CONNECTOR_PREFIX + name;
       const existing = await userConnectors(db, env, user.id);
       if (!existing.some((c) => c.name === name) && existing.length >= MAX_CONNECTORS) return err(400, `You can add up to ${MAX_CONNECTORS} connectors.`);
@@ -959,8 +1025,8 @@ export async function handle(req: Request, rawEnv: Env, assets: Assets, deps: De
       try {
         const models = await listModels(provider, key, { fetchImpl: deps.fetchImpl, timeoutMs: 20_000 });
         return json(200, { models: models.slice(0, 300) });
-      } catch (e: any) {
-        return err(502, String(e?.message ?? "Couldn't load models").slice(0, 200));
+      } catch {
+        return err(502, "Couldn't load models. Check your key and connection.");
       }
     }
 
@@ -970,10 +1036,10 @@ export async function handle(req: Request, rawEnv: Env, assets: Assets, deps: De
       const since = plan.historyDays == null ? 0 : now - plan.historyDays * 86_400_000;
       const r = await db.prepare(
         `SELECT p.room AS room, MAX(p.sent) AS updated,
-                (SELECT body FROM posts f WHERE f.owner=p.owner AND f.room=p.room AND f.kind='question' ORDER BY f.id LIMIT 1) AS title
+                (SELECT body FROM posts f WHERE f.owner=p.owner AND f.room=p.room AND f.kind='question' AND f.sent>=? ORDER BY f.id LIMIT 1) AS title
          FROM posts p WHERE p.owner=? AND (p.room='private' OR p.room LIKE 'chat:%') AND p.sent>=?
-         GROUP BY p.room ORDER BY updated DESC LIMIT 60`,
-      ).bind(user.id, since).all<{ room: string; updated: number; title: string | null }>();
+         GROUP BY p.room ORDER BY updated DESC, MAX(p.id) DESC LIMIT 60`,
+      ).bind(since, user.id, since).all<{ room: string; updated: number; title: string | null }>();
       return json(200, { chats: r.results.map((c) => ({ room: c.room, updated: c.updated, title: (c.title ?? "New chat").replace(/\s+/g, " ").slice(0, 80) })) });
     }
     const chatDel = req.method === "DELETE" ? path.match(/^\/api\/chats\/((?:chat:[0-9a-f]{16})|private)$/) : null;
@@ -1051,13 +1117,17 @@ export async function handle(req: Request, rawEnv: Env, assets: Assets, deps: De
       if (req.method === "POST" && (path === "/api/admin/approve" || path === "/api/admin/revoke")) {
         const { userId } = await body<{ userId: string }>(req);
         const id = str(userId, 64);
+        if (!/^fk_[0-9a-f]{40}$/.test(id)) return err(400, "Invalid account.");
         if (ownerIds(env).has(id)) return err(400, "That's an owner account.");
         if (path.endsWith("approve")) {
           await db.prepare(`INSERT INTO site_members (user_id, status, joined) VALUES (?, 'active', ?) ON CONFLICT(user_id) DO UPDATE SET status='active'`).bind(id, now).run();
           await db.prepare(`UPDATE users SET status='active' WHERE id=?`).bind(id).run();
         } else {
-          await db.prepare(`UPDATE site_members SET status='revoked' WHERE user_id=?`).bind(id).run();
-          await db.prepare(`DELETE FROM sessions WHERE user_id=?`).bind(id).run();
+          await db.batch([
+            db.prepare("INSERT INTO site_members (user_id,status,joined) VALUES (?, 'revoked', ?) ON CONFLICT(user_id) DO UPDATE SET status='revoked'").bind(id, now),
+            db.prepare("DELETE FROM sessions WHERE user_id=?").bind(id),
+            db.prepare("DELETE FROM oauth_grants WHERE user_id=?").bind(id),
+          ]);
         }
         await audit(db, user.id, path.endsWith("approve") ? "member.approve" : "member.revoke", id, null, now);
         return json(200, { ok: true });
@@ -1068,9 +1138,6 @@ export async function handle(req: Request, rawEnv: Env, assets: Assets, deps: De
       }
     }
     return err(404, "Unknown route.");
-  } catch (e: any) {
-    console.error("request failed", path, e?.message);
-    return err(500, "Server error. Try again.");
   }
 }
 
@@ -1084,7 +1151,7 @@ async function serveFile(req: Request, env: Env, db: D1Like, id: number, now: nu
   if (!a || !allowed) return new Response("Not found", { status: 404, headers: SECURITY_HEADERS });
   const headers = {
     ...SECURITY_HEADERS,
-    "cache-control": "private, max-age=3600",
+    "cache-control": "private, no-store",
     "content-security-policy": "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox",
     "content-disposition": `inline; filename*=UTF-8''${encodeURIComponent(a.name)}`,
   };
