@@ -94,7 +94,7 @@ interface Me {
 let me: Me | null = null;
 let room = "private";
 const modelChoice: Partial<Record<ProviderId, string>> = JSON.parse(localStorage.getItem("fz_models") ?? "{}");
-const enabled: Partial<Record<ProviderId, boolean>> = JSON.parse(localStorage.getItem("fz_enabled") ?? '{"openai":true,"anthropic":true}');
+const enabled: Partial<Record<ProviderId, boolean>> = JSON.parse(localStorage.getItem("fz_enabled") ?? '{"gemini":true,"openai":true,"anthropic":true}');
 // Pass-off builder (FrostAIGPT network): models answer one after another, each building on the last.
 // Systems: FrostWAIV picks one AI per question, one model on its own, the team side by side,
 // a pass-off chain, or Runner (Claude plans, GPT runs it, Claude checks).
@@ -117,14 +117,44 @@ const saveChain = () => { localStorage.setItem("fz_chain", JSON.stringify(chainS
 const modelCache: Partial<Record<ProviderId, string[]>> = {};
 // Easy mode (for seniors and first-timers): big text, one AI picked for you, no extra buttons.
 let easy = localStorage.getItem("fz_easy") === "1";
-const EASY_ORDER: ProviderId[] = ["anthropic", "openai", "gemini", "xai", "meta"];
+const EASY_ORDER: ProviderId[] = ["gemini", "anthropic", "openai", "xai", "meta"];
 const EASY_PREFER: Record<ProviderId, RegExp[]> = {
   anthropic: [/sonnet/, /opus/, /claude/],
-  openai: [/^gpt-5(\.\d+)?$/, /^gpt-5/, /^gpt-4o$/, /^gpt/],
-  gemini: [/flash$/, /flash/, /pro/],
+  openai: [/^gpt-\d+(\.\d+)?(-[a-z]+)?$/, /^gpt-4o$/, /^gpt/],
+  gemini: [/^gemini-[\d.]+-pro$/, /pro-latest$/, /pro/, /flash$/, /flash/],
   xai: [/^grok-\d[\w.]*$/, /grok/],
   meta: [/muse/, /./],
 };
+// Model picking, made simple: only each AI's own chat models are offered, and the best one is
+// picked for you. A saved choice that isn't a chat model (an agent or preview build) is dropped.
+const FAMILY: Record<ProviderId, RegExp> = {
+  openai: /^(gpt-|o[134](?:-|$))/i, anthropic: /^claude-/i, gemini: /^gemini-/i, xai: /^grok-/i, meta: /^(?:meta[.\/-])?(muse|llama)/i,
+};
+const NOT_CHAT = /embed|image|audio|tts|vision-only|transcrib|realtime|whisper|search|moderation|instruct-|native-audio|code-interpreter|computer-use|deep-research|video|live-|robotics/i;
+function chatModels(id: ProviderId, list: string[]): string[] {
+  const ok = list.filter((m) => FAMILY[id].test(m) && !NOT_CHAT.test(m));
+  return ok.length ? ok : list;
+}
+function bestModel(id: ProviderId, list: string[]): string | undefined {
+  const newest = [...chatModels(id, list)].sort().reverse();
+  return EASY_PREFER[id].map((re) => newest.find((m) => re.test(m) && !/(mini|nano|lite|preview|exp-|vision)/.test(m))).find(Boolean)
+    ?? newest.find((m) => !/preview|exp-/.test(m)) ?? newest[0];
+}
+/** The model to use for an AI: the saved choice, or the best one on the person's key. */
+async function ensureModel(id: ProviderId): Promise<string> {
+  const saved = modelChoice[id]?.trim();
+  if (saved) return saved;
+  try {
+    const list = modelCache[id] ?? (modelCache[id] = (await api<{ models: string[] }>(`/api/models/${id}`)).models.sort());
+    const m = bestModel(id, list);
+    if (m) { modelChoice[id] = m; localStorage.setItem("fz_models", JSON.stringify(modelChoice)); return m; }
+  } catch { /* no key or couldn't list */ }
+  return "";
+}
+for (const id of Object.keys(modelChoice) as ProviderId[]) {
+  if (FAMILY[id] && (!FAMILY[id].test(modelChoice[id] ?? "") || NOT_CHAT.test(modelChoice[id] ?? ""))) delete modelChoice[id];
+}
+localStorage.setItem("fz_models", JSON.stringify(modelChoice));
 function setEasy(on: boolean) {
   easy = on; localStorage.setItem("fz_easy", on ? "1" : "0");
   document.body.classList.toggle("easy", on);
@@ -154,8 +184,7 @@ async function easyPick(): Promise<{ id: ProviderId; model: string } | null> {
     if (modelChoice[id]?.trim()) return { id, model: modelChoice[id]!.trim() };
     try {
       const list = modelCache[id] ?? (modelCache[id] = (await api<{ models: string[] }>(`/api/models/${id}`)).models.sort());
-      const newest = [...list].reverse();
-      const model = EASY_PREFER[id].map((re) => newest.find((m) => re.test(m) && !/(audio|realtime|image|embed|tts|search|mini|nano|lite|preview|vision)/.test(m))).find(Boolean) ?? newest[0];
+      const model = bestModel(id, list);
       if (model) { modelChoice[id] = model; localStorage.setItem("fz_models", JSON.stringify(modelChoice)); return { id, model }; }
     } catch { /* try the next AI */ }
   }
@@ -441,10 +470,12 @@ function providerPanel(p: (typeof PROVIDERS)[number]): HTMLElement {
   const note = h("div", { className: "note" });
   box.onchange = () => { enabled[p.id] = box.checked; localStorage.setItem("fz_enabled", JSON.stringify(enabled)); $("model-names").textContent = modelSummary(); };
   sel.onchange = () => { modelChoice[p.id] = sel.value; localStorage.setItem("fz_models", JSON.stringify(modelChoice)); };
-  const fill = (models: string[]) => {
-    sel.replaceChildren(...models.map((m) => h("option", { value: m }, m)));
+  const fill = (all: string[]) => {
+    const models = chatModels(p.id, all);
+    const best = bestModel(p.id, all);
+    sel.replaceChildren(...models.map((m) => h("option", { value: m }, m === best ? `${m} (recommended)` : m)));
     if (modelChoice[p.id] && models.includes(modelChoice[p.id]!)) sel.value = modelChoice[p.id]!;
-    else if (models[0]) { sel.value = models[0]; modelChoice[p.id] = models[0]; }
+    else if (best) { sel.value = best; modelChoice[p.id] = best; localStorage.setItem("fz_models", JSON.stringify(modelChoice)); }
   };
   const head = h("header", {}, h("label", {}, box, h("span", { className: "swatch" }), p.label, adminTag(p)), hasKey ? h("small", { className: "ok" }, "key ✓") : null);
   if (!hasKey) {
@@ -816,6 +847,8 @@ function workspace() {
       providers = [w.pick];
       toast(`FrostWAIV picked ${PROVIDERS.find((p) => p.id === w.pick.id)!.label} (${w.reason}).`);
     }
+    // Fill in any AI that has no model picked yet with its recommended one.
+    for (const p of providers) if (!p.model) p.model = await ensureModel(p.id);
     if (runner && providers.some((p) => !p.model)) { modelSheet(); return toast("Runner mode needs Claude and GPT connected, each with a model version picked.", true); }
     if (!providers.length || providers.some((p) => !p.model)) { modelSheet(); return toast(providers.length ? (chain ? "Add a key and pick a model version for each step." : "Choose a model for each AI you ticked.") : "Pick at least one model.", true); }
     const sig = JSON.stringify([room, text, providers, chain, intent, pending.map((a) => [a.name, a.size])]);
