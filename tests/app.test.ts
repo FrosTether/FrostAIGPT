@@ -738,3 +738,30 @@ test("a broken connector doesn't take the AI down: one retry without connectors"
   assert.equal(r.json.results[0].ok, true);
   assert.deepEqual(seen, [true, false]);
 });
+
+test("an invite can let several people in, shows in the invite list, and can be revoked", async () => {
+  const s = await setup();
+  const made = (await s.ob.req("/api/invites", { body: { days: 7, uses: 2 } })).json;
+  assert.equal(made.uses, 2);
+  const join = async (i: number) => (await new Browser(s.env, s.deps).register(await identity(i), `P${i}`, made.token)).json;
+  const me = async (b: Browser) => (await b.req("/api/me")).json;
+  const a = new Browser(s.env, s.deps); await a.register(await identity(3), "Ann", made.token);
+  assert.equal((await me(a)).member, true);
+  const b = new Browser(s.env, s.deps); await b.register(await identity(4), "Bo", made.token);
+  assert.equal((await me(b)).member, true);
+  const c = new Browser(s.env, s.deps); await c.register(await identity(5), "Cy", made.token);
+  assert.notEqual((await me(c)).member, true, "only 2 seats");
+  // The same person can't take two seats.
+  assert.equal((await a.req("/api/invites/redeem", { body: { token: made.token } })).status, 400);
+  const list = (await s.ob.req("/api/invites")).json.invites;
+  assert.equal(list.length, 1);
+  assert.deepEqual([list[0].uses, list[0].maxUses], [2, 2]);
+  assert.match(list[0].joined, /Ann/); assert.match(list[0].joined, /Bo/);
+  assert.ok(!JSON.stringify(list).includes(made.token), "the link itself isn't listed");
+  const two = (await s.ob.req("/api/invites", { body: { days: 7, uses: 5 } })).json;
+  const id = (await s.ob.req("/api/invites")).json.invites.find((x: any) => x.maxUses === 5).id;
+  assert.equal((await s.ob.req("/api/invites/revoke", { body: { id } })).status, 200);
+  const d = new Browser(s.env, s.deps); await d.register(await identity(6), "Di", two.token);
+  assert.notEqual((await me(d)).member, true, "a revoked invite lets no one in");
+  void join;
+});

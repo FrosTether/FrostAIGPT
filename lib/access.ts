@@ -28,21 +28,30 @@ export async function sha256Hex(s: string): Promise<string> {
 
 export async function redeemInvite(db: D1Like, userId: string, token: string, now = Date.now()): Promise<boolean> {
   const hash = await sha256Hex(token);
-  // Test the same predicate inside one transaction, then consume the invite
-  // last. A revoked account can't consume it or claim a successful sign-in.
-  const available = `token_hash=? AND used_by IS NULL AND revoked IS NULL AND expires>?
-    AND NOT EXISTS (SELECT 1 FROM site_members WHERE user_id=? AND status='revoked')`;
-  const args = [hash, now, userId];
+  // One transaction. The first statement claims a seat on the invite (a use left, not
+  // revoked or expired, not already used by this person, and the account isn't revoked).
+  // Everything after it runs only if that claim happened in this call.
   const results = await db.batch([
-    db.prepare(`INSERT OR IGNORE INTO site_members (user_id, status, joined)
-      SELECT ?, 'active', ? FROM invites WHERE ${available}`).bind(userId, now, ...args),
-    db.prepare(`INSERT INTO room_members (room_id, user_id, role, revoked, added)
-      SELECT room_id, ?, role, NULL, ? FROM invites WHERE room_id IS NOT NULL AND ${available}
-      ON CONFLICT(room_id, user_id) DO UPDATE SET role=excluded.role, revoked=NULL
-      WHERE room_members.role != 'owner'`).bind(userId, now, ...args),
-    db.prepare(`INSERT INTO audit_events (actor, action, target, created)
-      SELECT ?, 'invite.redeem', COALESCE(room_id, 'site'), ? FROM invites WHERE ${available}`).bind(userId, now, ...args),
-    db.prepare(`UPDATE invites SET used_by=? WHERE ${available}`).bind(userId, ...args),
+    db.prepare(`INSERT OR IGNORE INTO invite_uses (token_hash, user_id, at)
+      SELECT token_hash, ?, ? FROM invites WHERE token_hash=? AND uses < max_uses AND revoked IS NULL AND expires>?
+        AND NOT EXISTS (SELECT 1 FROM site_members WHERE user_id=? AND status='revoked')`).bind(userId, now, hash, now, userId),
+    ...claimed(db, hash, userId, now),
   ]);
-  return results.at(-1)!.meta.changes === 1;
+  return results[0].meta.changes === 1;
+}
+
+function claimed(db: D1Like, hash: string, userId: string, now: number) {
+  const mine = `EXISTS (SELECT 1 FROM invite_uses WHERE token_hash=? AND user_id=? AND at=?)`;
+  const args = [hash, userId, now];
+  return [
+    db.prepare(`INSERT OR IGNORE INTO site_members (user_id, status, joined)
+      SELECT ?, 'active', ? FROM invites WHERE token_hash=? AND ${mine}`).bind(userId, now, hash, ...args),
+    db.prepare(`INSERT INTO room_members (room_id, user_id, role, revoked, added)
+      SELECT room_id, ?, role, NULL, ? FROM invites WHERE token_hash=? AND room_id IS NOT NULL AND ${mine}
+      ON CONFLICT(room_id, user_id) DO UPDATE SET role=excluded.role, revoked=NULL
+      WHERE room_members.role != 'owner'`).bind(userId, now, hash, ...args),
+    db.prepare(`INSERT INTO audit_events (actor, action, target, created)
+      SELECT ?, 'invite.redeem', COALESCE(room_id, 'site'), ? FROM invites WHERE token_hash=? AND ${mine}`).bind(userId, now, hash, ...args),
+    db.prepare(`UPDATE invites SET uses = uses + 1, used_by = ? WHERE token_hash=? AND ${mine}`).bind(userId, hash, ...args),
+  ];
 }
