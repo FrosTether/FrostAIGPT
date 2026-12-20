@@ -1,5 +1,5 @@
 // OAuth 2.1 (authorization code + PKCE S256, dynamic client registration) so ChatGPT
-// (and Claude) can connect to FrozenGPT's MCP server for a signed-in person.
+// (and Claude) can connect to Finux's MCP server for a signed-in person.
 // Signed blobs carry the client and resource. D1 keeps an approval ID and a
 // digest of its current refresh token so each authorization is revocable.
 

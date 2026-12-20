@@ -7,7 +7,7 @@ import { createSoundKey, challengeMessage, sign, b64, type Identity } from "../l
 
 const HOST = "frozengpt.finux.tech";
 const ITER = 100_000;
-const assets = { html: "<html>app</html>", js: "/*js*/", css: "/*css*/", sw: "/*sw*/", manifest: '{"name":"FrozenGPT"}', icons: { "/icon-192.png": "iVBORw0KGgo=" } };
+const assets = { html: "<html>app</html>", js: "/*js*/", css: "/*css*/", sw: "/*sw*/", manifest: '{"name":"Finux"}', icons: { "/icon-192.png": "iVBORw0KGgo=" } };
 
 const d1 = () => database().db;
 
@@ -540,11 +540,11 @@ test("ChatGPT app: OAuth (DCR + PKCE, approve in app) then MCP tools ask the per
 
   const rpc = async (method: string, params: unknown = {}) => (await (await raw("/mcp", { method: "POST", headers: { authorization: `Bearer ${tok.access_token}`, "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) })).json() as any);
   assert.equal((await rpc("initialize", { protocolVersion: "2025-06-18" })).result.protocolVersion, "2025-06-18");
-  assert.deepEqual((await rpc("tools/list")).result.tools.map((t: any) => t.name), ["ask_frozengpt", "recent_frozengpt_answers"]);
-  const ans = await rpc("tools/call", { name: "ask_frozengpt", arguments: { question: "hello from chatgpt", ai: "team" } });
+  assert.deepEqual((await rpc("tools/list")).result.tools.map((t: any) => t.name), ["ask_finux", "recent_finux_answers"]);
+  const ans = await rpc("tools/call", { name: "ask_finux", arguments: { question: "hello from chatgpt", ai: "team" } });
   assert.match(ans.result.content[0].text, /claude says hi/);
   assert.match(ans.result.content[0].text, /openai says hi/);
-  const recent = await rpc("tools/call", { name: "recent_frozengpt_answers", arguments: { limit: 1 } });
+  const recent = await rpc("tools/call", { name: "recent_finux_answers", arguments: { limit: 1 } });
   assert.match(recent.result.content[0].text, /Q: hello from chatgpt/);
   // A forged token is refused
   assert.equal((await raw("/mcp", { method: "POST", headers: { authorization: `Bearer ${tok.access_token}x` }, body: "{}" })).status, 401);
@@ -621,18 +621,18 @@ test("OAuth binds approval, client, redirect and resource, rotates refresh token
   assert.ok(next.refresh_token && next.refresh_token !== tokens.refresh_token);
   const rpc = (token: string, name: string) => b.req("/mcp", { headers: { authorization: "Bearer " + token },
     body: { id: 1, method: "tools/call", params: { name, arguments: { question: "hello" } } } });
-  const result = await rpc(next.access_token, "ask_frozengpt");
+  const result = await rpc(next.access_token, "ask_finux");
   assert.equal(result.json.result.isError, true);
   assert.equal(s.calls.length, 0, "MCP never borrows owner keys");
   await s.env.DB.prepare("INSERT INTO posts (owner,room,author,body,sent,request_id,kind) VALUES (?,?,?,?,?,?,?)")
     .bind((await identity(1)).userId,"private","Alice","expired-history",1,uuid(),"question").run();
-  assert.doesNotMatch(JSON.stringify((await rpc(next.access_token, "recent_frozengpt_answers")).json), /expired-history/);
+  assert.doesNotMatch(JSON.stringify((await rpc(next.access_token, "recent_finux_answers")).json), /expired-history/);
   assert.equal((await exchange(rt)).status, 400);
-  assert.equal((await rpc(next.access_token, "recent_frozengpt_answers")).status, 401);
+  assert.equal((await rpc(next.access_token, "recent_finux_answers")).status, 401);
   assert.equal((await exchange({ ...rt, refresh_token: next.refresh_token })).status, 400);
   const fresh = (await exchange(await authorize())).json;
   for (const action of ["revoke", "approve"]) await s.ob.req("/api/admin/" + action, { body: { userId: (await identity(1)).userId } });
-  assert.equal((await rpc(fresh.access_token, "recent_frozengpt_answers")).status, 401);
+  assert.equal((await rpc(fresh.access_token, "recent_finux_answers")).status, 401);
 });
 
 test("governor changes actual provider output caps and preserves all chain handoffs", async () => {

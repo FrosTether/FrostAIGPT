@@ -1,7 +1,7 @@
 {
   "id": "/",
-  "name": "FrozenGPT by Finux",
-  "short_name": "FrozenGPT",
+  "name": "Finux",
+  "short_name": "Finux",
   "description": "GPT, Claude, Grok, Gemini and Muse in one engineering workspace.",
   "start_url": "/?source=app",
   "scope": "/",
