@@ -1125,6 +1125,31 @@ async function adminModal() {
 }
 
 // ---------- boot ----------
+// Connecting ChatGPT or Claude to this account (OAuth): keep the request across sign-in.
+{
+  const c = new URLSearchParams(location.search).get("connect");
+  if (c) { sessionStorage.setItem("fz_connect", c); history.replaceState(null, "", "/"); }
+}
+async function connectModal() {
+  const c = sessionStorage.getItem("fz_connect");
+  if (!c) return;
+  sessionStorage.removeItem("fz_connect");
+  let info: { app: string; host: string };
+  try { info = await api(`/api/oauth/request?connect=${encodeURIComponent(c)}`); } catch (e: any) { return toast(e.message, true); }
+  const allow = h("button", { className: "primary" }, `Allow ${info.app}`);
+  const deny = h("button", {}, "Cancel");
+  allow.onclick = async () => {
+    allow.disabled = true;
+    try { const r = await api<{ redirect: string }>("/api/oauth/approve", { body: { connect: c } }); location.href = r.redirect; }
+    catch (e: any) { toast(e.message, true); allow.disabled = false; }
+  };
+  deny.onclick = () => ($("modal") as HTMLDialogElement).close();
+  modal(h("h2", {}, `Connect ${info.app} to FrozenGPT?`),
+    h("p", {}, `${info.app} (${info.host}) will be able to ask your AIs in FrozenGPT and read your recent answers, as you.`),
+    h("p", { className: "small muted" }, "It uses your own API keys, and answers are saved in your FrozenGPT history. It never sees your keys or your sound key. To disconnect, remove FrozenGPT in that app's settings."),
+    h("div", { className: "row", style: "margin-top:14px" }, allow, deny));
+}
+
 async function boot() {
   try {
     me = await api<Me>("/api/me");
@@ -1141,6 +1166,7 @@ async function boot() {
   }
   room = newChatId();
   workspace();
+  connectModal();
   if (new URLSearchParams(location.search).get("upgrade")) { history.replaceState(null, "", "/"); if (!me.owner && me.plan.id !== "pro") planModal(); }
   const billing = new URLSearchParams(location.search).get("billing");
   if (billing === "success") {

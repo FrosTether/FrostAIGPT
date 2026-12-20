@@ -515,3 +515,53 @@ test("Qoin.me wallet page is served and the Frost.wav button points to it by def
   assert.match(page.res.headers.get("content-security-policy") ?? "", /default-src 'none'/);
   assert.equal((await s.ob.req("/api/me")).json.wallet, "/qoinme");
 });
+
+test("ChatGPT app: OAuth (DCR + PKCE, approve in app) then MCP tools ask the person's own AIs", async () => {
+  const s = await setup();
+  const raw = async (path: string, init: RequestInit = {}) => handle(new Request(`https://${HOST}${path}`, init), s.env, assets, s.deps);
+  const prm = await (await raw("/.well-known/oauth-protected-resource")).json() as any;
+  assert.equal(prm.resource, `https://${HOST}/mcp`);
+  const asm = await (await raw("/.well-known/oauth-authorization-server")).json() as any;
+  assert.deepEqual(asm.code_challenge_methods_supported, ["S256"]);
+  // Unauthenticated MCP gets a challenge pointing at the metadata
+  const un = await raw("/mcp", { method: "POST", body: "{}" });
+  assert.equal(un.status, 401);
+  assert.match(un.headers.get("www-authenticate") ?? "", /resource_metadata=/);
+  // Only ChatGPT/Claude redirects can register
+  assert.equal((await raw("/oauth/register", { method: "POST", body: JSON.stringify({ redirect_uris: ["https://evil.example/cb"] }) })).status, 400);
+  const redirect = "https://chatgpt.com/connector_platform_oauth_redirect";
+  const reg = await (await raw("/oauth/register", { method: "POST", body: JSON.stringify({ redirect_uris: [redirect], client_name: "ChatGPT" }) })).json() as any;
+  const verifier = "v".repeat(50);
+  const { pkceS256 } = await import("../lib/oauth.ts");
+  const challenge = await pkceS256(verifier);
+  const az = await raw(`/oauth/authorize?response_type=code&client_id=${encodeURIComponent(reg.client_id)}&redirect_uri=${encodeURIComponent(redirect)}&code_challenge=${challenge}&code_challenge_method=S256&state=xyz&resource=${encodeURIComponent(`https://${HOST}/mcp`)}`);
+  assert.equal(az.status, 302);
+  const connect = new URL(az.headers.get("location")!, `https://${HOST}`).searchParams.get("connect")!;
+  // Approve needs a signed-in session and the app header
+  assert.equal((await new Browser(s.env, s.deps).req("/api/oauth/approve", { body: { connect } })).status, 401);
+  assert.equal((await s.ob.req(`/api/oauth/request?connect=${encodeURIComponent(connect)}`)).json.app, "ChatGPT");
+  const ap = await s.ob.req("/api/oauth/approve", { body: { connect } });
+  const back = new URL(ap.json.redirect);
+  assert.equal(back.origin + back.pathname, redirect);
+  assert.equal(back.searchParams.get("state"), "xyz");
+  const code = back.searchParams.get("code")!;
+  const form = (o: Record<string, string>) => ({ method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(o).toString() });
+  assert.equal((await raw("/oauth/token", form({ grant_type: "authorization_code", code, code_verifier: "w".repeat(50), redirect_uri: redirect, client_id: reg.client_id }))).status, 400);
+  const tok = await (await raw("/oauth/token", form({ grant_type: "authorization_code", code, code_verifier: verifier, redirect_uri: redirect, client_id: reg.client_id }))).json() as any;
+  assert.ok(tok.access_token && tok.refresh_token);
+  // Codes are single use
+  assert.equal((await raw("/oauth/token", form({ grant_type: "authorization_code", code, code_verifier: verifier, redirect_uri: redirect, client_id: reg.client_id }))).status, 400);
+  const refreshed = await (await raw("/oauth/token", form({ grant_type: "refresh_token", refresh_token: tok.refresh_token }))).json() as any;
+  assert.ok(refreshed.access_token);
+
+  const rpc = async (method: string, params: unknown = {}) => (await (await raw("/mcp", { method: "POST", headers: { authorization: `Bearer ${tok.access_token}`, "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) })).json() as any);
+  assert.equal((await rpc("initialize", { protocolVersion: "2025-06-18" })).result.protocolVersion, "2025-06-18");
+  assert.deepEqual((await rpc("tools/list")).result.tools.map((t: any) => t.name), ["ask_frozengpt", "recent_frozengpt_answers"]);
+  const ans = await rpc("tools/call", { name: "ask_frozengpt", arguments: { question: "hello from chatgpt", ai: "team" } });
+  assert.match(ans.result.content[0].text, /claude says hi/);
+  assert.match(ans.result.content[0].text, /openai says hi/);
+  const recent = await rpc("tools/call", { name: "recent_frozengpt_answers", arguments: { limit: 1 } });
+  assert.match(recent.result.content[0].text, /Q: hello from chatgpt/);
+  // A forged token is refused
+  assert.equal((await raw("/mcp", { method: "POST", headers: { authorization: `Bearer ${tok.access_token}x` }, body: "{}" })).status, 401);
+});

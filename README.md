@@ -71,3 +71,11 @@ npm run build   # dist/worker.js
 - Live calls to OpenAI, Anthropic, xAI, Gemini and Meta Model API (tests use recorded response shapes).
 - Live Stripe checkout and webhooks (no Stripe account connected).
 - GitHub write access and deploy requests are listed as Pro features but aren't built yet.
+
+## Use FrozenGPT inside ChatGPT (or Claude)
+
+FrozenGPT is also a remote MCP server at `https://frozengpt.finux.tech/mcp` with OAuth 2.1 sign-in
+(dynamic client registration, PKCE S256). In ChatGPT: Settings → Apps & Connectors → Advanced → Developer mode,
+then Create app with that URL and OAuth. ChatGPT opens FrozenGPT, you sign in with your sound key and tap Allow.
+Tools: `ask_frozengpt` (asks your own AIs with your own keys; `ai` = auto, team, claude, gpt, grok, gemini, muse)
+and `recent_frozengpt_answers`. Tokens are HMAC-signed with FINUX_VAULT (1 h access, 30 day refresh); no new tables.
