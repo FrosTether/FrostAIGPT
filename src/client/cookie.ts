@@ -1,0 +1,313 @@
+// Cookie: the personal assistant page. Same sign-in, keys and AIs as LibreTY.
+import { stripActions, reminderIcs, type CookieItem, type CookieKind } from "../../lib/cookie.ts";
+
+type Me = { user: { id: string; name: string }; member: boolean; owner: boolean };
+type Post = { id: number; author: string; body: string; kind: string; request_id: string | null; sent: number };
+type Tab = "today" | "chat" | "lists";
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string, any> = {}, ...kids: (Node | string | null | false | undefined)[]): HTMLElementTagNameMap[K] {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === "dataset") Object.assign(el.dataset, v);
+    else if (k.startsWith("aria-") || k === "role" || k === "for") el.setAttribute(k, String(v));
+    else (el as any)[k] = v;
+  }
+  for (const c of kids) if (c !== null && c !== false && c !== undefined) el.append(c);
+  return el;
+}
+let toastTimer = 0;
+function toast(msg: string, bad = false) {
+  const t = $("toast");
+  t.textContent = msg; t.className = bad ? "toast bad" : "toast"; t.hidden = false;
+  clearTimeout(toastTimer); toastTimer = window.setTimeout(() => { t.hidden = true; }, 4500);
+}
+class ApiError extends Error { status = 0; code?: string }
+async function api<T>(path: string, opts: { method?: string; body?: unknown } = {}): Promise<T> {
+  const r = await fetch(path, {
+    method: opts.method ?? (opts.body !== undefined ? "POST" : "GET"),
+    headers: { "x-finux": "build", ...(opts.body !== undefined ? { "content-type": "application/json" } : {}) },
+    body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined, credentials: "same-origin",
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { const e = new ApiError(j.error ?? "Something went wrong. Try again."); e.status = r.status; e.code = j.code; throw e; }
+  return j as T;
+}
+
+const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+const params = new URLSearchParams(location.search);
+let me: Me | null = null;
+let items: CookieItem[] = [];
+let tab: Tab = (["today", "chat", "lists"] as const).find((t) => t === params.get("view")) ?? (params.get("assist") ? "chat" : "today");
+let speak = localStorage.getItem("cookie_speak") === "1";
+let busy = false;
+
+const when = (ms: number) => {
+  const d = new Date(ms), now = new Date();
+  const day = d.toDateString() === now.toDateString() ? "Today"
+    : d.toDateString() === new Date(now.getTime() + 86_400_000).toDateString() ? "Tomorrow"
+    : d.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+  return `${day}, ${d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`;
+};
+const greeting = () => { const hr = new Date().getHours(); return hr < 5 ? "Up late" : hr < 12 ? "Good morning" : hr < 17 ? "Good afternoon" : "Good evening"; };
+const firstName = () => (me?.user.name ?? "").split(/[\s.@]/)[0] || "there";
+
+// ---------- read aloud ----------
+function say(text: string) {
+  if (!speak || !("speechSynthesis" in window)) return;
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text.replace(/[*_`#>]/g, "").slice(0, 2000));
+  speechSynthesis.speak(u);
+}
+function speakButton() {
+  const b = $<HTMLButtonElement>("btn-speak");
+  b.hidden = !("speechSynthesis" in window);
+  const paint = () => { b.textContent = `Read aloud: ${speak ? "on" : "off"}`; b.setAttribute("aria-pressed", String(speak)); };
+  paint();
+  b.onclick = () => { speak = !speak; localStorage.setItem("cookie_speak", speak ? "1" : "0"); if (!speak) speechSynthesis.cancel(); paint(); };
+}
+
+// ---------- talking (speech to text) ----------
+const Recognition: any = (window as any).SpeechRecognition ?? (window as any).webkitSpeechRecognition;
+function listen(into: HTMLTextAreaElement, button: HTMLButtonElement, then: () => void) {
+  if (!Recognition) return toast("This browser can't hear you yet. Use Chrome on Android, or type instead.", true);
+  const rec = new Recognition();
+  rec.lang = navigator.language || "en-US"; rec.interimResults = true; rec.continuous = false;
+  let final = "";
+  button.classList.add("live"); button.textContent = "Listening…";
+  rec.onresult = (e: any) => {
+    let interim = "";
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      if (e.results[i].isFinal) final += e.results[i][0].transcript; else interim += e.results[i][0].transcript;
+    }
+    into.value = (final + interim).trim();
+  };
+  rec.onerror = (e: any) => { if (e.error === "not-allowed") toast("Cookie needs the microphone. Allow it in the browser's site settings.", true); };
+  rec.onend = () => { button.classList.remove("live"); button.textContent = "Talk"; if (final.trim()) then(); };
+  try { rec.start(); } catch { button.classList.remove("live"); button.textContent = "Talk"; }
+}
+
+// ---------- reminders that ring while Cookie is open ----------
+const rung = new Set<number>(JSON.parse(localStorage.getItem("cookie_rung") ?? "[]"));
+function checkDue() {
+  const now = Date.now();
+  for (const i of items) {
+    if (i.kind !== "reminder" || i.done || !i.due || i.due > now || rung.has(i.id)) continue;
+    if (now - i.due > 6 * 3_600_000) { rung.add(i.id); continue; } // too old to ring
+    rung.add(i.id);
+    if ("Notification" in window && Notification.permission === "granted") {
+      navigator.serviceWorker?.getRegistration().then((reg) => { if (reg) return reg.showNotification("Cookie", { body: i.body, icon: "/cookie-192.png", tag: `cookie-${i.id}` }); new Notification("Cookie", { body: i.body }); })
+        .catch(() => toast(`Reminder: ${i.body}`));
+    } else toast(`Reminder: ${i.body}`);
+    navigator.vibrate?.([200, 100, 200]);
+    say(`Reminder: ${i.body}`);
+  }
+  localStorage.setItem("cookie_rung", JSON.stringify([...rung].slice(-300)));
+}
+function downloadIcs(i: CookieItem) {
+  const blob = new Blob([reminderIcs({ id: i.id, body: i.body, due: i.due! }, location.host)], { type: "text/calendar" });
+  const a = h("a", { href: URL.createObjectURL(blob), download: `cookie-reminder-${i.id}.ics` });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+}
+
+// ---------- data ----------
+async function loadItems() { items = (await api<{ items: CookieItem[] }>("/api/cookie/items")).items; }
+async function addItem(kind: CookieKind, body: string, due: number | null) {
+  const { item } = await api<{ item: CookieItem }>("/api/cookie/items", { body: { kind, body, due } });
+  items.push(item);
+  return item;
+}
+async function setDone(i: CookieItem, done: boolean) {
+  const { item } = await api<{ item: CookieItem }>(`/api/cookie/items/${i.id}`, { method: "PATCH", body: { done } });
+  Object.assign(i, item);
+}
+async function remove(i: CookieItem) {
+  await api(`/api/cookie/items/${i.id}`, { method: "DELETE" });
+  items = items.filter((x) => x.id !== i.id);
+}
+
+// ---------- asking Cookie ----------
+async function askCookie(prompt: string): Promise<{ text: string; ai: string; saved: CookieItem[]; finished: number[] }> {
+  const requestId = crypto.randomUUID();
+  const send = (retry: boolean) => api<any>("/api/cookie/ask", { body: { prompt, requestId, zone, retry } });
+  let r: any;
+  try { r = await send(false); } catch (e: any) { if (e.status && e.status < 500) throw e; r = await send(true); }
+  const ok = (r.results ?? []).find((x: any) => x.ok);
+  if (!ok) throw new Error((r.results ?? [])[0]?.message ?? "Cookie couldn't get an answer. Try again.");
+  for (const s of r.saved ?? []) items.push(s);
+  for (const id of r.finished ?? []) { const it = items.find((x) => x.id === id); if (it) it.done = 1; }
+  return { text: stripActions(String(ok.text ?? "")), ai: aiName(ok.provider), saved: r.saved ?? [], finished: r.finished ?? [] };
+}
+const aiName = (p: string) => ({ gemini: "Gemini", anthropic: "Claude", openai: "GPT", xai: "Grok", meta: "Muse" } as Record<string, string>)[p] ?? p;
+function savedLine(saved: CookieItem[], finished: number[]) {
+  const parts = saved.map((s) => s.kind === "reminder" ? `Reminder set for ${when(s.due!)}` : s.kind === "todo" ? "Added to your to-dos" : "Saved to your notes");
+  if (finished.length) parts.push(`Marked ${finished.length === 1 ? "one item" : `${finished.length} items`} done`);
+  return parts.length ? h("p", { className: "saved" }, parts.join(". ") + ".") : null;
+}
+
+// ---------- views ----------
+function render() {
+  for (const b of document.querySelectorAll<HTMLButtonElement>("#tabs button")) b.setAttribute("aria-current", String(b.dataset.tab === tab));
+  if (tab === "today") todayView(); else if (tab === "chat") chatView(); else listsView();
+}
+
+function itemRow(i: CookieItem, after: () => void) {
+  const box = h("input", { type: "checkbox", checked: !!i.done, "aria-label": `Done: ${i.body}` });
+  box.onchange = async () => { try { await setDone(i, box.checked); after(); } catch (e: any) { toast(e.message, true); box.checked = !box.checked; } };
+  const del = h("button", { className: "ghost small", type: "button", "aria-label": `Delete ${i.body}` }, "Delete");
+  del.onclick = async () => { try { await remove(i); after(); } catch (e: any) { toast(e.message, true); } };
+  const cal = i.kind === "reminder" && i.due && !i.done ? h("button", { className: "ghost small", type: "button", title: "Your phone's calendar will alert you even when Cookie is closed." }, "Add to calendar") : null;
+  if (cal) cal.onclick = () => downloadIcs(i);
+  const overdue = i.kind === "reminder" && !i.done && i.due && i.due < Date.now();
+  return h("li", { className: i.done ? "item done" : "item" },
+    box,
+    h("div", { className: "body" }, h("span", {}, i.body), i.due ? h("span", { className: overdue ? "when late" : "when" }, when(i.due)) : null),
+    h("div", { className: "acts" }, cal, del));
+}
+
+function quickAdd(after: () => void) {
+  const kind = h("select", { "aria-label": "What to save" },
+    h("option", { value: "reminder" }, "Reminder"), h("option", { value: "todo" }, "To-do"), h("option", { value: "note" }, "Note"));
+  const text = h("input", { type: "text", placeholder: "What should Cookie keep?", maxLength: 1000, "aria-label": "What to save" });
+  const time = h("input", { type: "datetime-local", "aria-label": "When" });
+  const go = h("button", { type: "submit" }, "Save");
+  const paintTime = () => { time.hidden = kind.value === "note"; time.required = kind.value === "reminder"; };
+  kind.onchange = paintTime; paintTime();
+  const form = h("form", { className: "quick" }, kind, text, time, go);
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const body = text.value.trim();
+    if (!body) return text.focus();
+    const due = kind.value === "note" || !time.value ? null : new Date(time.value).getTime();
+    go.disabled = true;
+    try { await addItem(kind.value as CookieKind, body, due); text.value = ""; time.value = ""; toast("Saved."); after(); }
+    catch (e: any) { toast(e.message, true); }
+    finally { go.disabled = false; }
+  };
+  return form;
+}
+
+function todayView() {
+  const now = Date.now();
+  const endOfDay = new Date(); endOfDay.setHours(23, 59, 59, 999);
+  const open = items.filter((i) => !i.done);
+  const due = open.filter((i) => i.kind === "reminder" && i.due && i.due <= endOfDay.getTime()).sort((a, b) => a.due! - b.due!);
+  const later = open.filter((i) => i.kind === "reminder" && i.due && i.due > endOfDay.getTime()).sort((a, b) => a.due! - b.due!).slice(0, 3);
+  const todos = open.filter((i) => i.kind === "todo").slice(0, 8);
+  const summary = h("div", { className: "card summary", hidden: true });
+  const myDay = h("button", { type: "button", className: "big" }, "My day");
+  myDay.onclick = async () => {
+    myDay.disabled = true; myDay.textContent = "Thinking…";
+    summary.hidden = false; summary.replaceChildren(h("p", { className: "muted" }, "Cookie is looking over your day…"));
+    try {
+      const r = await askCookie("Give me my day: what's due or overdue, what's coming up, and what to focus on. Keep it short.");
+      summary.replaceChildren(h("p", { className: "answer" }, r.text), h("p", { className: "by" }, `from ${r.ai}`));
+      say(r.text);
+    } catch (e: any) { summary.replaceChildren(h("p", { className: "bad" }, e.message)); }
+    finally { myDay.disabled = false; myDay.textContent = "My day"; }
+  };
+  const talk = h("button", { type: "button", className: "big alt" }, "Talk to Cookie");
+  talk.onclick = () => { tab = "chat"; history.replaceState(null, "", location.pathname + "?view=chat&assist=1"); render(); };
+  const rerender = () => todayView();
+  $("view").replaceChildren(
+    h("section", { className: "hello" },
+      h("h1", {}, `${greeting()}, ${firstName()}`),
+      h("p", { className: "muted" }, new Date(now).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" }))),
+    h("div", { className: "row" }, myDay, talk),
+    summary,
+    h("section", { className: "card" }, h("h2", {}, "Due today"),
+      due.length ? h("ul", { className: "items" }, ...due.map((i) => itemRow(i, rerender))) : h("p", { className: "muted" }, "Nothing due today.")),
+    later.length ? h("section", { className: "card" }, h("h2", {}, "Coming up"), h("ul", { className: "items" }, ...later.map((i) => itemRow(i, rerender)))) : "",
+    todos.length ? h("section", { className: "card" }, h("h2", {}, "To-dos"), h("ul", { className: "items" }, ...todos.map((i) => itemRow(i, rerender)))) : "",
+    h("section", { className: "card" }, h("h2", {}, "Quick save"), quickAdd(rerender)),
+    notifyOffer() ?? "",
+  );
+  if (params.get("myday")) { params.delete("myday"); history.replaceState(null, "", location.pathname + "?view=today"); myDay.click(); }
+}
+
+function notifyOffer() {
+  if (!("Notification" in window) || Notification.permission !== "default") return null;
+  const b = h("button", { type: "button", className: "ghost" }, "Turn on reminder alerts");
+  b.onclick = async () => { const p = await Notification.requestPermission(); toast(p === "granted" ? "Reminder alerts are on while Cookie is open." : "Alerts stay off. Cookie will show reminders on screen."); b.remove(); };
+  return h("p", { className: "small muted center" }, b);
+}
+
+async function chatView() {
+  const feed = h("div", { className: "feed", role: "log", "aria-label": "Conversation with Cookie" });
+  const box = h("textarea", { rows: 1, placeholder: "Ask Cookie, or say “remind me to…”", maxLength: 20000, "aria-label": "Message to Cookie" });
+  const mic = h("button", { type: "button", className: "mic" }, "Talk");
+  const send = h("button", { type: "submit" }, "Send");
+  const form = h("form", { className: "composer" }, box, mic, send);
+  $("view").replaceChildren(feed, form);
+  box.oninput = () => { box.style.height = "auto"; box.style.height = Math.min(box.scrollHeight, 160) + "px"; };
+  box.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !matchMedia("(pointer: coarse)").matches) { e.preventDefault(); form.requestSubmit(); } };
+  const bubble = (who: "me" | "cookie", text: string, by?: string, extra?: Node | null) =>
+    h("div", { className: `msg ${who}` }, h("p", {}, text), by ? h("span", { className: "by" }, by) : null, extra ?? null);
+  const scroll = () => feed.lastElementChild?.scrollIntoView({ block: "end" });
+  try {
+    const { posts } = await api<{ posts: Post[] }>("/api/posts?room=cookie");
+    const shown = posts.slice().sort((a, b) => a.id - b.id).slice(-40);
+    if (!shown.length) feed.append(bubble("cookie", `Hi ${firstName()}, I'm Cookie. Ask me anything, or tell me what to remember. Try “remind me to call the bank tomorrow at 10”.`));
+    for (const p of shown) feed.append(p.kind === "question" ? bubble("me", p.body) : bubble("cookie", stripActions(p.body), p.author));
+    scroll();
+  } catch (e: any) { feed.append(h("p", { className: "bad" }, e.message)); }
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const text = box.value.trim();
+    if (!text || busy) return;
+    busy = true; send.disabled = true; box.value = ""; box.dispatchEvent(new Event("input"));
+    feed.append(bubble("me", text));
+    const wait = h("div", { className: "msg cookie thinking" }, h("p", {}, "…"));
+    feed.append(wait); scroll();
+    try {
+      const r = await askCookie(text);
+      wait.replaceWith(bubble("cookie", r.text, r.ai, savedLine(r.saved, r.finished)));
+      say(r.text);
+    } catch (e: any) {
+      wait.replaceWith(h("div", { className: "msg cookie" }, h("p", { className: "bad" }, e.message)));
+      if (e.code === "no_keys") feed.append(h("p", { className: "center" }, h("a", { href: "/" }, "Open LibreTY to connect an AI")));
+    } finally { busy = false; send.disabled = false; scroll(); }
+  };
+  mic.onclick = () => listen(box, mic, () => form.requestSubmit());
+  if (params.get("assist")) { params.delete("assist"); history.replaceState(null, "", location.pathname + "?view=chat"); if (Recognition) listen(box, mic, () => form.requestSubmit()); else box.focus(); }
+}
+
+function listsView() {
+  const rerender = () => listsView();
+  const group = (title: string, kind: CookieKind) => {
+    const mine = items.filter((i) => i.kind === kind).sort((a, b) => a.done - b.done || (a.due ?? Infinity) - (b.due ?? Infinity) || b.id - a.id);
+    return h("section", { className: "card" }, h("h2", {}, title),
+      mine.length ? h("ul", { className: "items" }, ...mine.map((i) => itemRow(i, rerender))) : h("p", { className: "muted" }, "Nothing here yet."));
+  };
+  $("view").replaceChildren(
+    h("section", { className: "card" }, h("h2", {}, "Save something"), quickAdd(rerender)),
+    group("Reminders", "reminder"), group("To-dos", "todo"), group("Notes", "note"),
+    h("p", { className: "small muted center" }, "Reminders ring while Cookie is open. Tap Add to calendar on one and your phone's calendar alerts you even when Cookie is closed."),
+  );
+}
+
+function signInView(pending = false) {
+  $("tabs").hidden = true;
+  $("view").replaceChildren(h("section", { className: "hello center" },
+    h("img", { src: "/cookie-512.png", alt: "", className: "hero", width: 120, height: 120 }),
+    h("h1", {}, "Cookie"),
+    h("p", {}, pending ? "Your account is waiting for the owner's approval. Cookie opens once you're in." : "Your personal assistant. Sign in with your LibreTY sound key, and Cookie uses the same account and AIs."),
+    pending ? null : h("p", {}, h("a", { className: "button big", href: "/?next=cookie" }, "Sign in with your sound key"))));
+}
+
+async function boot() {
+  speakButton();
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+  try { me = await api<Me>("/api/me"); }
+  catch (e: any) { if (e.status === 401) return signInView(); $("view").replaceChildren(h("p", { className: "bad" }, e.message)); return; }
+  if (!me.member) return signInView(true);
+  try { await loadItems(); } catch (e: any) { toast(e.message, true); }
+  $("tabs").hidden = false;
+  for (const b of document.querySelectorAll<HTMLButtonElement>("#tabs button")) b.onclick = () => { tab = b.dataset.tab as Tab; history.replaceState(null, "", location.pathname + `?view=${tab}`); render(); };
+  render();
+  checkDue();
+  setInterval(checkDue, 30_000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) loadItems().then(() => { checkDue(); if (tab !== "chat") render(); }).catch(() => {}); });
+}
+boot();

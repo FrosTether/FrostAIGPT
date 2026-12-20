@@ -1749,6 +1749,8 @@ async function connectModal() {
 
 async function boot() {
   await launchReady;
+  // Cookie sends people here to sign in with their sound key, then takes them back.
+  if (new URLSearchParams(location.search).get("next") === "cookie") { sessionStorage.setItem("fz_next", "cookie"); history.replaceState(null, "", "/"); }
   try {
     me = await api<Me>("/api/me");
   } catch (e: any) {
@@ -1757,6 +1759,7 @@ async function boot() {
     return;
   }
   if (!me.member) return pendingView();
+  if (sessionStorage.getItem("fz_next") === "cookie") { sessionStorage.removeItem("fz_next"); location.replace("/cookie"); return; }
   if (inviteFromHash()) {
     // A signed-in member opened a room invite.
     await api("/api/invites/redeem", { body: { token: inviteFromHash() } }).then(() => toast("Invite accepted.")).catch((e) => toast(e.message, true));

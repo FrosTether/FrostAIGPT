@@ -1,0 +1,132 @@
+name: Cookie Android app
+# Builds Cookie's Android app (a Trusted Web Activity around
+# https://libregpt.finux.tech/cookie) with Google's Bubblewrap, set up so you can
+# pick Cookie under Settings > Apps > Default apps > Digital assistant app.
+# Cookie has to be live first, because Bubblewrap downloads its icons and manifest.
+# Run it from the Actions tab on your phone; download the APK from the run's artifacts.
+#
+# Signing: add these repository secrets for a permanent key (needed for Play):
+#   ANDROID_KEYSTORE_B64       base64 of android.keystore
+#   ANDROID_KEYSTORE_PASSWORD  keystore password
+#   ANDROID_KEY_PASSWORD       key password (alias "android")
+# Without them the run signs with a one-off test key, fine for trying the APK.
+on:
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: Version shown to users (leave empty for 1.0.<run number>)
+        default: ""
+permissions:
+  contents: read
+concurrency:
+  group: android-cookie
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Prepare the Android SDK for Bubblewrap
+        run: |
+          set -euo pipefail
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" --install "build-tools;36.1.0" > /dev/null
+          # Bubblewrap looks for the SDK's tools in tools/ or bin/, but current runners only
+          # ship cmdline-tools/latest, so point tools/ at it.
+          [ -e "$ANDROID_HOME/tools" ] || ln -s "$ANDROID_HOME/cmdline-tools/latest" "$ANDROID_HOME/tools"
+          ls "$ANDROID_HOME/tools/bin/sdkmanager" "$ANDROID_HOME/build-tools/36.1.0/apksigner"
+
+      - name: Install Bubblewrap and point it at the runner's JDK and Android SDK
+        run: |
+          npm install -g @bubblewrap/cli@1.28.1
+          mkdir -p ~/.bubblewrap
+          printf '{"jdkPath":"%s","androidSdkPath":"%s"}\n' "$JAVA_HOME" "$ANDROID_HOME" > ~/.bubblewrap/config.json
+          cat ~/.bubblewrap/config.json
+
+      - name: Signing key
+        working-directory: android/cookie
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > android.keystore
+            echo "BUBBLEWRAP_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "BUBBLEWRAP_KEY_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"
+            echo "KEY_KIND=permanent" >> "$GITHUB_ENV"
+          else
+            PASS="$(openssl rand -hex 24)"
+            echo "::add-mask::$PASS"
+            keytool -genkeypair -keystore android.keystore -alias android -keyalg RSA -keysize 2048 \
+              -validity 10000 -storepass "$PASS" -keypass "$PASS" -dname "CN=Cookie test build"
+            echo "BUBBLEWRAP_KEYSTORE_PASSWORD=$PASS" >> "$GITHUB_ENV"
+            echo "BUBBLEWRAP_KEY_PASSWORD=$PASS" >> "$GITHUB_ENV"
+            echo "KEY_KIND=one-off test" >> "$GITHUB_ENV"
+          fi
+
+      - name: Set the version
+        working-directory: android/cookie
+        env:
+          VERSION_NAME: ${{ inputs.version_name }}
+          RUN: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          name="${VERSION_NAME:-1.0.$RUN}"
+          jq --arg n "$name" --argjson c "$RUN" '.appVersion = $n | .appVersionCode = $c' twa-manifest.json > m.json && mv m.json twa-manifest.json
+          echo "VERSION_NAME=$name" >> "$GITHUB_ENV"
+
+      - name: Generate the Android project
+        working-directory: android/cookie
+        run: bubblewrap update --skipVersionUpgrade --manifest=./twa-manifest.json
+
+      - name: Make Cookie choosable as the phone's assistant
+        working-directory: android/cookie
+        run: python3 make-assistant.py "https://libregpt.finux.tech/cookie?assist=1"
+
+      - name: Build and sign
+        working-directory: android/cookie
+        run: bubblewrap build --skipPwaValidation --manifest=./twa-manifest.json
+
+      - name: Collect outputs and fingerprint
+        working-directory: android/cookie
+        run: |
+          set -euo pipefail
+          mkdir -p ../../out
+          cp app-release-signed.apk "../../out/Cookie-$VERSION_NAME.apk"
+          cp app-release-bundle.aab "../../out/Cookie-$VERSION_NAME.aab"
+          (cd ../../out && sha256sum * > SHA256SUMS)
+          fp="$(keytool -list -v -keystore android.keystore -alias android -storepass "$BUBBLEWRAP_KEYSTORE_PASSWORD" | awk '/SHA256:/{print $2; exit}')"
+          # A certificate fingerprint is public; print it so the site link can be set from the log too.
+          echo "Signing key SHA-256 fingerprint: $fp"
+          {
+            echo "## Cookie Android $VERSION_NAME"
+            echo ""
+            echo "- Signed with the **$KEY_KIND** key"
+            echo "- SHA-256 fingerprint: \`$fp\`"
+            echo "- Download **Cookie-android** under Artifacts, unzip it, and open the .apk on your phone."
+            echo "- Then Settings > Apps > Default apps > Digital assistant app, and pick Cookie."
+            echo ""
+            echo "To hide Chrome's address bar, set the Worker variable ANDROID_COOKIE_CERT_SHA256=$fp"
+          } >> "$GITHUB_STEP_SUMMARY"
+          rm -f android.keystore
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Cookie-android
+          path: out/
+          if-no-files-found: error
+          retention-days: 30

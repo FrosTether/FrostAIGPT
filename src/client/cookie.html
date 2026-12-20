@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<meta name="theme-color" content="#1b120c">
+<title>Cookie</title>
+<meta name="description" content="Cookie, your personal assistant.">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Cookie">
+<link rel="manifest" href="/cookie.webmanifest">
+<link rel="icon" href="/cookie-192.png" type="image/png">
+<link rel="apple-touch-icon" href="/cookie-192.png">
+<link rel="stylesheet" href="/cookie.css">
+</head>
+<body>
+<header class="top">
+  <img src="/cookie-192.png" alt="" class="mark" width="32" height="32">
+  <span class="name">Cookie</span>
+  <span class="spacer"></span>
+  <button id="btn-speak" class="chip" type="button" aria-pressed="false" hidden>Read aloud: off</button>
+</header>
+<main id="view" aria-live="polite"></main>
+<nav id="tabs" class="tabs" hidden>
+  <button data-tab="today" type="button">Today</button>
+  <button data-tab="chat" type="button">Talk</button>
+  <button data-tab="lists" type="button">Lists</button>
+</nav>
+<div id="toast" class="toast" role="status" hidden></div>
+<script src="/cookie.js" defer></script>
+</body>
+</html>
