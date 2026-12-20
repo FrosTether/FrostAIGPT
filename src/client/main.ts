@@ -1738,8 +1738,9 @@ $("scrim").onclick = closeDrawer;
 $("btn-new").onclick = () => openRoom(newChatId());
 $("btn-new2").onclick = () => openRoom(newChatId());
 $("model-pill").onclick = modelSheet;
-for (const id of ["btn-settings", "btn-easy", "btn-rooms", "btn-admin", "plan", "btn-upgrade", "btn-install"]) $(id).addEventListener("click", closeDrawer);
+for (const id of ["btn-settings", "btn-costs", "btn-easy", "btn-rooms", "btn-admin", "plan", "btn-upgrade", "btn-install"]) $(id).addEventListener("click", closeDrawer);
 $("btn-settings").onclick = settingsModal;
+$("btn-costs").onclick = () => costsModal();
 $("btn-easy").onclick = () => { setEasy(!easy); workspace(); };
 setEasy(easy);
 $("btn-upgrade").onclick = planModal;
@@ -1748,3 +1749,49 @@ $("btn-rooms").onclick = roomsModal;
 $("btn-admin").onclick = adminModal;
 $("btn-out").onclick = signOut;
 boot();
+
+// ---------- AI cost page ----------
+interface UsageLine { provider: ProviderId; model: string; calls: number; failed: number; inputTokens: number; outputTokens: number; untracked: number; includedCents: number; ownKeyCents: number | null }
+const tokens = (n: number) => n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n);
+/** What each AI was used for and cost this month (or last month), per model. */
+async function costsModal(monthOffset = 0) {
+  const d = new Date();
+  const m = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - monthOffset, 1));
+  const month = `${m.getUTCFullYear()}-${String(m.getUTCMonth() + 1).padStart(2, "0")}`;
+  const name = m.toLocaleDateString(undefined, { month: "long", year: "numeric", timeZone: "UTC" });
+  const tabs = h("div", { className: "seg", role: "tablist" }, ...([[0, "This month"], [1, "Last month"]] as const).map(([o, label]) => {
+    const b = h("button", { type: "button", role: "tab", "aria-selected": String(o === monthOffset) }, label);
+    b.onclick = () => costsModal(o);
+    return b;
+  }));
+  const body = h("div", { className: "costs" }, h("p", { className: "muted" }, "Loading…"));
+  modal(h("h2", {}, "AI costs"), tabs, body);
+  let lines: UsageLine[];
+  try { lines = (await api<{ lines: UsageLine[] }>(`/api/usage?month=${month}`)).lines; }
+  catch (e: any) { body.replaceChildren(h("p", { className: "muted" }, e?.message ?? "Couldn't load your costs.")); return; }
+  if (!lines.length) { body.replaceChildren(h("p", { className: "muted" }, `No AI answers in ${name}.`)); return; }
+  const byAI = PROVIDERS.map((p) => ({ p, rows: lines.filter((l) => l.provider === p.id) })).filter((x) => x.rows.length);
+  let total = 0, unknown = false, untracked = 0;
+  const blocks = byAI.map(({ p, rows }) => {
+    const calls = rows.reduce((n, r) => n + r.calls, 0);
+    const failed = rows.reduce((n, r) => n + r.failed, 0);
+    const inTok = rows.reduce((n, r) => n + r.inputTokens, 0), outTok = rows.reduce((n, r) => n + r.outputTokens, 0);
+    const included = rows.reduce((n, r) => n + r.includedCents, 0);
+    const ownKnown = rows.every((r) => r.ownKeyCents !== null);
+    const own = rows.reduce((n, r) => n + (r.ownKeyCents ?? 0), 0);
+    untracked += rows.reduce((n, r) => n + r.untracked, 0);
+    total += included + own; if (!ownKnown) unknown = true;
+    const cost = ownKnown ? money(included + own) : included ? `${money(included)} + your own key` : "Billed to your own key";
+    const g = KEY_GUIDE[p.id];
+    return h("div", { className: "cost-row", style: `--c:${p.color}` },
+      h("div", { className: "cost-head" }, h("strong", {}, p.label), h("span", { className: "cost-amt" }, cost)),
+      h("p", { className: "small muted" }, `${calls} answer${calls === 1 ? "" : "s"}${failed ? `, ${failed} failed` : ""} · ${tokens(inTok)} tokens in, ${tokens(outTok)} out`),
+      ...rows.map((r) => h("p", { className: "small muted cost-model" }, `${r.model}: ${r.calls} answer${r.calls === 1 ? "" : "s"}`)),
+      ...(ownKnown ? [] : [h("p", { className: "small muted" }, "Your exact bill for this AI is at ", h("a", { href: `https://${g.site}`, target: "_blank", rel: "noopener" }, g.site + " ↗"), ".")]));
+  });
+  body.replaceChildren(
+    h("div", { className: "cost-total" }, h("span", {}, name), h("strong", {}, unknown ? (total ? `${money(total)} + own keys` : "On your own keys") : money(total))),
+    ...blocks,
+    ...(untracked ? [h("p", { className: "small muted" }, `${untracked} earlier answer${untracked === 1 ? "" : "s"} came before token counting started, so they show no tokens.`)] : []),
+    h("p", { className: "small muted" }, "Calls on your own keys are billed by each AI company. Failed answers cost nothing here."));
+}

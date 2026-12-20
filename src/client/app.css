@@ -351,3 +351,11 @@ body.amber{--ice:#ffc871;--ice2:#ffc871;background:radial-gradient(ellipse at to
 .waiv-first{background:#0c252c;border-color:#2caea4}
 .waiv-list{display:grid;gap:9px;margin:13px 0}
 @media(max-width:460px){.waiv-top{font-size:13px;padding:8px}.pill{padding:6px 3px}.waiv-nav a{font-size:14px}}
+
+.costs{display:flex;flex-direction:column;gap:10px;margin-top:12px}
+.cost-total{display:flex;justify-content:space-between;align-items:baseline;font-size:18px;padding:4px 2px 8px;border-bottom:1px solid var(--line)}
+.cost-row{border-left:3px solid var(--c);padding:6px 10px;border-radius:6px;background:rgba(127,127,127,.06)}
+.cost-row p{margin:2px 0}
+.cost-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.cost-amt{font-variant-numeric:tabular-nums}
+.cost-model{padding-left:8px}

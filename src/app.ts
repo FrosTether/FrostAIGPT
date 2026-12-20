@@ -7,7 +7,7 @@ import { govern } from "../lib/governor.ts";
 //   siteAccess → roomAccess → resolvePlan → checkAsk → open → chooseKey → claim → ask → save → settle
 
 import { PLANS, resolvePlan, checkAsk, checkFeature, ownerIds, type Plan, type ProviderId, type Subscription } from "../lib/plans.ts";
-import { chooseKey, claim, settle, priceOf, costCents, monthStart, ENV_KEY, type D1Like } from "../lib/billing.ts";
+import { chooseKey, claim, settle, priceOf, costCents, monthStart, usageReport, ENV_KEY, type D1Like } from "../lib/billing.ts";
 import { ADAPTERS, ask, listModels, explainFailure, type Turn, type Img } from "../lib/providers.ts";
 import { seal, open } from "../lib/vault.ts";
 import { QOINME_HTML } from "../lib/qoinme.ts";
@@ -253,8 +253,22 @@ async function runProvider(args: {
   // ask → save → settle
   try {
     const connectors = MCP_PROVIDERS.includes(pick.id) ? await userConnectors(db, env, user.id) : [];
-    const r = await ask(pick.id, choice.key, { model: pick.model, system: args.system ?? SYSTEM_PROMPT, history: args.history, maxOutputTokens: args.output, connectors },
-      { fetchImpl: deps.fetchImpl, timeoutMs: connectors.length ? 150_000 : 90_000 });
+    const input = { model: pick.model, system: args.system ?? SYSTEM_PROMPT, history: args.history, maxOutputTokens: args.output };
+    let r;
+    try {
+      r = await ask(pick.id, choice.key, { ...input, connectors }, { fetchImpl: deps.fetchImpl, timeoutMs: connectors.length ? 150_000 : 90_000 });
+    } catch (e: any) {
+      // A broken connector (bad token, server down, unsupported option) shouldn't take the AI down
+      // with it. Unless the key itself was refused or is out of credit, ask once more without them.
+      console.warn(JSON.stringify({ event: "provider_failed", provider: pick.id, status: e?.status ?? null, connectors: connectors.length }));
+      // Only an HTTP error from the AI counts; a refused key, no credit, or a reply that
+      // leaked a secret (status null) fails as before.
+      if (!connectors.length || !Number.isInteger(e?.status) || [401, 403, 429].includes(e.status)) throw e;
+      r = await ask(pick.id, choice.key, { ...input, connectors: [] }, { fetchImpl: deps.fetchImpl, timeoutMs: 90_000 });
+      const tokens = connectors.map((c) => c.token ?? "").filter((t) => t.length >= 8);
+      if (tokens.some((t) => r!.text.includes(t) || r!.model.includes(t))) throw e;
+      console.warn(JSON.stringify({ event: "provider_ok_without_connectors", provider: pick.id }));
+    }
     const text = r.text.replace(LABEL_PREFIX, "").trim() || "(empty answer)";
     await db.prepare(
       `INSERT OR IGNORE INTO posts (owner, repo, room, author, body, sent, request_id, kind, provider, model) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -265,7 +279,7 @@ async function runProvider(args: {
     const cost = choice.sponsored && price
       ? costCents(price, r.inputTokens ?? Math.ceil(args.promptChars / 3), r.outputTokens ?? args.output)
       : 0;
-    await settle(db, { userId: user.id, requestId, provider: pick.id }, { ok: true, costCents: cost, postId: saved!.id });
+    await settle(db, { userId: user.id, requestId, provider: pick.id }, { ok: true, costCents: cost, postId: saved!.id, inputTokens: r.inputTokens, outputTokens: r.outputTokens });
     return { ...base, ok: true, postId: saved!.id, text, sponsored: choice.sponsored, costCents: cost };
   } catch (e: any) {
     await settle(db, { userId: user.id, requestId, provider: pick.id }, { ok: false });
@@ -1082,6 +1096,15 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
     }
 
     // ----- private chats (like a chat app's history list) -----
+    if (req.method === "GET" && path === "/api/usage") {
+      // The AI cost page: this month by default, or ?month=YYYY-MM (UTC months).
+      const m = /^(\d{4})-(\d{2})$/.exec(url.searchParams.get("month") ?? "");
+      const from = m ? Date.UTC(+m[1], +m[2] - 1, 1) : monthStart(now);
+      const d = new Date(from);
+      const to = Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1);
+      const lines = await usageReport(db, env as Record<string, string | undefined>, user.id, from, to);
+      return json(200, { month: `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`, lines });
+    }
     if (req.method === "GET" && path === "/api/chats") {
       const plan = await loadPlan(db, env, user.id, now);
       const since = plan.historyDays == null ? 0 : now - plan.historyDays * 86_400_000;

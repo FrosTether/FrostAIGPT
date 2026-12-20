@@ -707,3 +707,34 @@ test("Runner needs exactly Claude and GPT", async () => {
   assert.equal(r.status, 400);
   assert.match(r.json.error, /Runner mode needs Claude and ChatGPT/);
 });
+
+test("AI cost page API: this month's answers per AI, signed-in only", async () => {
+  const s = await setup({ MODEL_PRICES: JSON.stringify({ "openai:m1": [100, 400] }) });
+  await s.ob.req("/api/ask", { body: { room: "private", prompt: "q", requestId: uuid(), mode: "team", providers: [{ id: "openai", model: "m1" }, { id: "anthropic", model: "m1" }] } });
+  const r = await s.ob.req("/api/usage");
+  assert.equal(r.status, 200);
+  assert.match(r.json.month, /^\d{4}-\d{2}$/);
+  const by = Object.fromEntries(r.json.lines.map((l: any) => [l.provider, l]));
+  assert.deepEqual([by.openai.calls, by.openai.inputTokens, by.openai.outputTokens], [1, 100, 50]);
+  assert.equal(by.anthropic.calls, 1);
+  assert.equal((await s.ob.req("/api/usage?month=2001-01")).json.lines.length, 0);
+  assert.equal((await new Browser(s.env, s.deps).req("/api/usage")).status, 401);
+});
+
+test("a broken connector doesn't take the AI down: one retry without connectors", async () => {
+  const s = await setup();
+  assert.equal((await s.ob.req("/api/connectors/demo", { method: "PUT", body: { url: "https://example.org/mcp", token: "connector-token-123" } })).status, 200);
+  const inner = s.deps.fetchImpl!;
+  const seen: boolean[] = [];
+  s.ob.deps.fetchImpl = async (url: any, init: any) => {
+    if (String(url).includes("api.anthropic.com/v1/messages")) {
+      const withMcp = String(init?.body ?? "").includes("mcp_servers");
+      seen.push(withMcp);
+      if (withMcp) return Response.json({ error: { message: "bad mcp" } }, { status: 400 });
+    }
+    return inner(url, init);
+  };
+  const r = await s.ob.req("/api/ask", { body: { room: "private", prompt: "q", requestId: uuid(), providers: [{ id: "anthropic", model: "m1" }] } });
+  assert.equal(r.json.results[0].ok, true);
+  assert.deepEqual(seen, [true, false]);
+});

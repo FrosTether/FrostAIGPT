@@ -117,13 +117,53 @@ export async function claim(
 export async function settle(
   db: D1Like,
   k: { userId: string; requestId: string; provider: ProviderId },
-  outcome: { ok: true; costCents: number; postId: number } | { ok: false },
+  outcome: { ok: true; costCents: number; postId: number; inputTokens?: number | null; outputTokens?: number | null } | { ok: false },
 ) {
   // A failed call releases its reservation (cost 0) but keeps the row, so the
   // same request ID can be retried deliberately with a fresh ID only.
+  const tok = (n: number | null | undefined) => (outcome.ok && Number.isFinite(n) && n! >= 0 ? Math.round(n!) : null);
   await db
-    .prepare(`UPDATE usage_ledger SET status=?, cost_cents=?, post_id=? WHERE user_id=? AND request_id=? AND provider=?`)
+    .prepare(`UPDATE usage_ledger SET status=?, cost_cents=?, post_id=?, input_tokens=?, output_tokens=? WHERE user_id=? AND request_id=? AND provider=?`)
     .bind(outcome.ok ? "done" : "failed", outcome.ok ? outcome.costCents : 0, outcome.ok ? outcome.postId : null,
+      tok(outcome.ok ? outcome.inputTokens : null), tok(outcome.ok ? outcome.outputTokens : null),
       k.userId, k.requestId, k.provider)
     .run();
+}
+
+/** One AI's line on the cost page: calls, tokens and cost for a month. */
+export interface UsageLine {
+  provider: ProviderId; model: string; calls: number; failed: number;
+  inputTokens: number; outputTokens: number; untracked: number;
+  /** Cents charged to the plan's included usage (Finux's keys). */
+  includedCents: number;
+  /** Estimated cents on the person's own key, from MODEL_PRICES; null when no price is set. */
+  ownKeyCents: number | null;
+}
+
+/** What each AI used and cost a person in the calendar month that starts at `from` (UTC). */
+export async function usageReport(db: D1Like, env: Record<string, string | undefined>, userId: string, from: number, to: number): Promise<UsageLine[]> {
+  const r = await db.prepare(
+    `SELECT provider, model, sponsored,
+            SUM(CASE WHEN status='done' THEN 1 ELSE 0 END) AS calls,
+            SUM(CASE WHEN status='failed' THEN 1 ELSE 0 END) AS failed,
+            SUM(CASE WHEN status='done' THEN COALESCE(input_tokens, 0) ELSE 0 END) AS inTok,
+            SUM(CASE WHEN status='done' THEN COALESCE(output_tokens, 0) ELSE 0 END) AS outTok,
+            SUM(CASE WHEN status='done' AND input_tokens IS NULL AND output_tokens IS NULL THEN 1 ELSE 0 END) AS untracked,
+            SUM(CASE WHEN status='done' THEN cost_cents ELSE 0 END) AS cents
+       FROM usage_ledger WHERE user_id=? AND created>=? AND created<? GROUP BY provider, model, sponsored`,
+  ).bind(userId, from, to).all<{ provider: ProviderId; model: string; sponsored: number; calls: number; failed: number; inTok: number; outTok: number; untracked: number; cents: number }>();
+  const lines = new Map<string, UsageLine>();
+  for (const x of r.results ?? []) {
+    const key = `${x.provider}:${x.model}`;
+    const l = lines.get(key) ?? { provider: x.provider, model: x.model, calls: 0, failed: 0, inputTokens: 0, outputTokens: 0, untracked: 0, includedCents: 0, ownKeyCents: 0 };
+    l.calls += x.calls ?? 0; l.failed += x.failed ?? 0; l.untracked += x.untracked ?? 0;
+    l.inputTokens += x.inTok ?? 0; l.outputTokens += x.outTok ?? 0;
+    if (x.sponsored) l.includedCents += x.cents ?? 0;
+    else {
+      const price = priceOf(env, x.provider, x.model);
+      l.ownKeyCents = price && l.ownKeyCents !== null ? l.ownKeyCents + (x.inTok || x.outTok ? costCents(price, x.inTok ?? 0, x.outTok ?? 0) : 0) : (x.calls ? null : l.ownKeyCents);
+    }
+    lines.set(key, l);
+  }
+  return [...lines.values()].filter((l) => l.calls || l.failed).sort((a, b) => b.calls - a.calls);
 }
