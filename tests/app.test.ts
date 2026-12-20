@@ -440,6 +440,9 @@ test("installable app: manifest, service worker, icons; Android app link only wh
   assert.deepEqual(al.json[0].target.sha256_cert_fingerprints, [fp]);
   const bad = new Browser({ ...s.env, ANDROID_PACKAGE: "tech.finux.frozengpt", ANDROID_CERT_SHA256: "nope" }, s.deps);
   assert.equal((await bad.req("/.well-known/assetlinks.json", { noHeader: true })).status, 404);
+  // Frost.It's own Android app is listed beside LibreTY's once its key is set.
+  const both = new Browser({ ...s.env, ANDROID_PACKAGE: "tech.finux.frozengpt", ANDROID_CERT_SHA256: fp, ANDROID_FROSTIT_CERT_SHA256: fp }, s.deps);
+  assert.deepEqual((await both.req("/.well-known/assetlinks.json", { noHeader: true })).json.map((x: any) => x.target.package_name), ["tech.finux.frozengpt", "tech.finux.frostit"]);
 });
 
 test("private chats: separate conversations, listed newest first, private to their owner, deletable", async () => {
@@ -846,4 +849,75 @@ test("FrostWAIV: the owner's lesson pack answers as a sixth AI, free, alongside 
   // Chains leave it out.
   const chain = await alice.req("/api/ask", { body: { room: "private", prompt: "what is finux", requestId: uuid(), providers: [{ id: "openai", model: "m1" }], waiv: true, mode: "chain" } });
   assert.ok(!chain.json.results.some((x: any) => x.provider === "frostwaiv"));
+});
+
+test("membership card: members get a card number, and its QR page says whether it's valid", async () => {
+  const s = await setup();
+  const alice = await member(s, 2, "Alice <b>");
+  const c = (await alice.req("/api/card")).json;
+  assert.match(c.cardId, /^[0-9a-f]{20}$/);
+  assert.equal(c.checkUrl.endsWith(`/card/${c.cardId}`), true);
+  assert.equal((await alice.req("/api/card")).json.cardId, c.cardId); // stays the same
+  const page = async () => handle(new Request(`https://${HOST}/card/${c.cardId}`), s.env, assets, s.deps);
+  let r = await page();
+  let html = await r.text();
+  assert.equal(r.status, 200);
+  assert.match(html, /Valid member card/);
+  assert.match(html, /Alice/);
+  assert.doesNotMatch(html, /<b>/); // no markup from names
+  const me = (await alice.req("/api/me")).json.user.id;
+  await s.ob.req("/api/admin/revoke", { body: { userId: me } });
+  html = await (await page()).text();
+  assert.match(html, /Not a current member/);
+  assert.equal((await handle(new Request(`https://${HOST}/card/${"0".repeat(20)}`), s.env, assets, s.deps)).status, 404);
+});
+
+test("side by side: one AI can answer with two or three of its models, each named and paid once", async () => {
+  const s = await setup();
+  const id = uuid();
+  const body = { room: "private", prompt: "compare", requestId: id, mode: "team", providers: [{ id: "openai", model: "m1" }, { id: "openai", model: "m2" }, { id: "anthropic", model: "m1" }] };
+  const r = await s.ob.req("/api/ask", { body });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.json.results.map((x: any) => [x.provider, x.model, x.ok, x.label ?? null]), [["openai", "m1", true, "GPT · m1"], ["openai", "m2", true, "GPT · m2"], ["anthropic", "m1", true, null]]);
+  const posts = (await s.ob.req("/api/posts?room=private")).json.posts.filter((p: any) => p.request_id === id && p.kind === "answer");
+  assert.deepEqual(posts.map((p: any) => p.author).sort(), ["Claude", "GPT · m1", "GPT · m2"]);
+  // Asking again doesn't call or charge again.
+  const calls = s.calls.length;
+  const again = await s.ob.req("/api/ask", { body });
+  assert.equal(s.calls.length, calls);
+  assert.ok(again.json.results.every((x: any) => x.repeated));
+  // Same model twice, four from one AI, or one AI twice in a chain are refused.
+  const ask = (providers: any[], mode = "team") => s.ob.req("/api/ask", { body: { room: "private", prompt: "x", requestId: uuid(), mode, providers } });
+  assert.equal((await ask([{ id: "openai", model: "m1" }, { id: "openai", model: "m1" }])).status, 400);
+  assert.equal((await ask(["m1", "m2", "m3", "m4"].map((model) => ({ id: "openai", model })))).status, 400);
+  assert.equal((await ask([{ id: "openai", model: "m1" }, { id: "openai", model: "m2" }], "chain")).status, 400);
+  // It's still one question toward the hourly limit.
+  assert.equal((await s.ob.req("/api/me")).json.usage.asksLastHour, 1);
+});
+
+test("Frost.it's QoreChain view reads the explorer, keeps only plain fields, and says when it's down", async () => {
+  const s = await setup({ CHAIN_URL: "https://chain.example/api/chain" });
+  const inner = s.deps.fetchImpl!;
+  const id = "ab".repeat(32);
+  let up = true;
+  s.ob.deps.fetchImpl = async (url: any, init: any) => {
+    if (String(url) === "https://chain.example/api/chain") {
+      if (!up) return new Response("down", { status: 503 });
+      return Response.json({ network: "OM-SHARED", height: 2, tip: id, issued: "26.74026740", verified: true, blocks: [
+        { height: 0, id, time: 1798761600, miner: id, payout: "13.37013370", seed: "x" },
+        { height: 1, id, time: 1798761900, miner: "<script>", payout: "13.37013370" },
+      ] });
+    }
+    return inner(url, init);
+  };
+  const r = (await s.ob.req("/api/chain")).json;
+  assert.equal(r.ok, true);
+  assert.deepEqual([r.network, r.height, r.issued, r.verified], ["OM-SHARED", 2, "26.74026740", true]);
+  assert.deepEqual(r.blocks.map((b: any) => b.height), [1, 0]); // newest first
+  assert.equal(r.blocks[0].miner, ""); // anything odd is dropped
+  assert.equal(r.blocks[1].seed, undefined);
+  up = false;
+  s.ob.deps.now = () => Date.now() + 60_000; // past the 15-second cache
+  const down = (await s.ob.req("/api/chain")).json;
+  assert.equal(down.ok, false);
 });

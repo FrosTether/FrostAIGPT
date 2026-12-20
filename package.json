@@ -17,5 +17,8 @@
     "playwright-core": "^1.62.1",
     "typescript": "^5.9.3"
   },
-  "license": "AGPL-3.0-or-later"
+  "license": "AGPL-3.0-or-later",
+  "dependencies": {
+    "qrcode-generator": "^1.5.2"
+  }
 }

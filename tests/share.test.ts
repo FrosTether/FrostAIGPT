@@ -96,3 +96,12 @@ test("Android 'Open with': the web manifest and the Android app list the same fi
   assert.equal(twa.fileHandlers[0].actionUrl, "https://libregpt.finux.tech/?open=file");
   for (const t of Object.keys(web[0].accept)) assert.ok(twa.fileHandlers[0].mimeTypes.includes(t), t);
 });
+
+test("Frost.It's Android app opens cia.finux.tech as its own app", () => {
+  const m = JSON.parse(readFileSync(new URL("../android/frostit/twa-manifest.json", import.meta.url), "utf8"));
+  assert.equal(m.packageId, "tech.finux.frostit");
+  assert.equal(m.host, "cia.finux.tech");
+  assert.equal(m.launcherName, "Frost.It");
+  assert.equal(new URL(m.webManifestUrl).host, "cia.finux.tech");
+  assert.equal(new URL(m.fullScopeUrl).host, "cia.finux.tech");
+});

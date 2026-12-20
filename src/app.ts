@@ -39,6 +39,7 @@ export interface Env extends PayEnv {
   GITHUB_TOKEN?: string; // owner source panel: fine-grained token for this repo only
   SOURCE_REPO?: string; // default FrosTether/FrostAIGPT
   SOURCE_BRANCH?: string; // default main
+  CHAIN_URL?: string; // Frost.it chain explorer JSON, default https://see.finux.tech/api/chain
   [k: string]: unknown;
 }
 
@@ -147,7 +148,7 @@ async function loadPlan(db: D1Like, env: Env, userId: string, now: number): Prom
 
 async function asksLastHour(db: D1Like, userId: string, now: number): Promise<number> {
   const r = await db.prepare(
-    `SELECT COUNT(DISTINCT replace(request_id, ':review', '')) AS n FROM usage_ledger WHERE user_id=? AND created>=?`,
+    `SELECT COUNT(DISTINCT substr(request_id, 1, 36)) AS n FROM usage_ledger WHERE user_id=? AND created>=?`,
   ).bind(userId, now - 3_600_000).first<{ n: number }>();
   return r?.n ?? 0;
 }
@@ -214,6 +215,16 @@ async function roomPosts(db: D1Like, userId: string, room: string, plan: Plan, n
 }
 
 // ---------- the ask pipeline ----------
+const MAX_MODELS_PER_AI = 3;
+/** When an AI answers with more than one of its models, each answer is named by its model and
+ * the second and third get their own ledger rows (the first keeps the plain request ID). */
+function modelSlot(picks: ProviderPick[], i: number, requestId: string): { label?: string; ledgerId?: string } {
+  const p = picks[i];
+  const same = picks.filter((x) => x.id === p.id);
+  if (same.length < 2) return {};
+  const n = picks.slice(0, i).filter((x) => x.id === p.id).length;
+  return { label: `${ADAPTERS[p.id].label} · ${p.model}`.slice(0, 80), ...(n ? { ledgerId: `${requestId}:m${n + 1}` } : {}) };
+}
 interface ProviderPick { id: ProviderId; model: string }
 /** FrostWAIV is Jacob's own model: it answers from the owner's lesson pack, free and keyless. */
 const WAIV = { id: "frostwaiv", label: "FrostWAIV" } as const;
@@ -241,16 +252,20 @@ async function runWaiv(db: D1Like, user: User, room: string, requestId: string, 
 }
 
 type ProviderOutcome =
-  | { provider: ProviderId; model: string; ok: true; postId: number; text: string; sponsored: boolean; costCents: number; repeated?: boolean }
-  | { provider: ProviderId; model: string; ok: false; code: string; message: string };
+  | { provider: ProviderId; model: string; label?: string; ok: true; postId: number; text: string; sponsored: boolean; costCents: number; repeated?: boolean }
+  | { provider: ProviderId; model: string; label?: string; ok: false; code: string; message: string };
 
 async function runProvider(args: {
   db: D1Like; env: Env; plan: Plan; user: User; room: string; requestId: string; kind: "answer" | "review" | "pass";
   pick: ProviderPick; output: number; history: Turn[]; promptChars: number; deps: Deps; now: number; retryFailed?: boolean; system?: string;
+  /** When one AI answers with two or more of its models: the post's name, and its own ledger row. */
+  label?: string; ledgerId?: string;
 }): Promise<ProviderOutcome> {
-  const { db, env, plan, user, room, requestId, kind, pick, deps, now } = args;
-  const base = { provider: pick.id, model: pick.model };
-  const label = ADAPTERS[pick.id].label;
+  const { db, env, plan, user, room, kind, pick, deps, now } = args;
+  const requestId = args.ledgerId ?? args.requestId;
+  const postRequestId = args.requestId;
+  const label = args.label ?? ADAPTERS[pick.id].label;
+  const base = { provider: pick.id, model: pick.model, ...(args.label ? { label } : {}) };
   // open → chooseKey
   const own = await userKey(db, env, user.id, pick.id);
   const choice = await chooseKey({
@@ -302,9 +317,9 @@ async function runProvider(args: {
     const text = r.text.replace(LABEL_PREFIX, "").trim() || "(empty answer)";
     await db.prepare(
       `INSERT OR IGNORE INTO posts (owner, repo, room, author, body, sent, request_id, kind, provider, model) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).bind(user.id, room, label, text, now, requestId, kind, pick.id, r.model).run();
+    ).bind(user.id, room, label, text, now, postRequestId, kind, pick.id, r.model).run();
     const saved = await db.prepare(`SELECT id FROM posts WHERE owner=? AND room=? AND request_id=? AND kind=? AND author=?`)
-      .bind(user.id, room, requestId, kind, label).first<{ id: number }>();
+      .bind(user.id, room, postRequestId, kind, label).first<{ id: number }>();
     const price = priceOf(env as Record<string, string | undefined>, pick.id, pick.model);
     const cost = choice.sponsored && price
       ? costCents(price, r.inputTokens ?? Math.ceil(args.promptChars / 3), r.outputTokens ?? args.output)
@@ -448,7 +463,11 @@ async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: D
   const roles: string[] = [];
   for (const p of Array.isArray(b.providers) ? b.providers : []) {
     if (!p || !PROVIDERS.includes(p.id as ProviderId) || typeof p.model !== "string" || !MODEL_RE.test(p.model)) return err(400, "Unknown model.");
-    if (picks.some((x) => x.id === p.id)) return err(400, "Pick each provider once.");
+    // Side by side can use up to three models from one AI; a chain takes each AI once.
+    const same = picks.filter((x) => x.id === p.id);
+    if (same.length && (chain || same.length >= MAX_MODELS_PER_AI || same.some((x) => x.model === p.model))) {
+      return err(400, chain ? "Pick each provider once." : `Pick up to ${MAX_MODELS_PER_AI} different models from each AI.`);
+    }
     picks.push({ id: p.id as ProviderId, model: p.model });
     roles.push(typeof p.role === "string" ? p.role.replace(/\s+/g, " ").trim().slice(0, MAX_ROLE) : "");
   }
@@ -513,8 +532,8 @@ async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: D
   if (chain) return json(200, { requestId, governor: stats, results: await runChain({ db, env, plan, user, room, requestId, picks, roles, output, history, system: sys, deps, now, retry: !!b.retry }), reviews: [] });
 
   const waivP = waiv ? runWaiv(db, user, room, requestId, prompt, b.mode === "team" || !picks.length, now).catch(() => null) : Promise.resolve(null);
-  const settled = await Promise.allSettled(picks.map((pick) =>
-    runProvider({ db, env, plan, user, room, requestId, kind: "answer", pick, output, history, promptChars, deps, now, retryFailed: !!b.retry, system: sys })));
+  const settled = await Promise.allSettled(picks.map((pick, i) =>
+    runProvider({ db, env, plan, user, room, requestId, kind: "answer", pick, output, history, promptChars, deps, now, retryFailed: !!b.retry, system: sys, ...modelSlot(picks, i, requestId) })));
   const results: ProviderOutcome[] = settled.map((s, i) =>
     s.status === "fulfilled" ? s.value : { provider: picks[i].id, model: picks[i].model, ok: false, code: "internal", message: "Something went wrong with this model." });
 
@@ -527,7 +546,8 @@ async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: D
     // The person picks the admins (any of the five); Claude and GPT if they didn't say.
     const picked = Array.isArray(b.admins) ? PROVIDERS.filter((id) => (b.admins as unknown[]).includes(id)) : ADMIN_PROVIDERS;
     const admins = answered.filter((a) => picked.includes(a.provider));
-    const reviewers = admins.length ? admins : answered;
+    // One review per AI, from its first model that answered.
+    const reviewers = (admins.length ? admins : answered).filter((a, i, all) => all.findIndex((x) => x.provider === a.provider) === i);
     const reviewPrompt = admins.length
       ? "You are an admin of this AI team. Read the team's answers above to the latest question, point out mistakes, risks and anything missing, then give the team's final answer briefly."
       : "Review the other models' answers above to the latest question. Point out mistakes, risks and anything missing, then give your corrected final answer briefly.";
@@ -873,6 +893,18 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
   if (req.method === "GET" && path === "/light") return new Response(null, { status: 302, headers: { location: "/?upgrade=light", ...SECURITY_HEADERS } });
   if (req.method === "GET" && (path === "/pro" || path === "/upgrade")) return new Response(null, { status: 302, headers: { location: "/?upgrade=1", ...SECURITY_HEADERS } });
 
+  // Membership card check: anyone who scans a card's QR code sees whether it's valid.
+  const card = /^\/card\/([0-9a-f]{20})$/.exec(path);
+  if (req.method === "GET" && card) {
+    const u = await db.prepare(`SELECT id, name, created FROM users WHERE card_id=?`).bind(card[1]).first<{ id: string; name: string; created: number }>();
+    const valid = !!u && await siteAccess(db, env, u.id);
+    return new Response(cardPage(u ? { name: u.name, created: u.created } : null, valid), { status: u ? 200 : 404, headers: {
+      "content-type": "text/html; charset=utf-8", "cache-control": "no-store",
+      "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+      ...SECURITY_HEADERS,
+    } });
+  }
+
   // Qoin.me: the Frost.wav wallet home page (the wallet itself stays on the person's device).
   if (req.method === "GET" && (path === "/qoinme" || path === "/wallet")) {
     return new Response(QOINME_HTML, { headers: {
@@ -908,8 +940,9 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
     return new Response(null, { status: 303, headers: { location: to.pathname + to.search, ...SECURITY_HEADERS } });
   }
   if (req.method === "GET" && path === "/.well-known/assetlinks.json") {
+    // Each app installed from this site: LibreTY's, Frost.It's (tech.finux.frostit) and Cookie's (tech.finux.cookie).
     const fps = (v?: string) => (v ?? "").split(",").map((x) => x.trim().toUpperCase()).filter((x) => /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/.test(x));
-    const apps: [string | undefined, string[]][] = [[env.ANDROID_PACKAGE?.trim(), fps(env.ANDROID_CERT_SHA256)], ["tech.finux.cookie", fps(env.ANDROID_COOKIE_CERT_SHA256)]];
+    const apps: [string | undefined, string[]][] = [[env.ANDROID_PACKAGE?.trim(), fps(env.ANDROID_CERT_SHA256)], ["tech.finux.frostit", fps(env.ANDROID_FROSTIT_CERT_SHA256 as string | undefined)], ["tech.finux.cookie", fps(env.ANDROID_COOKIE_CERT_SHA256)]];
     const links = apps.filter(([pkg, prints]) => pkg && /^[a-zA-Z][\w]*(\.[a-zA-Z][\w]*)+$/.test(pkg) && prints.length)
       .map(([pkg, prints]) => ({ relation: ["delegate_permission/common.handle_all_urls"], target: { namespace: "android_app", package_name: pkg, sha256_cert_fingerprints: prints } }));
     if (!links.length) return new Response("Not found", { status: 404, headers: SECURITY_HEADERS });
@@ -1191,6 +1224,24 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
       } catch {
         return err(502, "Couldn't load models. Check your key and connection.");
       }
+    }
+
+    if (req.method === "GET" && path === "/api/card") {
+      // The member's card: their name, when they joined, and a card number for the QR check.
+      if (!(await siteAccess(db, env, user.id))) return err(403, "Cards are for members.");
+      let row = await db.prepare(`SELECT name, created, card_id FROM users WHERE id=?`).bind(user.id).first<{ name: string; created: number; card_id: string | null }>();
+      if (row && !row.card_id) {
+        const id = [...crypto.getRandomValues(new Uint8Array(10))].map((b) => b.toString(16).padStart(2, "0")).join("");
+        await db.prepare(`UPDATE users SET card_id=? WHERE id=? AND card_id IS NULL`).bind(id, user.id).run();
+        row = await db.prepare(`SELECT name, created, card_id FROM users WHERE id=?`).bind(user.id).first();
+      }
+      const base = typeof env.PUBLIC_URL === "string" && /^https:\/\/[^/\s]+$/.test(env.PUBLIC_URL) ? env.PUBLIC_URL : url.origin;
+      return json(200, { name: row!.name, since: row!.created, cardId: row!.card_id, checkUrl: `${base}/card/${row!.card_id}` });
+    }
+
+    if (req.method === "GET" && path === "/api/chain") {
+      // The QoreChain view in Frost.it: the explorer's own replayed, verified chain, read-only.
+      return json(200, await chainView(env, deps, now));
     }
 
     if (req.method === "GET" && path === "/api/waiv") {
@@ -1571,4 +1622,51 @@ async function handleCookie(req: Request, env: Env, db: D1Like, user: User, url:
     return json(200, { ...j, saved, finished });
   }
   return err(404, "Not found.");
+}
+
+function cardPage(u: { name: string; created: number } | null, valid: boolean): string {
+  const esc = (t: string) => t.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+  const since = u ? new Date(u.created).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric", timeZone: "UTC" }) : "";
+  const body = !u ? "<h1>No such card</h1><p>This card number isn't one wav.finux.tech issued.</p>"
+    : valid ? `<h1 class="ok">Valid member card</h1><p class="name">${esc(u.name)}</p><p>Member since ${since}</p>`
+    : `<h1 class="bad">Not a current member</h1><p class="name">${esc(u.name)}</p><p>This card is no longer valid.</p>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Member card check · wav.finux.tech</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;margin:0;background:#111;color:#eee;display:grid;place-items:center;min-height:100vh;text-align:center}main{padding:32px;max-width:420px}
+.band{background:#000;color:#fff;font-weight:900;font-size:40px;letter-spacing:2px;padding:6px 20px;border-radius:12px}.ok{color:#7ef0a4}.bad{color:#ff8a8a}.name{font-size:24px;font-weight:700}small{color:#999}</style>
+</head><body><main><div class="band">PRESS</div>${body}<small>Issued by wav.finux.tech, an independent media outlet. Checked just now.</small></main></body></html>`;
+}
+
+// ---------- QoreChain view (Frost.it explorer, read-only) ----------
+let chainCache: { at: number; body: unknown } | null = null;
+async function chainView(env: Env, deps: Deps, now: number): Promise<unknown> {
+  if (chainCache && now - chainCache.at < 15_000) return chainCache.body;
+  const src = typeof env.CHAIN_URL === "string" && /^https:\/\/[^\s]+$/.test(env.CHAIN_URL) ? env.CHAIN_URL : "https://see.finux.tech/api/chain";
+  let body: unknown;
+  try {
+    const r = await (deps.fetchImpl ?? fetch)(src, { redirect: "manual", signal: AbortSignal.timeout(8_000), headers: { accept: "application/json" } });
+    const text = r.ok ? await r.text() : "";
+    const j = text && text.length < 2_000_000 ? JSON.parse(text) : null;
+    const hex = (v: unknown) => (typeof v === "string" && /^[0-9a-f]{64}$/.test(v) ? v : "");
+    const amt = (v: unknown) => (typeof v === "string" && /^[0-9.]{1,32}$/.test(v) ? v : "");
+    if (!j || !Array.isArray(j.blocks)) throw new Error("bad");
+    body = {
+      ok: true,
+      network: typeof j.network === "string" ? j.network.replace(/[^\w-]/g, "").slice(0, 24) : "",
+      height: Number.isSafeInteger(j.height) ? j.height : 0,
+      issued: amt(j.issued),
+      tip: hex(j.tip),
+      verified: j.verified === true,
+      blocks: j.blocks.slice(-30).reverse().map((b: any) => ({
+        height: Number.isSafeInteger(b?.height) ? b.height : 0,
+        id: hex(b?.id),
+        time: Number.isSafeInteger(b?.time) ? b.time : 0,
+        miner: hex(b?.miner),
+        payout: amt(b?.payout),
+      })),
+    };
+  } catch {
+    body = { ok: false, message: "The QoreChain explorer isn't answering right now. Try again in a minute." };
+  }
+  chainCache = { at: now, body };
+  return body;
 }
