@@ -15,6 +15,7 @@ import { signBlob, openBlob, pkceS256, allowedRedirect, SCOPE, CODE_MS, ACCESS_M
 import { connectorName, connectorUrl, CONNECTOR_PREFIX, MAX_CONNECTORS, MCP_PROVIDERS, PRESETS, type Connector } from "../lib/connectors.ts";
 import { siteAccess, roomAccess, redeemInvite, sha256Hex } from "../lib/access.ts";
 import { handleBilling, enabledProcessors, stripePlans, type PayEnv } from "../lib/payments.ts";
+import { qoinPlans } from "../lib/qoin.ts";
 import { cleanKey, detectProvider, explainKeyCheck, KEY_GUIDE } from "../lib/keyhelp.ts";
 import { verify, challengeMessage, userIdFromSpki, unb64, b64 } from "../lib/fotr.ts";
 import { APP_PATHS, isFrostItHost, frostItManifest } from "../lib/portal.ts";
@@ -970,6 +971,7 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
         serverKeys: isOwner ? PROVIDERS.filter((p) => !!env[ENV_KEY[p]]) : [],
         processors: enabledProcessors(env),
         stripePlans: enabledProcessors(env).includes("stripe") ? stripePlans(env) : [],
+        qoinPlans: qoinPlans(env),
         wallet: walletUrl(env),
         plans: { free: PLANS.free, light: PLANS.light, pro: PLANS.pro },
       });
@@ -1010,7 +1012,7 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
 
     // Never sell a plan before the account can use it. Existing customers
     // must retain access to cancellation even after membership is revoked.
-    if (path === "/api/billing/checkout" && !(await siteAccess(db, env, user.id))) {
+    if ((path === "/api/billing/checkout" || path === "/api/billing/qoin/invoice") && !(await siteAccess(db, env, user.id))) {
       return err(403, "Wait for access approval before subscribing.", { code: "pending" });
     }
     if (path.startsWith("/api/billing/")) return handleBilling(req, env, db, user.id, deps.fetchImpl ?? fetch);

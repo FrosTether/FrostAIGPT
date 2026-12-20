@@ -9,10 +9,11 @@
 
 import type { D1Like } from "./billing.ts";
 import { PLANS, ownerIds, resolvePlan, type PaidPlanId } from "./plans.ts";
+import { qoinFindPayments, qoinInvoice, qoinMarkPaid, qoinPlans, type QoinEnv } from "./qoin.ts";
 
-export type ProcessorId = "stripe" | "btcpay";
+export type ProcessorId = "stripe" | "btcpay" | "qoin";
 
-export interface PayEnv {
+export interface PayEnv extends QoinEnv {
   OWNER_USER_IDS?: string;
   PUBLIC_URL?: string; // e.g. https://build.finux.tech
   STRIPE_SECRET_KEY?: string;
@@ -50,7 +51,7 @@ export type PayEvent =
       customerRef: string;
       plan?: PaidPlanId | null; // Stripe only; null keeps the plan already known for this subscription
     }
-  | { kind: "extend"; provider: ProcessorId; eventId: string; type: string; at: number; userId: string; days: number; externalRef: string };
+  | { kind: "extend"; provider: ProcessorId; eventId: string; type: string; at: number; userId: string; days: number; externalRef: string; plan?: PaidPlanId };
 
 type Fetch = typeof fetch;
 
@@ -247,13 +248,13 @@ export async function applyEvent(db: D1Like, env: PayEnv, ev: PayEvent, now = Da
     await db
       .prepare(
         `INSERT INTO subscriptions (user_id, plan, status, current_period_end, provider, external_ref, last_event_at, updated)
-         VALUES (?, 'pro', 'active', ?, 'btcpay', ?, ?, ?)
+         VALUES (?, ?, 'active', ?, ?, ?, ?, ?)
          ON CONFLICT(user_id) DO UPDATE SET
-           plan='pro', status='active', provider='btcpay', external_ref=excluded.external_ref,
+           plan=excluded.plan, status='active', provider=excluded.provider, external_ref=excluded.external_ref,
            current_period_end=MAX(subscriptions.current_period_end, ?) + ?,
            last_event_at=MAX(subscriptions.last_event_at, excluded.last_event_at), updated=excluded.updated`,
       )
-      .bind(ev.userId, now + add, ev.externalRef, ev.at, now, now, add)
+      .bind(ev.userId, ev.plan ?? "pro", now + add, ev.provider, ev.externalRef, ev.at, now, now, add)
       .run();
   }
   await db
@@ -285,6 +286,7 @@ export function enabledProcessors(env: PayEnv): ProcessorId[] {
   const out: ProcessorId[] = [];
   if (env.STRIPE_WEBHOOK_SECRET && stripePlans(env).length) out.push("stripe");
   if (env.BTCPAY_URL && env.BTCPAY_STORE_ID && env.BTCPAY_API_KEY && env.BTCPAY_WEBHOOK_SECRET) out.push("btcpay");
+  if (qoinPlans(env).length) out.push("qoin");
   return out;
 }
 
@@ -320,7 +322,7 @@ export async function handleBilling(req: Request, env: PayEnv, db: D1Like, userI
 
   if (!userId) return reply(401, { error: "sign in first" });
   if (req.method === "GET" && path === "/options") {
-    return reply(200, { processors: procs, price: { pro: PLANS.pro.priceCents, light: PLANS.light.priceCents, currency: "USD" }, stripePlans: procs.includes("stripe") ? stripePlans(env) : [], owner: ownerIds(env).has(userId) });
+    return reply(200, { processors: procs, price: { pro: PLANS.pro.priceCents, light: PLANS.light.priceCents, currency: "USD" }, stripePlans: procs.includes("stripe") ? stripePlans(env) : [], qoinPlans: qoinPlans(env), owner: ownerIds(env).has(userId) });
   }
   if (ownerIds(env).has(userId)) return reply(400, { error: "The owner account doesn't need a plan." });
   const back = env.PUBLIC_URL ?? new URL(req.url).origin;
@@ -328,6 +330,7 @@ export async function handleBilling(req: Request, env: PayEnv, db: D1Like, userI
   if (req.method === "POST" && path === "/checkout") {
     const { processor, plan: wanted } = (await req.json().catch(() => ({}))) as { processor?: ProcessorId; plan?: string };
     if (!processor || !procs.includes(processor)) return reply(400, { error: "Payment method not available." });
+    if (processor === "qoin") return reply(400, { error: "Qoin payments use the Qoin checkout." });
     const plan: PaidPlanId = wanted === "light" ? "light" : "pro";
     if (processor === "stripe" && !stripePlans(env).includes(plan)) return reply(400, { error: `${PLANS[plan].label} isn't for sale yet.` });
     if (processor === "btcpay" && plan !== "pro") return reply(400, { error: "Crypto payments are for Pro only." });
@@ -379,6 +382,45 @@ export async function handleBilling(req: Request, env: PayEnv, db: D1Like, userI
     }
   }
 
+  if (req.method === "POST" && (path === "/qoin/invoice" || path === "/qoin/check")) {
+    if (!procs.includes("qoin")) return reply(404, { error: "Qoin payments aren't open yet." });
+    if (path === "/qoin/invoice") {
+      const { plan: wanted } = (await req.json().catch(() => ({}))) as { plan?: string };
+      const plan: PaidPlanId = wanted === "light" ? "light" : "pro";
+      if (!qoinPlans(env).includes(plan)) return reply(400, { error: `${PLANS[plan].label} isn't for sale in Qoin yet.` });
+      const current = await db
+        .prepare(`SELECT plan, status, current_period_end, provider FROM subscriptions WHERE user_id=?`)
+        .bind(userId)
+        .first<{ plan: string; status: string; current_period_end: number; provider: string }>();
+      // A Stripe subscription renews by itself; paying in Qoin as well would charge twice.
+      if (current?.provider === "stripe" && current.status !== "canceled") {
+        return reply(409, { error: "You already have a Stripe subscription. Use Manage plan to check it." });
+      }
+      // Qoin is prepaid time: more of the same plan adds 31 days, but don't mix plans mid-period.
+      if (current && current.status === "active" && current.current_period_end > Date.now() && current.plan !== plan) {
+        return reply(409, { error: `You're on ${PLANS[current.plan as PaidPlanId]?.label ?? current.plan} until ${new Date(current.current_period_end).toISOString().slice(0, 10)}.` });
+      }
+      try {
+        const inv = await qoinInvoice(db, env, userId, plan);
+        return reply(200, { invoice: inv.id, plan, amount: inv.amount, payTo: inv.payTo, expires: inv.expires });
+      } catch {
+        return reply(503, { error: "Qoin checkout is busy. Please try again." });
+      }
+    }
+    try {
+      const { matches, waiting } = await qoinFindPayments(db, env, userId, f);
+      let applied = 0;
+      for (const m of matches) {
+        const r = await applyEvent(db, env, { kind: "extend", provider: "qoin", eventId: `block:${m.blockId}`, type: "QoinPayment", at: m.at, userId, days: 31, externalRef: m.invoiceId, plan: m.plan });
+        if (r === "applied") applied++;
+        if (r !== "ignored") await qoinMarkPaid(db, m);
+      }
+      return reply(200, { paid: applied, waiting: Math.max(0, waiting) });
+    } catch {
+      return reply(502, { error: "Couldn't read the Qoin chain just now. Please try again." });
+    }
+  }
+
   if (req.method === "POST" && path === "/portal") {
     const row = await db.prepare(`SELECT provider, customer_ref FROM subscriptions WHERE user_id=?`).bind(userId).first<{ provider: string; customer_ref: string | null }>();
     if (row?.provider === "stripe" && env.STRIPE_PORTAL_LINK?.startsWith("https://billing.stripe.com/") && !env.STRIPE_SECRET_KEY) {
@@ -388,7 +430,7 @@ export async function handleBilling(req: Request, env: PayEnv, db: D1Like, userI
       return reply(503, { error: "The Stripe portal isn't configured. Contact support to manage your subscription." });
     }
     if (row?.provider !== "stripe" || !row.customer_ref || !procs.includes("stripe")) {
-      return reply(400, { error: "Crypto plans are prepaid; there's nothing to cancel. Pro ends at the paid-through date." });
+      return reply(400, { error: "Crypto plans are prepaid; there's nothing to cancel. Your plan ends at the paid-through date." });
     }
     try {
       const p = await stripePost(env, "billing_portal/sessions", { customer: row.customer_ref, return_url: `${back}/` }, f);

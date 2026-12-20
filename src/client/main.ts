@@ -88,7 +88,7 @@ interface Me {
   plan: { id: string; label: string; maxProvidersPerAsk: number; crossReview: boolean; maxOwnedTeamRooms: number | null; asksPerHour: number | null; historyDays: number | null; sponsoredCentsPerMonth: number | null; images?: boolean };
   subscription: { status: string; current_period_end: number; provider: string } | null;
   usage: { sponsoredSpentCents: number; sponsoredLimitCents: number | null; asksLastHour: number };
-  keys: string[]; serverKeys: string[]; processors: string[]; stripePlans?: ("light" | "pro")[]; wallet?: string | null;
+  keys: string[]; serverKeys: string[]; processors: string[]; stripePlans?: ("light" | "pro")[]; qoinPlans?: ("light" | "pro")[]; wallet?: string | null;
   plans: { free: any; light: any; pro: any };
 }
 let me: Me | null = null;
@@ -1339,6 +1339,40 @@ async function renderConnectors(box: HTMLElement) {
     d.connectors.length < d.max ? h("div", { className: "prov", style: "--c:var(--ice)" }, presets, name, url, token, help, h("div", { className: "row", style: "margin-top:8px" }, add)) : h("p", { className: "small muted" }, `That's the limit of ${d.max} connectors.`));
 }
 
+// Qoin checkout (switched off until FrostQoin mainnet settings are set on the server).
+function qoinBuy(plan: "light" | "pro", label: string) {
+  const b = h("button", {}, label);
+  b.onclick = async () => {
+    b.disabled = true;
+    try {
+      const inv = await api<{ amount: string; payTo: string; expires: number }>("/api/billing/qoin/invoice", { body: { plan } });
+      const amount = h("code", {}, `${inv.amount} QOIN`);
+      const to = h("code", { style: "word-break:break-all" }, inv.payTo);
+      const copyAmount = h("button", {}, "Copy amount");
+      copyAmount.onclick = async () => { await copyText(inv.amount); toast("Amount copied."); };
+      const copyTo = h("button", {}, "Copy Qoin id");
+      copyTo.onclick = async () => { await copyText(inv.payTo); toast("Qoin id copied."); };
+      const check = h("button", { className: "primary" }, "I've paid, check now");
+      check.onclick = async () => {
+        check.disabled = true;
+        try {
+          const r = await api<{ paid: number; waiting: number }>("/api/billing/qoin/check", { body: {} });
+          if (r.paid > 0) { me = await api<Me>("/api/me"); closeModal(); rerender(); toast(`${me!.plan.label} is on. Thank you!`); }
+          else toast("Not confirmed yet. A payment needs a few blocks first, so check again later.");
+        } catch (e: any) { toast(e.message, true); }
+        check.disabled = false;
+      };
+      modal(h("h2", {}, `Pay for ${me!.plans[plan].label} with Qoin`),
+        h("p", {}, "Send exactly this amount from your Qoin wallet:"), amount, copyAmount,
+        h("p", {}, "To this Qoin id:"), to, copyTo,
+        h("p", { className: "small muted" }, `Send it by ${new Date(inv.expires).toLocaleString()}. The exact amount is how ${APP} knows the payment is yours, so don't round it. Each payment adds 31 days and doesn't renew by itself.`),
+        h("div", { style: "margin-top:12px" }, check));
+    } catch (e: any) { toast(e.message, true); }
+    b.disabled = false;
+  };
+  return b;
+}
+
 function planModal() {
   const p = me!.plans;
   const row = (label: string, f: (x: any) => string) => h("tr", {}, h("td", {}, label), h("td", {}, f(p.free)), h("td", {}, f(p.light)), h("td", {}, f(p.pro)));
@@ -1353,20 +1387,28 @@ function planModal() {
     action.append(h("p", {}, "You're the owner, so you have no limits and are never charged."), share,
       h("p", { className: "small muted" }, `${link} opens ${APP} and takes people to Pro after they sign in, so their payment is linked to their account.`));
   }
+  else if (me!.plan.id !== "free" && me!.subscription?.provider === "qoin") {
+    const sub = me!.subscription;
+    action.append(h("p", {}, `You're on ${me!.plan.label} until ${new Date(sub.current_period_end).toLocaleDateString()}. Qoin plans are prepaid and don't renew by themselves.`));
+    const id = me!.plan.id as "light" | "pro";
+    if ((me!.qoinPlans ?? []).includes(id)) action.append(qoinBuy(id, "Add 31 days with Qoin"));
+  }
   else if (me!.plan.id !== "free" || (me!.subscription?.provider === "stripe" && me!.subscription.status !== "canceled")) {
     const sub = me!.subscription;
     action.append(h("p", {}, me!.plan.id === "free" ? "Check the status of your existing Stripe subscription before making another payment." : `You're on ${me!.plan.label}${sub ? ` until ${new Date(sub.current_period_end).toLocaleDateString()}` : ""}.${me!.plan.id === "light" ? " To move up to Pro, use Manage plan." : ""}`));
     const manage = h("button", {}, "Manage plan");
     manage.onclick = async () => { try { location.href = (await api<{ url: string }>("/api/billing/portal", { body: {} })).url; } catch (e: any) { toast(e.message, true); } };
     action.append(manage);
-  } else if (me!.processors.includes("stripe")) {
+  } else if (me!.processors.includes("stripe") || me!.processors.includes("qoin")) {
     const buy = (plan: "light" | "pro") => {
       const b = h("button", { className: plan === "pro" ? "primary" : "" }, `Get ${p[plan].label}, ${money(p[plan].priceCents)}/month`);
       b.onclick = async () => { b.disabled = true; try { location.href = (await api<{ url: string }>("/api/billing/checkout", { body: { processor: "stripe", plan } })).url; } catch (e: any) { toast(e.message, true); b.disabled = false; } };
       return b;
     };
-    const plans = (me!.stripePlans ?? ["pro"]).map(buy);
-    action.append(h("div", { className: "row", style: "flex-wrap:wrap;gap:8px" }, ...plans), h("p", { className: "small muted" }, "Bring your own API keys. Model usage is billed separately by each provider. Cancel any time through Stripe."));
+    const plans = me!.processors.includes("stripe") ? (me!.stripePlans ?? ["pro"]).map(buy) : [];
+    const qoin = me!.processors.includes("qoin") ? (me!.qoinPlans ?? []).map((pl) => qoinBuy(pl, `Pay for ${p[pl].label} with Qoin`)) : [];
+    action.append(h("div", { className: "row", style: "flex-wrap:wrap;gap:8px" }, ...plans, ...qoin),
+      h("p", { className: "small muted" }, `Bring your own API keys. Model usage is billed separately by each provider.${plans.length ? " Cancel card plans any time through Stripe." : ""}${qoin.length ? " Qoin plans are prepaid for 31 days." : ""}`));
   } else action.append(h("p", { className: "muted" }, "Upgrades open soon."));
   modal(h("h2", {}, "Plans"),
     h("table", {}, h("tr", {}, h("th", {}), h("th", {}, "Free"), h("th", {}, `Light · ${money(p.light.priceCents)}/mo`), h("th", {}, `Pro · ${money(p.pro.priceCents)}/mo`)),
