@@ -11,9 +11,13 @@
   "theme_color": "#0e0f13",
   "categories": ["productivity", "developer tools"],
   "share_target": {
-    "action": "/",
-    "method": "GET",
-    "params": { "title": "share_title", "text": "share_text", "url": "share_url" }
+    "action": "/share-target",
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": {
+      "title": "share_title", "text": "share_text", "url": "share_url",
+      "files": [{ "name": "files", "accept": ["image/png", "image/jpeg", "image/webp", "image/*", "text/*", ".txt", ".md", ".json", ".csv", ".log", ".py", ".js", ".ts", ".html", ".css", ".sh", ".sql", ".yaml", ".yml", ".toml", ".xml"] }]
+    }
   },
   "icons": [
     { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },

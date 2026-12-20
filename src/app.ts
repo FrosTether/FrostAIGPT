@@ -786,6 +786,19 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
     const bytes = Uint8Array.from(atob(assets.icons[path]), (c) => c.charCodeAt(0));
     return new Response(bytes, { headers: { "content-type": "image/png", "cache-control": "public, max-age=86400", ...SECURITY_HEADERS } });
   }
+  // Android share sheet without the service worker (first open, or it was cleared):
+  // keep the shared text and link, drop files, and open the app with them.
+  if (req.method === "POST" && path === "/share-target") {
+    const to = new URL("/", url);
+    try {
+      const form = await req.formData();
+      for (const k of ["share_title", "share_text", "share_url"]) {
+        const v = form.get(k);
+        if (typeof v === "string" && v.trim()) to.searchParams.set(k, v.slice(0, 4000));
+      }
+    } catch { /* not a form; just open the app */ }
+    return new Response(null, { status: 303, headers: { location: to.pathname + to.search, ...SECURITY_HEADERS } });
+  }
   if (req.method === "GET" && path === "/.well-known/assetlinks.json") {
     const pkg = env.ANDROID_PACKAGE?.trim();
     const prints = (env.ANDROID_CERT_SHA256 ?? "").split(",").map((x) => x.trim().toUpperCase()).filter((x) => /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/.test(x));
