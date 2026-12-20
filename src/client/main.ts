@@ -12,7 +12,12 @@ const PROVIDERS: { id: ProviderId; label: string; color: string }[] = [
   { id: "gemini", label: "Gemini", color: "var(--gemini)" },
   { id: "meta", label: "Muse", color: "var(--meta)" },
 ];
-const LABEL_COLOR: Record<string, string> = Object.fromEntries(PROVIDERS.map((p) => [p.label, p.color]));
+const LABEL_COLOR: Record<string, string> = { ...Object.fromEntries(PROVIDERS.map((p) => [p.label, p.color])), FrostWAIV: "var(--waiv)" };
+// FrostWAIV, Jacob's own model, is the sixth AI: it answers from the owner's lesson pack, free.
+let waivOn = localStorage.getItem("fz_waiv") !== "0";
+let waivLessons = 0;
+const waivActive = () => waivOn && waivLessons > 0;
+async function loadWaiv() { try { waivLessons = (await api<{ lessons: number }>("/api/waiv")).lessons; } catch { /* keep 0 */ } }
 // Admins give the final word in admin review. Claude and GPT by default; any of the five can be picked.
 let adminIds: ProviderId[] = (() => {
   try { const v = JSON.parse(localStorage.getItem("fz_admins") ?? "null"); if (Array.isArray(v)) return v.filter((id) => PROVIDERS.some((p) => p.id === id)); } catch {}
@@ -223,7 +228,7 @@ $("btn-governor").onclick = () => {
   closeDrawer();
   modal(h("h2", {}, "API governor"), h("p", {}, "Auto and Save may omit older messages from each API call. Build keeps the full reply limit. Your saved chat stays intact."), h("div", { className: "drawer-foot" }, ...choices));
 };
-let lastAsk: { prompt: string; requestId: string; providers: { id: ProviderId; model: string; role?: string }[]; crossReview: boolean; attachments: Att[]; mode?: "chain" | "runner"; admins?: ProviderId[]; intent?: "chat" | "build" } | null = null;
+let lastAsk: { prompt: string; requestId: string; providers: { id: ProviderId; model: string; role?: string }[]; crossReview: boolean; attachments: Att[]; waiv?: boolean; mode?: "chain" | "runner"; admins?: ProviderId[]; intent?: "chat" | "build" } | null = null;
 let pending: Att[] = [];
 
 // ---------- Android "Open with" ----------
@@ -507,6 +512,17 @@ async function loadRooms() {
   $("team-list").replaceChildren(...rooms.map((r: any) => item(`team:${r.id}`, `# ${r.name}`, false)));
 }
 
+/** The sixth AI: FrostWAIV answers from your lesson pack, with no key and no cost. */
+function waivPanel(): HTMLElement {
+  const box = h("input", { type: "checkbox", checked: waivOn, disabled: !waivLessons });
+  box.onchange = () => { waivOn = box.checked; localStorage.setItem("fz_waiv", waivOn ? "1" : "0"); $("model-names").textContent = modelSummary(); };
+  const head = h("header", {}, h("label", {}, box, h("span", { className: "swatch" }), "FrostWAIV"), h("small", { className: "ok" }, "free"));
+  const note = h("div", { className: "note" }, waivLessons
+    ? `Answers from ${waivLessons} lesson${waivLessons === 1 ? "" : "s"}. It speaks up when it has a lesson for your question${askMode === "team" ? ", and says so when it doesn't" : ""}.`
+    : me!.owner ? "No lessons yet. Add your lesson pack in Admin." : "No lessons yet.");
+  return h("div", { className: "prov", style: "--c:var(--waiv)" }, head, note);
+}
+
 function providerPanel(p: (typeof PROVIDERS)[number]): HTMLElement {
   const hasKey = me!.keys.includes(p.id) || me!.serverKeys.includes(p.id);
   const box = h("input", { type: "checkbox", checked: !!enabled[p.id] });
@@ -636,7 +652,7 @@ function modelSheet() {
     h("p", { className: "small muted" }, help),
     askMode === "chain" ? chainBuilder() : null,
     team || askMode === "auto" ? null : h("h3", { className: "sub" }, "Model versions"),
-    h("div", { className: "models" + (team || askMode === "auto" ? "" : " chain") }, ...PROVIDERS.map(providerPanel)),
+    h("div", { className: "models" + (team || askMode === "auto" ? "" : " chain") }, ...PROVIDERS.map(providerPanel), team || askMode === "auto" ? waivPanel() : null),
     askMode === "team" ? h("label", { className: "check" }, cross, h("span", {}, `Admin review: ${adminNames()} read the team's answers and give the final word`, me!.plan.crossReview ? "" : " (Pro)")) : null,
     usage].filter(Boolean) as Node[]));
 }
@@ -811,7 +827,7 @@ function modelSummary(): string {
   if (askMode === "auto") return "FrostWAIV picks";
   if (askMode === "runner") return "Claude → GPT → Claude";
   if (askMode === "chain") return chainSteps.map((s) => PROVIDERS.find((p) => p.id === s.id)!.label).join(" → ") || "build a chain";
-  const on = PROVIDERS.filter((p) => enabled[p.id]).map((p) => p.label);
+  const on = [...PROVIDERS.filter((p) => enabled[p.id]).map((p) => p.label), ...(waivActive() ? ["FrostWAIV"] : [])];
   return on.length ? on.join(" · ") : "pick models";
 }
 
@@ -896,10 +912,11 @@ function workspace() {
     // Fill in any AI that has no model picked yet with its recommended one.
     for (const p of providers) if (!p.model) p.model = await ensureModel(p.id);
     if (runner && providers.some((p) => !p.model)) { modelSheet(); return toast("Runner mode needs Claude and GPT connected, each with a model version picked.", true); }
-    if (!providers.length || providers.some((p) => !p.model)) { modelSheet(); return toast(providers.length ? (chain ? "Add a key and pick a model version for each step." : "Choose a model for each AI you ticked.") : "Pick at least one model.", true); }
+    const waivOnly = !providers.length && askMode === "team" && waivActive();
+    if ((!providers.length && !waivOnly) || providers.some((p) => !p.model)) { modelSheet(); return toast(providers.length ? (chain ? "Add a key and pick a model version for each step." : "Choose a model for each AI you ticked.") : "Pick at least one model.", true); }
     const sig = JSON.stringify([room, text, providers, chain, intent, pending.map((a) => [a.name, a.size])]);
     if (!lastAsk || (lastAsk as any).sig !== sig) {
-      lastAsk = { prompt: text, requestId: crypto.randomUUID(), providers, crossReview: askMode === "team" && crossReview && me!.plan.crossReview, attachments: [...pending], admins: [...adminIds], intent, ...(chain ? { mode: "chain" as const } : runner ? { mode: "runner" as const } : {}) };
+      lastAsk = { prompt: text, requestId: crypto.randomUUID(), providers, crossReview: askMode === "team" && crossReview && me!.plan.crossReview, attachments: [...pending], admins: [...adminIds], intent, waiv: !chain && !runner && waivActive(), ...(chain ? { mode: "chain" as const } : runner ? { mode: "runner" as const } : {}) };
       (lastAsk as any).sig = sig;
     }
     await runAsk(lastAsk, send, () => { prompt.value = ""; grow(); pending = []; renderChips(); });
@@ -1121,7 +1138,7 @@ async function runAsk(a: NonNullable<typeof lastAsk>, btn: HTMLButtonElement | n
   const stop = new AbortController();
   try {
     const askP = api<{ results: any[]; reviews: any[]; governor?: { omitted: number; level: string; output: number } }>("/api/ask", {
-      body: { room, governor, prompt: a.prompt, requestId: a.requestId, providers: a.providers, crossReview: a.crossReview, retry, mode: a.mode, admins: a.admins, intent: a.intent, attachments: a.attachments.map(({ name, mime, data }) => ({ name, mime, data })) },
+      body: { room, governor, prompt: a.prompt, requestId: a.requestId, providers: a.providers, crossReview: a.crossReview, retry, mode: a.mode ?? (askMode === "team" ? "team" : askMode), waiv: a.waiv, admins: a.admins, intent: a.intent, attachments: a.attachments.map(({ name, mime, data }) => ({ name, mime, data })) },
     });
     // Phones often drop a long request when the screen locks or the app is switched,
     // which used to leave "thinking…" forever even though the answers were saved.
@@ -1133,7 +1150,7 @@ async function runAsk(a: NonNullable<typeof lastAsk>, btn: HTMLButtonElement | n
     if (r) {
       if (r.governor?.omitted) toast(`API governor · ${r.governor.omitted} earlier messages omitted. Choose Full to include more history.`);
       await loadFeed(r.results.filter((x) => !x.ok), a);
-      emitAnswered(a, [...r.results, ...r.reviews].filter((x) => x.ok).map((x) => ({ label: PROVIDERS.find((p) => p.id === x.provider)?.label ?? x.provider, text: x.text, review: r.reviews.includes(x), final: a.mode === "chain" && x === r.results[r.results.length - 1] })));
+      emitAnswered(a, [...r.results, ...r.reviews].filter((x) => x.ok).map((x) => ({ label: x.provider === "frostwaiv" ? "FrostWAIV" : PROVIDERS.find((p) => p.id === x.provider)?.label ?? x.provider, text: x.text, review: r.reviews.includes(x), final: a.mode === "chain" && x === r.results[r.results.length - 1] })));
     } else {
       if (room === askRoom) await loadFeed([], a);
       try {
@@ -1478,7 +1495,21 @@ async function adminModal() {
     return h("tr", {}, h("td", {}, u.name, h("div", { className: "mono small muted" }, u.id)), h("td", {}, active ? "member" : u.membership === "revoked" ? "revoked" : "waiting"), h("td", {}, btn));
   });
   const code = h("a", { className: "badge", href: "/admin" }, "Update code →");
-  modal(h("h2", {}, "Admin"), h("div", { className: "row" }, invite, code),
+  // FrostWAIV's lessons: a frostwaiv/1 pack, a list, or JSONL. No file filter, so Android can pick any file.
+  const lessonFile = h("input", { type: "file", hidden: true });
+  const lessons = h("button", {}, waivLessons ? `FrostWAIV lessons (${waivLessons})` : "Add FrostWAIV lessons");
+  lessons.onclick = () => lessonFile.click();
+  lessonFile.onchange = async () => {
+    const f = lessonFile.files?.[0];
+    if (!f) return;
+    try {
+      const r = await api<{ lessons: number }>("/api/admin/waiv", { body: { text: await f.text() } });
+      waivLessons = r.lessons;
+      toast(`FrostWAIV now answers from ${r.lessons} lessons.`);
+      adminModal();
+    } catch (e: any) { toast(e.message, true); }
+  };
+  modal(h("h2", {}, "Admin"), h("div", { className: "row" }, invite, lessons, lessonFile, code),
     h("h3", {}, "People"), h("table", {}, ...rows),
     h("h3", {}, "Recent activity"), h("table", {}, ...events.slice(0, 30).map((e) => h("tr", {}, h("td", { className: "small" }, new Date(e.created).toLocaleString()), h("td", {}, e.action), h("td", { className: "mono small" }, e.target ?? "")))));
 }
@@ -1780,6 +1811,7 @@ async function boot() {
   }
   if (!me.member) return pendingView();
   if (sessionStorage.getItem("fz_next") === "cookie") { sessionStorage.removeItem("fz_next"); location.replace("/cookie"); return; }
+  await loadWaiv();
   if (inviteFromHash()) {
     // A signed-in member opened a room invite.
     await api("/api/invites/redeem", { body: { token: inviteFromHash() } }).then(() => toast("Invite accepted.")).catch((e) => toast(e.message, true));

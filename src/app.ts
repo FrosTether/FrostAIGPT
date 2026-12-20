@@ -1,4 +1,5 @@
 import { govern } from "../lib/governor.ts";
+import { fit as waivFit, parse as waivParse } from "./client/waiv-fit.mjs";
 // Finux request handling.
 // Sign-in is by fOTR sound key: the browser signs a one-time server challenge
 // with the key unlocked from the user's WAV + passphrase. The server keeps
@@ -214,6 +215,31 @@ async function roomPosts(db: D1Like, userId: string, room: string, plan: Plan, n
 
 // ---------- the ask pipeline ----------
 interface ProviderPick { id: ProviderId; model: string }
+/** FrostWAIV is Jacob's own model: it answers from the owner's lesson pack, free and keyless. */
+const WAIV = { id: "frostwaiv", label: "FrostWAIV" } as const;
+const WAIV_MAX_TEXT = 900_000;
+let waivCache: { hash: string; count: number; model: ReturnType<typeof waivFit> } | null = null;
+async function waivModel(db: D1Like) {
+  const row = await db.prepare(`SELECT lessons, count, hash FROM waiv_pack WHERE id=1`).bind().first<{ lessons: string; count: number; hash: string }>();
+  if (!row) return null;
+  if (waivCache?.hash !== row.hash) waivCache = { hash: row.hash, count: row.count, model: waivFit(JSON.parse(row.lessons)) };
+  return waivCache;
+}
+/** FrostWAIV's answer, saved like any other. No lesson means no answer, unless the team asked to see it. */
+async function runWaiv(db: D1Like, user: User, room: string, requestId: string, prompt: string, showMiss: boolean, now: number) {
+  const m = await waivModel(db);
+  if (!m) return showMiss ? { provider: WAIV.id, model: "no-lessons", ok: false as const, code: "no_lessons", message: "FrostWAIV has no lessons yet. The site owner can add a lesson pack in Admin." } : null;
+  const hit = m.model.predict(prompt);
+  if (!hit && !showMiss) return null;
+  const text = hit ? hit.row.a : "I don't have a lesson for that yet.";
+  const model = `lessons-${m.count}`;
+  await db.prepare(`INSERT OR IGNORE INTO posts (owner, repo, room, author, body, sent, request_id, kind, provider, model) VALUES (?, NULL, ?, ?, ?, ?, ?, 'answer', ?, ?)`)
+    .bind(user.id, room, WAIV.label, text, now, requestId, WAIV.id, model).run();
+  const saved = await db.prepare(`SELECT id, body FROM posts WHERE owner=? AND room=? AND request_id=? AND kind='answer' AND author=?`)
+    .bind(user.id, room, requestId, WAIV.label).first<{ id: number; body: string }>();
+  return { provider: WAIV.id, model, ok: true as const, postId: saved?.id ?? 0, text: saved?.body ?? text, sponsored: false, costCents: 0 };
+}
+
 type ProviderOutcome =
   | { provider: ProviderId; model: string; ok: true; postId: number; text: string; sponsored: boolean; costCents: number; repeated?: boolean }
   | { provider: ProviderId; model: string; ok: false; code: string; message: string };
@@ -406,7 +432,7 @@ async function handleImage(req: Request, env: Env, db: D1Like, user: User, deps:
 
 /** opts.system is for the server's own callers (Cookie); the browser can never set it. */
 async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: Deps, now: number, opts: { system?: string } = {}): Promise<Response> {
-  const b = await body<{ room: string; prompt: string; requestId: string; providers: (ProviderPick & { role?: string })[]; crossReview: boolean; retry: boolean; attachments: InAtt[]; mode?: string; admins?: unknown; governor?: unknown; intent?: string }>(req, MAX_ASK_BODY);
+  const b = await body<{ room: string; prompt: string; requestId: string; providers: (ProviderPick & { role?: string })[]; crossReview: boolean; retry: boolean; attachments: InAtt[]; mode?: string; waiv?: boolean; admins?: unknown; governor?: unknown; intent?: string }>(req, MAX_ASK_BODY);
   // Runner: Claude plans, ChatGPT does the work, Claude checks it and gives the final answer.
   const runner = b.mode === "runner";
   const chain = b.mode === "chain" || runner;
@@ -437,7 +463,11 @@ async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: D
   const plan = await loadPlan(db, env, user.id, now);
   const already = await db.prepare(`SELECT 1 AS x FROM usage_ledger WHERE user_id=? AND request_id=? LIMIT 1`).bind(user.id, requestId).first();
   const recent = await asksLastHour(db, user.id, now);
-  const gate = checkAsk(plan, picks.map((p) => p.id), {
+  // FrostWAIV joins any mode but the chains, free, and doesn't count toward the model limit.
+  const waiv = b.waiv === true && !chain;
+  const gate = waiv && !picks.length
+    ? (already || recent < plan.asksPerHour ? { ok: true as const } : { ok: false as const, code: "limit_reached", message: "Hourly question limit reached. Try again later." })
+    : checkAsk(plan, picks.map((p) => p.id), {
     crossReview: !!b.crossReview && !chain,
     asksInLastHour: already ? 0 : recent, // a retry of the same question isn't a new ask
   });
@@ -482,6 +512,7 @@ async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: D
   }
   if (chain) return json(200, { requestId, governor: stats, results: await runChain({ db, env, plan, user, room, requestId, picks, roles, output, history, system: sys, deps, now, retry: !!b.retry }), reviews: [] });
 
+  const waivP = waiv ? runWaiv(db, user, room, requestId, prompt, b.mode === "team" || !picks.length, now).catch(() => null) : Promise.resolve(null);
   const settled = await Promise.allSettled(picks.map((pick) =>
     runProvider({ db, env, plan, user, room, requestId, kind: "answer", pick, output, history, promptChars, deps, now, retryFailed: !!b.retry, system: sys })));
   const results: ProviderOutcome[] = settled.map((s, i) =>
@@ -511,7 +542,8 @@ async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: D
     reviews = rs.map((s, i) =>
       s.status === "fulfilled" ? s.value : { provider: reviewers[i].provider, model: reviewers[i].model, ok: false, code: "internal", message: "Review failed." });
   }
-  return json(200, { requestId, governor: stats, results, reviews });
+  const mine = await waivP;
+  return json(200, { requestId, governor: stats, results: mine ? [...results, mine] : results, reviews });
 }
 
 /**
@@ -1161,6 +1193,11 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
       }
     }
 
+    if (req.method === "GET" && path === "/api/waiv") {
+      const r = await db.prepare(`SELECT count, updated FROM waiv_pack WHERE id=1`).bind().first<{ count: number; updated: number }>();
+      return json(200, { lessons: r?.count ?? 0, updated: r?.updated ?? null });
+    }
+
     // ----- private chats (like a chat app's history list) -----
     if (req.method === "GET" && path === "/api/usage") {
       // The AI cost page: this month by default, or ?month=YYYY-MM (UTC months).
@@ -1291,6 +1328,20 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
         }
         await audit(db, user.id, path.endsWith("approve") ? "member.approve" : "member.revoke", id, null, now);
         return json(200, { ok: true });
+      }
+      if (req.method === "POST" && path === "/api/admin/waiv") {
+        // The owner's FrostWAIV lesson pack: frostwaiv/1 JSON, a list, or JSONL. It replaces the last one.
+        const { text } = await body<{ text: string }>(req, WAIV_MAX_TEXT + 1000);
+        if (typeof text !== "string" || !text.trim() || text.length > WAIV_MAX_TEXT) return err(400, "Choose a lesson file up to 900 KB.");
+        let lessons;
+        try { lessons = waivParse(text); } catch (e: any) { return err(400, String(e?.message ?? "That file has no lessons I can read.")); }
+        const stored = JSON.stringify(lessons);
+        const hash = await sha256Hex(stored);
+        await db.prepare(`INSERT INTO waiv_pack (id, lessons, count, hash, updated, updated_by) VALUES (1, ?, ?, ?, ?, ?)
+          ON CONFLICT(id) DO UPDATE SET lessons=excluded.lessons, count=excluded.count, hash=excluded.hash, updated=excluded.updated, updated_by=excluded.updated_by`)
+          .bind(stored, lessons.length, hash, now, user.id).run();
+        await audit(db, user.id, "waiv.lessons", null, `${lessons.length} lessons ${hash.slice(0, 16)}`, now);
+        return json(200, { ok: true, lessons: lessons.length });
       }
       if (req.method === "GET" && path === "/api/admin/audit") {
         const r = await db.prepare(`SELECT actor, action, target, detail, created FROM audit_events ORDER BY id DESC LIMIT 100`).bind().all();
