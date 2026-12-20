@@ -921,3 +921,12 @@ test("Frost.it's QoreChain view reads the explorer, keeps only plain fields, and
   const down = (await s.ob.req("/api/chain")).json;
   assert.equal(down.ok, false);
 });
+
+test("invites carry the name of who they're for, shown in the invite list", async () => {
+  const s = await setup();
+  const made = (await s.ob.req("/api/invites", { body: { days: 7, uses: 3, label: "  Track's End\n crew <b> " } })).json;
+  assert.equal(made.label, "Track's End crew b");
+  await s.ob.req("/api/invites", { body: { days: 7 } });
+  const list = (await s.ob.req("/api/invites")).json.invites;
+  assert.deepEqual(list.map((i: any) => i.label).sort(), ["", "Track's End crew b"]);
+});
