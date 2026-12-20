@@ -35,7 +35,7 @@ function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, 
   for (const [k, v] of Object.entries(attrs)) {
     if (v == null || v === false) continue;
     if (k.startsWith("on")) (el as any)[k] = v;
-    else if (k === "style") el.setAttribute("style", v);
+    else if (k === "style") el.style.cssText = v;
     else if (k in el && k !== "list") (el as any)[k] = v;
     else el.setAttribute(k, v === true ? "" : String(v));
   }
@@ -45,6 +45,8 @@ function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, 
 
 function toast(msg: string, bad = false) {
   const t = $("toast");
+  const dialog = $<HTMLDialogElement>("modal");
+  (dialog.open ? dialog : document.body).append(t);
   t.textContent = msg;
   t.className = bad ? "err" : "";
   t.style.display = "block";
@@ -56,7 +58,7 @@ class ApiError extends Error { status: number; code?: string; constructor(s: num
 async function api<T = any>(path: string, opts: { method?: string; body?: unknown } = {}): Promise<T> {
   const res = await fetch(path, {
     method: opts.method ?? (opts.body ? "POST" : "GET"),
-    headers: { "x-finux": "build", ...(opts.body ? { "content-type": "application/json" } : {}) },
+    headers: { "x-finux": "build", ...(me ? { "x-frozen-account": me.user.id } : {}), ...(opts.body ? { "content-type": "application/json" } : {}) },
     body: opts.body ? JSON.stringify(opts.body) : undefined,
     credentials: "same-origin",
   });
@@ -69,7 +71,12 @@ function modal(...content: Node[]) {
   const d = $("modal") as HTMLDialogElement;
   $("modal-body").replaceChildren(...content);
   if (!d.open) d.showModal();
+  d.scrollTop = 0;
 }
+document.addEventListener("click", () => {
+  const menu = document.querySelector<HTMLElement>(".add-menu");
+  if (menu) menu.hidden = true;
+});
 const closeModal = () => ($("modal") as HTMLDialogElement).close();
 
 // ---------- state ----------
@@ -164,6 +171,7 @@ function authView() {
       h("h1", {}, "Five AIs. ", h("span", {}, "One frozen chat.")),
       h("p", { className: "muted" }, "FrozenGPT puts GPT, Claude, Grok, Gemini and Muse in one workspace. You sign in with an fOTR sound key: a small audio file that holds your identity, locked with your passphrase. There's no password on our server to steal, because the server only ever sees your public key."),
       h("div", { className: "card" }, h("div", { className: "tabs-auth", role: "tablist" }, tabIn, tabNew), pane),
+      h("a", { className: "local-link", href: "/local" }, "Run Frost.it locally or connect Signal ↗"),
       h("p", { className: "small muted" }, "fOTR sound keys use your browser's built-in encryption (ECDSA P-256, AES-256-GCM, PBKDF2). The design hasn't had an independent security audit yet."),
     ),
   );
@@ -235,7 +243,7 @@ function createForm(invite: string): HTMLElement {
       const ch = await api<{ challengeId: string; nonce: string }>("/api/auth/challenge", { body: { purpose: "register" } });
       const signature = await sign(id.signingKey, challengeMessage("register", ch.challengeId, ch.nonce, location.host));
       await api("/api/auth/register", { body: { challengeId: ch.challengeId, publicKey: b64(id.publicKeySpki), signature, name: name.value, invite: inv.value.trim() } });
-      history.replaceState(null, "", location.pathname);
+      history.replaceState(null, "", location.pathname + location.search);
       saveKeyStep(id, id.wav);
     } catch (err: any) {
       status.textContent = "";
@@ -268,7 +276,7 @@ function pendingView() {
   const inv = h("input", { type: "text", placeholder: "Invite code", value: inviteFromHash() });
   const redeem = h("button", { className: "primary" }, "Use invite");
   redeem.onclick = async () => {
-    try { await api("/api/invites/redeem", { body: { token: inv.value.trim() } }); history.replaceState(null, "", location.pathname); boot(); }
+    try { await api("/api/invites/redeem", { body: { token: inv.value.trim() } }); history.replaceState(null, "", location.pathname + location.search); boot(); }
     catch (e: any) { toast(e.message, true); }
   };
   const out = h("button", { className: "ghost" }, "Sign out");
@@ -287,16 +295,24 @@ function copyBtn(text: string): HTMLButtonElement {
 }
 
 async function signOut() {
-  await api("/api/auth/logout", { body: {} }).catch(() => {});
-  me = null;
-  authView();
+  try { await api("/api/auth/logout", { body: {} }); }
+  catch { return toast("Sign out failed. Check your connection and try again.", true); }
+  sessionStorage.removeItem("fz_connect");
+  location.replace("/");
 }
 
 // ---------- shell: drawer, chats, model picker ----------
 function money(c: number) { return `$${(c / 100).toFixed(2)}`; }
 const newChatId = () => "chat:" + [...crypto.getRandomValues(new Uint8Array(8))].map((b) => b.toString(16).padStart(2, "0")).join("");
 
-function openDrawer() { $("drawer").hidden = false; $("scrim").hidden = false; renderSystems(); loadRooms(); }
+function openDrawer() {
+  $("drawer").hidden = $("scrim").hidden = false;
+  $("btn-menu").setAttribute("aria-expanded", "true");
+  $("view").inert = true;
+  renderSystems();
+  $("btn-close").focus();
+  loadRooms();
+}
 
 /** The slide-out system picker: one model, the team side by side, or a pass-off chain. */
 function renderSystems() {
@@ -318,7 +334,16 @@ function renderSystems() {
     (() => { const b = h("button", { type: "button", className: "quiet sys-edit" }, "Edit team, chain and admins…"); b.onclick = () => { closeDrawer(); modelSheet(); }; return b; })(),
   );
 }
-function closeDrawer() { $("drawer").hidden = true; $("scrim").hidden = true; }
+function closeDrawer() {
+  if ($("drawer").hidden) return;
+  $("view").inert = false;
+  $("drawer").hidden = $("scrim").hidden = true;
+  $("btn-menu").setAttribute("aria-expanded", "false");
+  $("btn-menu").focus({ preventScroll: true });
+}
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !$("drawer").hidden) closeDrawer();
+});
 
 function renderNav() {
   if (!me) return;
@@ -331,7 +356,9 @@ function renderNav() {
 }
 
 function openRoom(r: string) {
+  if (room === r) return closeDrawer();
   room = r;
+  pending = [];
   lastAsk = null;
   closeDrawer();
   workspace();
@@ -348,8 +375,9 @@ async function loadRooms() {
     const del = deletable ? h("button", { className: "del", "aria-label": `Delete ${title}`, title: "Delete chat" }, "✕") : null;
     if (del) del.onclick = async () => {
       if (!confirm(`Delete "${title}"? This can't be undone.`)) return;
-      await api(`/api/chats/${encodeURIComponent(r)}`, { method: "DELETE" }).catch((e) => toast(e.message, true));
-      if (room === r) { room = newChatId(); workspace(); }
+      try { await api(`/api/chats/${r}`, { method: "DELETE" }); }
+      catch (e: any) { return toast(e.message, true); }
+      if (room === r) openRoom(newChatId());
       loadRooms();
     };
     return h("div", { className: "chat-item" + (r === room ? " active" : "") }, open, del);
@@ -533,17 +561,18 @@ async function prepareImage(f: File): Promise<Att> {
 }
 
 async function addFiles(files: FileList | File[]) {
+  const target = pending;
   for (const f of Array.from(files)) {
     try {
       if (pending.length >= MAX_FILES) { toast(`Up to ${MAX_FILES} files per question.`, true); break; }
       if (f.type.startsWith("image/")) {
         if (pending.filter((a) => a.kind === "image").length >= MAX_IMAGES) { toast(`Up to ${MAX_IMAGES} images per question.`, true); continue; }
-        pending.push(await prepareImage(f));
+        target.push(await prepareImage(f));
       } else if (isText(f)) {
         const text = await f.text();
         if (text.includes("\u0000")) { toast(`${f.name} looks like a binary file.`, true); continue; }
         if (text.length > MAX_TEXT) { toast(`${f.name} is too long (max ${MAX_TEXT.toLocaleString()} characters).`, true); continue; }
-        pending.push({ name: f.name, mime: "text/plain", data: text, kind: "text", size: f.size });
+        target.push({ name: f.name, mime: "text/plain", data: text, kind: "text", size: f.size });
       } else toast(`${f.name}: attach text, code or images (PNG, JPEG, WebP). PDFs aren't supported yet.`, true);
     } catch (e: any) { toast(e.message ?? `Couldn't read ${f.name}.`, true); }
   }
@@ -562,12 +591,14 @@ function renderChips() {
 }
 
 function githubModal() {
+  const target = pending;
   const url = h("input", { type: "url", placeholder: "https://github.com/owner/repo/blob/main/path/file.ts", autocomplete: "off" });
   const go = h("button", { className: "primary" }, "Attach file");
   go.onclick = async () => {
     go.disabled = true;
     try {
       const r = await api<{ name: string; text: string }>("/api/import/github", { body: { url: url.value.trim() } });
+      if (pending !== target) return;
       if (pending.length >= MAX_FILES) throw new Error(`Up to ${MAX_FILES} files per question.`);
       pending.push({ name: r.name, mime: "text/plain", data: r.text, kind: "text", size: r.text.length });
       renderChips(); closeModal(); toast(`Attached ${r.name}.`);
@@ -588,8 +619,12 @@ const SUGGESTIONS = ["Review this code for bugs", "Explain this error", "Write a
 const FLAKE = '<svg class="flake" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M4.9 6l14.2 12M19.1 6L4.9 18M12 2l-2 2m2-2l2 2M12 22l-2-2m2 2l2-2M4.9 6l.4 2.7M4.9 6l2.7-.4M19.1 18l-.4-2.7m.4 2.7l-2.7.4M19.1 6l-2.7-.4m2.7.4l-.4 2.7M4.9 18l2.7.4M4.9 18l.4-2.7"/></svg>';
 
 function workspace() {
+  const draft = $<HTMLTextAreaElement>("prompt");
   renderNav();
   const prompt = h("textarea", { placeholder: intent === "build" ? "Tell Frost.it what to build" : "Message Frost.it", maxLength: 20000, rows: 1, "aria-label": "Message Frost.it" });
+  prompt.id = "prompt";
+  prompt.dataset.room = room;
+  if (draft?.dataset.room === room) prompt.value = draft.value;
   const modes = h("div", { className: "seg intent", role: "tablist", "aria-label": "Chat or build" },
     ...([["chat", "💬 Chat"], ["build", "🛠 Build"]] as const).map(([id, label]) => {
       const b = h("button", { type: "button", role: "tab", "aria-selected": String(intent === id) }, label);
@@ -612,14 +647,14 @@ function workspace() {
   const mi = (label: string, fn: () => void) => { const b = h("button", { type: "button" }, label); b.onclick = () => { menu.hidden = true; fn(); }; return b; };
   menu.append(mi("📎  Files and photos", () => fileIn.click()), mi("🐙  File from GitHub", githubModal), mi("📋  Paste an answer from another AI", pasteModal), mi("🧊  Choose models", modelSheet), mi("🎙  Live voice conference", voiceConference));
   plus.onclick = (e) => { e.stopPropagation(); menu.hidden = !menu.hidden; };
-  document.addEventListener("click", () => (menu.hidden = true), { once: true });
+  menu.classList.add("add-menu");
   const chips = h("div", { id: "chips", className: "chips", hidden: true });
 
   const grow = () => { prompt.style.height = "auto"; prompt.style.height = Math.min(prompt.scrollHeight, innerHeight * 0.4) + "px"; send.disabled = !prompt.value.trim(); };
   prompt.addEventListener("input", grow);
   prompt.addEventListener("keydown", (e) => {
     const desktop = matchMedia("(pointer:fine)").matches;
-    if (e.key === "Enter" && ((desktop && !e.shiftKey) || e.ctrlKey || e.metaKey)) { e.preventDefault(); send.click(); }
+    if (!e.isComposing && e.key === "Enter" && ((desktop && !e.shiftKey) || e.ctrlKey || e.metaKey)) { e.preventDefault(); send.click(); }
   });
   prompt.addEventListener("paste", (e) => { const files = [...(e.clipboardData?.files ?? [])]; if (files.length) { e.preventDefault(); addFiles(files); } });
   fileIn.onchange = () => { if (fileIn.files) addFiles(fileIn.files); fileIn.value = ""; };
@@ -628,7 +663,10 @@ function workspace() {
     const text = prompt.value.trim();
     if (!text) return;
     if (easy) {
+      send.disabled = true;
       const pick = await easyPick();
+      if (!prompt.isConnected) return;
+      send.disabled = false;
       if (!pick) { settingsModal(); return toast("Add one AI key first. Ask the person who set this up for you.", true); }
       const sig = JSON.stringify([room, text, pick, "easy", pending.map((a) => [a.name, a.size])]);
       if (!lastAsk || (lastAsk as any).sig !== sig) {
@@ -668,6 +706,7 @@ function workspace() {
   (window as any).__prompt = prompt;
   (window as any).__send = send;
   renderChips();
+  grow();
   loadFeed();
 }
 
@@ -817,14 +856,17 @@ function voiceConference() {
 }
 
 /** Resolves once every picked model's answer for this question is saved (checked from 10 s on). */
-async function answersSaved(a: NonNullable<typeof lastAsk>, askRoom: string): Promise<void> {
+async function answersSaved(a: NonNullable<typeof lastAsk>, askRoom: string, stop: AbortSignal): Promise<void> {
   await sleep(10_000);
-  for (let i = 0; i < 120; i++) {
+  for (let i = 0; i < 120 && !stop.aborted && room === askRoom; i++) {
     if (document.visibilityState === "visible") {
       try {
         const { posts } = await api<{ posts: any[] }>(`/api/posts?room=${encodeURIComponent(askRoom)}`);
         const got = posts.filter((p) => p.request_id === a.requestId && (p.kind === "answer" || p.kind === "pass")).length;
-        if (got >= a.providers.length) return;
+        const reviews = posts.filter((p) => p.request_id === a.requestId + ":review").length;
+        const admins = a.providers.filter((p) => a.admins?.includes(p.id));
+        const required = a.crossReview && a.providers.length > 1 ? admins.length || a.providers.length : 0;
+        if (got >= a.providers.length && reviews >= required) return;
       } catch { /* offline for a moment: keep watching */ }
     }
     await sleep(4_000);
@@ -837,6 +879,7 @@ async function runAsk(a: NonNullable<typeof lastAsk>, btn: HTMLButtonElement | n
   const feed = $("feed");
   if (feed && !retry) { feed.querySelector(".empty")?.remove(); feed.append(thinkingTurn(a)); feed.lastElementChild?.scrollIntoView({ block: "end", behavior: "smooth" }); }
   const askRoom = room;
+  const stop = new AbortController();
   try {
     const askP = api<{ results: any[]; reviews: any[] }>("/api/ask", {
       body: { room, prompt: a.prompt, requestId: a.requestId, providers: a.providers, crossReview: a.crossReview, retry, mode: a.mode, admins: a.admins, intent: a.intent, attachments: a.attachments.map(({ name, mime, data }) => ({ name, mime, data })) },
@@ -844,7 +887,9 @@ async function runAsk(a: NonNullable<typeof lastAsk>, btn: HTMLButtonElement | n
     // Phones often drop a long request when the screen locks or the app is switched,
     // which used to leave "thinking…" forever even though the answers were saved.
     // So also watch the saved answers, and show them as soon as they're all there.
-    const r = await Promise.race([askP, answersSaved(a, askRoom).then(() => null)]);
+    const r = await Promise.race([askP, answersSaved(a, askRoom, stop.signal).then(() => null)]);
+    if (room !== askRoom) return;
+    if (lastAsk === a) lastAsk = null;
     done();
     if (r) {
       await loadFeed(r.results.filter((x) => !x.ok), a);
@@ -861,12 +906,14 @@ async function runAsk(a: NonNullable<typeof lastAsk>, btn: HTMLButtonElement | n
     me = await api<Me>("/api/me");
     renderNav();
   } catch (e: any) {
+    if (room !== askRoom) return;
     document.getElementById("thinking")?.remove();
     emitAnswered(a, [], e.message);
     toast(e.message, true);
     if (e.code === "upgrade_required") planModal();
   } finally {
-    if (btn) btn.disabled = false;
+    stop.abort();
+    if (btn) btn.disabled = btn.classList.contains("send") && !$<HTMLTextAreaElement>("prompt")?.value.trim();
   }
 }
 
@@ -908,7 +955,12 @@ async function loadFeed(failures: any[] = [], ask: typeof lastAsk = null) {
   const groups: { q?: any; answers: any[] }[] = [];
   for (const p of posts) {
     if (p.kind === "question" || !groups.length) groups.push({ q: p.kind === "question" ? p : undefined, answers: p.kind === "question" ? [] : [p] });
-    else if (p.request_id && groups[groups.length - 1].q?.request_id !== p.request_id && p.kind !== "paste") groups.push({ answers: [p] });
+    else if (p.request_id && p.kind !== "paste") {
+      const id = p.request_id.replace(/:review$/, "");
+      const group = groups.find((g) => g.q?.owner === p.owner && g.q.request_id === id);
+      if (group) group.answers.push(p);
+      else groups.push({ answers: [p] });
+    }
     else groups[groups.length - 1].answers.push(p);
   }
   if (!groups.length) { feed.replaceChildren(emptyState()); return; }
@@ -1034,16 +1086,16 @@ function planModal() {
     action.append(h("p", {}, "You're the owner, so you have no limits and are never charged."), share,
       h("p", { className: "small muted" }, `${link} opens FrozenGPT and takes people to Pro after they sign in, so their payment is linked to their account.`));
   }
-  else if (me!.plan.id === "pro") {
+  else if (me!.plan.id === "pro" || (me!.subscription?.provider === "stripe" && me!.subscription.status !== "canceled")) {
     const sub = me!.subscription;
-    action.append(h("p", {}, `You're on Pro${sub ? ` until ${new Date(sub.current_period_end).toLocaleDateString()}` : ""}.`));
+    action.append(h("p", {}, me!.plan.id !== "pro" ? "Check the status of your existing Stripe subscription before making another payment." : `You're on Pro${sub ? ` until ${new Date(sub.current_period_end).toLocaleDateString()}` : ""}.`));
     const manage = h("button", {}, "Manage or cancel");
     manage.onclick = async () => { try { location.href = (await api<{ url: string }>("/api/billing/portal", { body: {} })).url; } catch (e: any) { toast(e.message, true); } };
     action.append(manage);
   } else if (me!.processors.includes("stripe")) {
     const card = h("button", { className: "primary" }, `Upgrade with card, ${money(p.pro.priceCents)}/month`);
     card.onclick = async () => { card.disabled = true; try { location.href = (await api<{ url: string }>("/api/billing/checkout", { body: { processor: "stripe" } })).url; } catch (e: any) { toast(e.message, true); card.disabled = false; } };
-    action.append(card, h("p", { className: "small muted" }, "Payments are handled by Stripe. Cancel any time."));
+    action.append(card, h("p", { className: "small muted" }, "Bring your own API keys. Model usage is billed separately by each provider. Cancel through Stripe."));
   } else action.append(h("p", { className: "muted" }, "Upgrades open soon."));
   modal(h("h2", {}, "Plans"),
     h("table", {}, h("tr", {}, h("th", {}), h("th", {}, "Free"), h("th", {}, `Pro · ${money(p.pro.priceCents)}/mo`)),
@@ -1135,7 +1187,7 @@ async function connectModal() {
   if (!c) return;
   sessionStorage.removeItem("fz_connect");
   let info: { app: string; host: string };
-  try { info = await api(`/api/oauth/request?connect=${encodeURIComponent(c)}`); } catch (e: any) { return toast(e.message, true); }
+  try { info = await api("/api/oauth/request", { body: { connect: c } }); } catch (e: any) { return toast(e.message, true); }
   const allow = h("button", { className: "primary" }, `Allow ${info.app}`);
   const deny = h("button", {}, "Cancel");
   allow.onclick = async () => {
@@ -1162,7 +1214,7 @@ async function boot() {
   if (inviteFromHash()) {
     // A signed-in member opened a room invite.
     await api("/api/invites/redeem", { body: { token: inviteFromHash() } }).then(() => toast("Invite accepted.")).catch((e) => toast(e.message, true));
-    history.replaceState(null, "", location.pathname);
+    history.replaceState(null, "", location.pathname + location.search);
   }
   room = newChatId();
   workspace();
@@ -1178,7 +1230,7 @@ async function boot() {
       try { me = await api<Me>("/api/me"); } catch { /* keep waiting */ }
     }
     if (me.plan.id === "pro") { workspace(); toast("You're on Pro now."); }
-    else toast("Payment received. Pro will switch on as soon as Stripe confirms it; refresh in a minute.");
+    else toast("Stripe has not confirmed Pro yet. Refresh before trying another payment.");
   }
 }
 

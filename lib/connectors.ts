@@ -25,10 +25,9 @@ export function connectorUrl(v: unknown): string | null {
   if (typeof v !== "string" || v.length > 500) return null;
   let u: URL;
   try { u = new URL(v.trim()); } catch { return null; }
-  if (u.protocol !== "https:" || u.username || u.password) return null;
+  if (u.protocol !== "https:" || u.username || u.password || u.search || u.hash) return null;
   const host = u.hostname.toLowerCase();
   if (!host.includes(".") || /^[\d.]+$/.test(host) || host.startsWith("[") || host === "localhost" || host.endsWith(".local") || host.endsWith(".internal")) return null;
-  u.hash = "";
   return u.toString();
 }
 

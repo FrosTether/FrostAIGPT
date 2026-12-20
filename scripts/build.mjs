@@ -8,7 +8,17 @@ const client = await build({ entryPoints: [root + "src/client/main.ts"], bundle:
 const css = readFileSync(root + "src/client/app.css", "utf8");
 const buildId = createHash("sha256").update(client.outputFiles[0].text + css).digest("hex").slice(0, 12);
 const icon = (n) => readFileSync(root + `src/client/icons/${n}`).toString("base64");
+const nodeFile = (name) => readFileSync(root + "node/" + name, "utf8");
+const local = await build({ entryPoints: [root + "node/main.ts"], platform: "node", format: "esm",
+  target: "node24", write: false, bundle: true, banner: { js: "/*\n" + nodeFile("LICENSE") + "\n*/" } });
 const virtuals = {
+  "virtual:local": JSON.stringify({
+    "/local": nodeFile("index.html"),
+    "/local/frostit.mjs": local.outputFiles[0].text,
+    "/local/Modelfile": nodeFile("Modelfile"),
+    "/local/README.md": nodeFile("README.md"),
+    "/local/LICENSE": nodeFile("LICENSE"),
+  }),
   "virtual:html": readFileSync(root + "src/client/index.html", "utf8"),
   "virtual:css": css,
   "virtual:js": client.outputFiles[0].text,

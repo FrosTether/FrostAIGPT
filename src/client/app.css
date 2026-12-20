@@ -230,9 +230,78 @@ body.easy .pill .names{display:none}
 .conn-row .mono{font-size:12px}
 .prov input + input{margin-top:6px}
 /* Easy mode: bigger everything, one AI, fewer buttons */
-body.easy #view,body.easy #modal,body.easy #drawer{zoom:1.25}
+body.easy #view,body.easy #modal,body.easy #drawer{font-size:20px}
 body.easy .seg.intent,body.easy .round.plus,body.easy .admin-toggle,body.easy #btn-rooms{display:none!important}
 body.easy .round.talk{display:grid;width:48px;height:48px}
 body.easy .round.send{width:48px;height:48px}
 body.easy .suggest button{font-size:17px;padding:12px 16px}
 body.easy .answer .txt{line-height:1.7}
+
+/* A single scroll area keeps every drawer action reachable with a short
+   viewport, larger text or a long list of chats. */
+#drawer{overflow-y:auto;overscroll-behavior:contain}
+#drawer>*{flex-shrink:0}
+#drawer .chat-list,#drawer .chat-list:first-of-type{flex:0 0 auto;overflow:visible}
+.drawer-top{position:sticky;top:0;z-index:1;background:var(--bg2)}
+body:has(#drawer:not([hidden])){overflow:hidden}
+.box textarea,.step select,.step input,.prov header label,.conn-row>*{min-width:0}
+.seg.intent .sys{flex:0 1 auto;min-width:0}
+.menu{max-width:100%;max-height:calc(100dvh - 140px);overflow:auto;overscroll-behavior:contain}
+.box .chips{max-height:20dvh;overflow:auto}
+.answer .who,.prov header,.prov header label{flex-wrap:wrap}
+.answer,.prov,.card,.conn-row,.txt,dialog{overflow-wrap:anywhere}
+.card audio{max-width:100%}
+.card .badge{white-space:normal}
+#toast{width:max-content;max-width:min(90vw,440px);pointer-events:none}
+dialog>form{position:sticky;bottom:-1px;padding:8px 0;background:var(--bg2);text-align:right}
+dialog .close{margin:0;min-width:88px}
+dialog{scroll-padding-bottom:72px}
+@media (pointer:coarse),(max-width:600px){
+  .icon,.round,.chat-item .del,.step .moves button,.chip .x{min-width:44px;min-height:44px}
+  .chat-item .del{opacity:1}
+  .tabs button,.answer .actions button,.seg button,.admin-toggle,.suggest button,.code button,.sys-row{min-height:44px}
+  .tabs button{flex-shrink:0}
+  .prov select,.prov input[type=text],.step input,.step select{font-size:16px}
+  .pill{padding-inline:4px;gap:5px}
+  .pill .names{font-size:13px}
+  .hero{margin:10px auto}
+  .hero h1{font-size:27px}
+  .card,dialog{padding:14px}
+  .hero form .primary,dialog .close{width:100%}
+  .seg.intent{width:100%;align-self:stretch}
+  .seg.intent button{padding:6px 10px}
+  .seg.intent .sys{flex:1 1 auto;text-align:right;max-width:none}
+  .empty{padding:16px 4px}
+  .empty h1{font-size:23px;line-height:1.25}
+  .empty .flake{width:48px;height:48px}
+  .suggest{gap:6px}
+  .chat{min-height:calc(100dvh - 62px - env(safe-area-inset-top))}
+  .composer{z-index:4}
+  .box textarea{max-height:32dvh}
+  .step{grid-template-columns:26px minmax(0,1fr);gap:6px}
+  .step input{grid-column:1/-1;grid-row:2}
+  .step .moves{grid-column:1/-1;justify-content:flex-end}
+  .conn-row{flex-wrap:wrap}
+  .tabs-auth button{padding-inline:6px}
+  .voice-stage{padding:6px 0}
+}
+@media (max-width:400px){
+  main{padding-inline:10px}
+  .pill .names{max-width:26vw}
+  td,th{padding:7px 4px;font-size:13px}
+  dialog{width:calc(100% - 12px);padding:12px}
+  .bar{gap:2px;padding-inline:6px}
+}
+@media (max-height:500px){
+  .composer .foot{display:none}
+  .bar{position:static}
+  .empty .flake{display:none}
+  dialog{max-height:95dvh}
+}
+.local{max-width:640px;padding-block:28px;overflow-wrap:anywhere}
+.local a,.local-link{color:var(--ice)}
+.local h1,.local h2{line-height:1.2;margin-bottom:0}
+.local h2{margin-top:0;font-size:21px}
+.local pre{white-space:pre-wrap;padding:12px;background:var(--bg2);border-radius:12px;font-size:14px}
+.local .badge{padding:12px 14px}
+.drawer-foot .local-link{padding:10px 14px;text-decoration:none}

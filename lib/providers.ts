@@ -275,7 +275,7 @@ export interface CallOpts {
   sleep?: (ms: number) => Promise<void>;
 }
 
-async function send(provider: ProviderId, key: string, b: Built, o: CallOpts, secrets: string[] = [key]): Promise<any> {
+async function send(provider: ProviderId, b: Built, o: CallOpts): Promise<any> {
   const f = o.fetchImpl ?? fetch;
   const retries = o.retries ?? 2;
   const sleep = o.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
@@ -284,16 +284,15 @@ async function send(provider: ProviderId, key: string, b: Built, o: CallOpts, se
     const timer = setTimeout(() => ctl.abort(), o.timeoutMs ?? 60_000);
     let err: ProviderError;
     try {
-      const res = await f(b.url, { ...b.init, signal: ctl.signal });
+      const res = await f(b.url, { ...b.init, signal: ctl.signal, redirect: "error" });
       const body = await res.text();
       if (res.ok) return JSON.parse(body);
       const transient = res.status === 429 || res.status >= 500;
-      let detail = `HTTP ${res.status}`;
-      try {
-        const e = JSON.parse(body);
-        detail += ` ${e.error?.message ?? e.message ?? ""}`.trimEnd();
-      } catch {}
-      err = new ProviderError(provider, res.status, redact(detail, secrets).slice(0, 300), transient);
+      // Upstream errors can quote credentials, connector tokens or prompt
+      // text. Only pass a fixed diagnostic category through to the UI.
+      const detail = res.status === 429 && /credit|quota|billing|balance|exceeded|spend/i.test(body)
+        ? "quota" : res.status === 400 && /image|vision|modal/i.test(body) ? "image" : `HTTP ${res.status}`;
+      err = new ProviderError(provider, res.status, detail, transient);
     } catch (e: any) {
       if (e instanceof ProviderError) throw e;
       err = new ProviderError(provider, null, e?.name === "AbortError" ? "timed out" : "network error", true);
@@ -309,13 +308,20 @@ export async function ask(provider: ProviderId, key: string, input: AskInput, o:
   const a = ADAPTERS[provider];
   const bounded = { ...input, history: boundHistory(input.history, a.historyChars) };
   const secrets = [key, ...(input.connectors ?? []).map((c) => c.token ?? "").filter(Boolean)];
-  return a.parse(await send(provider, key, a.build(key, bounded), o, secrets), input.model);
+  const result = a.parse(await send(provider, a.build(key, bounded), o), input.model);
+  // Check successful responses too, before storing or handing off an answer.
+  if (typeof result.text !== "string" || typeof result.model !== "string" ||
+      secrets.some((secret) => secret.length >= 8 && (result.text.includes(secret) || result.model.includes(secret)))) {
+    throw new ProviderError(provider, null, "invalid response", false);
+  }
+  return result;
 }
 
 /** Test connection and fetch real model IDs; used instead of hardcoded IDs. */
 export async function listModels(provider: ProviderId, key: string, o: CallOpts = {}): Promise<string[]> {
   const a = ADAPTERS[provider];
-  return a.parseModels(await send(provider, key, a.listModels(key), { ...o, retries: 0 }));
+  return a.parseModels(await send(provider, a.listModels(key), { ...o, retries: 0 }))
+    .filter((id) => typeof id === "string" && /^[A-Za-z0-9._:\/-]{1,100}$/.test(id) && (key.length < 8 || !id.includes(key)));
 }
 
 const BILLING: Record<ProviderId, [string, string]> = {
@@ -339,5 +345,6 @@ export function explainFailure(provider: ProviderId, e: { status?: number | null
   if (e.status === 404) return `${label} doesn't recognise that model on this key. Pick another model, then ask again.`;
   if (e.status === 400 && /image|vision|modal/i.test(raw)) return `${label}'s chosen model can't read images. Pick a vision model or remove the image, then ask again.`;
   if (/timed out/.test(raw)) return `${label} took too long to answer. Press Retry.`;
-  return raw.slice(0, 300) || `${label} failed. Press Retry.`;
+  if (Number.isInteger(e.status)) return `${label}: HTTP ${e.status}. Check the model and try again.`;
+  return `${label} could not answer. Check the model and connection, then press Retry.`;
 }

@@ -1,29 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
-import { readFileSync } from "node:fs";
+import { database } from "./database.ts";
 import { createHmac } from "node:crypto";
-import type { D1Like } from "../lib/billing.ts";
 import { resolvePlan } from "../lib/plans.ts";
 import { stripeVerify, stripeEvent, btcpayVerify, applyEvent, handleBilling, type PayEnv } from "../lib/payments.ts";
 
-function d1(): { db: D1Like; raw: DatabaseSync } {
-  const raw = new DatabaseSync(":memory:");
-  raw.exec(readFileSync(new URL("../db/0002_freemium_multiuser.sql", import.meta.url), "utf8"));
-  const db: D1Like = {
-    prepare: (sql) => ({
-      bind: (...v) => {
-        const st = raw.prepare(sql);
-        return {
-          first: async () => (st.get(...(v as any[])) as any) ?? null,
-          run: async () => ({ meta: { changes: Number(st.run(...(v as any[])).changes) } }),
-          all: async () => ({ results: st.all(...(v as any[])) as any[] }),
-        };
-      },
-    }),
-  };
-  return { db, raw };
-}
+const d1 = database;
 
 const ENV: PayEnv = {
   OWNER_USER_IDS: "jacob",
@@ -42,7 +25,7 @@ const btcSig = (body: string) => `sha256=${createHmac("sha256", ENV.BTCPAY_WEBHO
 const subEvt = (id: string, type: string, status: string, created: number, end: number, newShape = false) => ({
   id, type, created,
   data: { object: { id: "sub_1", customer: "cus_1", status, metadata: { user_id: "alice" },
-    ...(newShape ? { items: { data: [{ current_period_end: end }] } } : { current_period_end: end }) } },
+    items: { data: [{ price: { id: ENV.STRIPE_PRICE_PRO }, ...(newShape ? { current_period_end: end } : {}) }] }, ...(newShape ? {} : { current_period_end: end }) } },
 });
 const sub = (raw: DatabaseSync, u = "alice") => raw.prepare(`SELECT * FROM subscriptions WHERE user_id=?`).get(u) as any;
 const asSub = (r: any) => r && { plan: r.plan, status: r.status, currentPeriodEnd: r.current_period_end };
@@ -181,7 +164,7 @@ test("Stripe checkout: an active Pro user can't subscribe twice; a returning cus
   assert.equal(new URLSearchParams((seen as any).init.body).get("customer"), "cus_9");
 });
 
-const LINK_ENV: PayEnv = { OWNER_USER_IDS: "jacob", STRIPE_WEBHOOK_SECRET: "whsec_test", STRIPE_PAYMENT_LINK: "https://buy.stripe.com/test_abc", STRIPE_PORTAL_LINK: "https://billing.stripe.com/p/login/xyz" };
+const LINK_ENV: PayEnv = { OWNER_USER_IDS: "jacob", STRIPE_WEBHOOK_SECRET: "whsec_test", STRIPE_PAYMENT_LINK_ID: "plink_test", STRIPE_PAYMENT_LINK: "https://buy.stripe.com/test_abc", STRIPE_PORTAL_LINK: "https://billing.stripe.com/p/login/xyz" };
 const FK = "fk_" + "a".repeat(40);
 
 test("Payment Link: checkout opens the link tagged with the account; payment turns Pro on; renewals and cancels follow", async () => {
@@ -192,15 +175,16 @@ test("Payment Link: checkout opens the link tagged with the account; payment tur
   assert.equal(url.hostname, "buy.stripe.com");
   assert.equal(url.searchParams.get("client_reference_id"), FK);
   const t = Math.floor(Date.now() / 1000);
-  // The subscription event can arrive before the checkout one: it isn't recorded, so Stripe's retry applies it later.
+  // The subscription event can arrive before the checkout one: retain its actual period even if there is no retry.
   const early = { id: "evs0", type: "customer.subscription.created", created: t, data: { object: { id: "sub_L", customer: "cus_L", status: "active", items: { data: [{ current_period_end: t + 30 * 86400 }] } } } };
   assert.equal(await applyEvent(db, LINK_ENV, stripeEvent(early)), "ignored");
-  const done = { id: "evc1", type: "checkout.session.completed", created: t, data: { object: { mode: "subscription", payment_status: "paid", client_reference_id: FK, subscription: "sub_L", customer: "cus_L" } } };
+  const done = { id: "evc1", type: "checkout.session.completed", created: t, data: { object: { mode: "subscription", payment_status: "paid", amount_subtotal: 1299, amount_total: 1299, currency: "usd", payment_link: "plink_test", client_reference_id: FK, subscription: "sub_L", customer: "cus_L" } } };
   const body = JSON.stringify(done);
   const hook = await handleBilling(new Request("https://x/api/billing/webhook/stripe", { method: "POST", body, headers: { "stripe-signature": stripeSig(body) } }), LINK_ENV, db, null);
   assert.equal((await hook.json()).result, "applied");
   assert.equal(resolvePlan(FK, LINK_ENV, asSub(sub(raw, FK))).id, "pro");
-  assert.equal(await applyEvent(db, LINK_ENV, stripeEvent(early)), "applied"); // the retry lands now
+  assert.equal(sub(raw, FK).current_period_end, (t + 30 * 86400) * 1000);
+  assert.equal(await applyEvent(db, LINK_ENV, stripeEvent(early)), "applied"); // a retry is harmless
   assert.equal(sub(raw, FK).current_period_end, (t + 30 * 86400) * 1000);
   const cancel = { id: "evs2", type: "customer.subscription.deleted", created: t + 5, data: { object: { id: "sub_L", customer: "cus_L", status: "canceled", items: { data: [{ current_period_end: t + 30 * 86400 }] } } } };
   assert.equal(await applyEvent(db, LINK_ENV, stripeEvent(cancel)), "applied");
@@ -217,4 +201,73 @@ test("Payment Link: a bad account id or unpaid checkout grants nothing; Manage o
   raw.prepare(`INSERT INTO subscriptions (user_id, plan, status, current_period_end, provider, external_ref, customer_ref, last_event_at, updated) VALUES (?, 'pro', 'active', ?, 'stripe', 'sub_Y', 'cus_Y', 0, 0)`).run(FK, Date.now() + 1e9);
   const p = await handleBilling(new Request("https://x/api/billing/portal", { method: "POST" }), LINK_ENV, db, FK);
   assert.equal((await p.json()).url, "https://billing.stripe.com/p/login/xyz");
+});
+
+const checkout = (extra = {}) => ({
+  id: "evt_link", type: "checkout.session.completed", created: 100,
+  data: { object: { mode: "subscription", payment_status: "paid", client_reference_id: FK,
+    subscription: "sub_1", customer: "cus_1", amount_subtotal: 1299, amount_total: 1299,
+    currency: "usd", payment_link: LINK_ENV.STRIPE_PAYMENT_LINK_ID, ...extra } },
+});
+async function deliver(db: ReturnType<typeof d1>["db"], evt: unknown, env = LINK_ENV) {
+  const body = JSON.stringify(evt);
+  return handleBilling(new Request("https://x/api/billing/webhook/stripe", {
+    method: "POST", body, headers: { "stripe-signature": stripeSig(body) },
+  }), env, db, null);
+}
+
+test("Stripe requires the right configured link, payment, currency, price and customer", async () => {
+  for (const extra of [{ payment_status: "no_payment_required" }, { payment_link: "plink_other" },
+    { currency: "eur" }, { amount_total: 0 }, { amount_subtotal: 10 }, { customer: "cus_wrong" }]) {
+    const { db, raw } = d1();
+    await deliver(db, subEvt("evt_sub", "customer.subscription.created", "active", 99, 888));
+    await deliver(db, checkout(extra));
+    assert.equal(sub(raw, FK), undefined);
+    assert.equal(sub(raw), undefined, "Payment Link mode must ignore subscription metadata");
+  }
+  const { db, raw } = d1();
+  const other = subEvt("wrong", "customer.subscription.created", "active", 99, 888);
+  other.data.object.items.data[0].price.id = "price_other";
+  await deliver(db, other, ENV);
+  assert.equal(sub(raw), undefined);
+});
+
+test("checkout first waits for the actual subscription, and a tied cancellation wins", async () => {
+  const { db, raw } = d1();
+  await deliver(db, checkout());
+  assert.equal(sub(raw, FK), undefined);
+  await deliver(db, subEvt("sub", "customer.subscription.created", "active", 99, 888));
+  assert.equal(sub(raw, FK).current_period_end, 888000);
+  await deliver(db, subEvt("del", "customer.subscription.deleted", "canceled", 101, 888));
+  await deliver(db, subEvt("upd", "customer.subscription.updated", "active", 101, 889));
+  assert.equal(sub(raw, FK).status, "canceled");
+  assert.equal((await (await deliver(db, checkout())).json()).result, "duplicate");
+});
+
+test("failed Stripe write rolls back the receipt and can be retried", async () => {
+  const { db, raw } = d1();
+  const event = subEvt("retry", "customer.subscription.created", "active", 99, 888);
+  raw.exec("CREATE TRIGGER temporary_failure BEFORE INSERT ON subscriptions BEGIN SELECT RAISE(ABORT,'busy'); END");
+  assert.equal((await deliver(db, event, ENV)).status, 503);
+  assert.equal(raw.prepare("SELECT count(*) AS n FROM payment_events").get()?.n, 0);
+  raw.exec("DROP TRIGGER temporary_failure");
+  assert.equal((await deliver(db, event, ENV)).status, 200);
+  assert.equal(sub(raw).status, "active");
+});
+
+test("past-due users manage their subscription, and Stripe failures stay private", async () => {
+  const { db, raw } = d1();
+  const post = (path: string) => handleBilling(new Request("https://x/api/billing/" + path, {
+    method: "POST", body: JSON.stringify({ processor: "stripe" })
+  }), ENV, db, "alice", async () => Response.json({ error: { message: ENV.STRIPE_SECRET_KEY } }, { status: 400 }));
+  const failure = await post("checkout");
+  assert.equal(failure.status, 502);
+  assert.equal((await failure.text()).includes(ENV.STRIPE_SECRET_KEY!), false);
+  await deliver(db, subEvt("due", "customer.subscription.updated", "past_due", 99, 888), ENV);
+  assert.equal(sub(raw).status, "past_due");
+  assert.equal((await post("checkout")).status, 409);
+  const portal = await post("portal");
+  assert.equal(portal.status, 502);
+  assert.equal((await portal.text()).includes(ENV.STRIPE_SECRET_KEY!), false);
+  assert.equal(await stripeVerify("{}", "t=" + Math.floor(Date.now()/1000) + ",v1", ENV.STRIPE_WEBHOOK_SECRET!), false);
 });

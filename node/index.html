@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0e0f13">
+<title>Frost.it Local · FrozenGPT</title>
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<main class="local">
+<a href="/">← FrozenGPT</a>
+<h1>Frost.it Local</h1>
+<p>Run your own assistant with Qwen2.5 1.5B. Each copy works independently on its own computer. Your questions stay out of FrozenGPT’s hosted chat history.</p>
+<section class="card">
+<h2>Run it on your computer</h2>
+<p>Install <a href="https://nodejs.org/">Node.js 24</a> and <a href="https://ollama.com/download">Ollama</a>. Save both files in the same folder.</p>
+<div class="row"><a class="badge" href="/local/frostit.mjs" download>Download frostit.mjs</a><a class="badge" href="/local/Modelfile" download>Download Modelfile</a></div>
+<p>Keep Ollama on localhost and set <code>OLLAMA_NO_CLOUD=1</code> on its service. Start Ollama, open a terminal in that folder and run these commands. The model download is about 1 GB.</p>
+<pre>ollama pull qwen2.5:1.5b
+ollama create frostit -f Modelfile
+node frostit.mjs</pre>
+<p>Type one question per line. No provider key or subscription is required. Claude and the other cloud models stay in the hosted app.</p>
+</section>
+<section class="card">
+<h2>Reach it from Signal</h2>
+<p>The optional bridge runs on the same computer as your model. It needs a dedicated Signal account linked to <a href="https://github.com/AsamK/signal-cli">signal-cli</a>.</p>
+<p>Set <code>FROST_SIGNAL_ACCOUNT</code> to the bridge account’s international phone number and <code>FROST_SIGNAL_SENDER</code> to your verified sender UUID in the local environment. Then run</p>
+<pre>node frostit.mjs --signal</pre>
+<p>Send a direct message like <strong>!frost help me plan my day</strong> from that sender. The linked device decrypts the text and sends it to your local model. Keep the computer private and online.</p>
+<a href="/local/README.md" download>Download the Signal setup guide</a>
+</section>
+<p class="muted small">The client uses the <a href="/local/LICENSE">MIT license</a>. The <a href="https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct">underlying model</a> uses Apache 2.0.</p>
+</main>
+</body>
+</html>

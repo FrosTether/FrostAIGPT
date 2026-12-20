@@ -16,7 +16,7 @@ Losing the WAV or the passphrase means losing the account. The owner can let the
 
 ## Plans (lib/plans.ts)
 
-| | Free | Pro ($10/mo) | Owner |
+| | Free | Pro ($12.99/mo) | Owner |
 |---|---|---|---|
 | Models per question | 2 | 5 | 5 |
 | Own API keys | ✓ | ✓ | ✓ |
@@ -46,22 +46,26 @@ FrozenGPT is an installable web app: it has a manifest, icons, a service worker 
 
 | Name | Kind | Notes |
 |---|---|---|
-| `DB` | D1 binding | migrations in `db/` (0001–0005, applied in order) |
+| `DB` | D1 binding | migrations in `db/` (0001–0006, applied in order) |
 | `FINUX_VAULT` | secret | 32-byte hex; encrypts saved API keys. Never regenerate it. |
 | `OWNER_USER_IDS` | var | comma-separated `fk_…` account IDs |
 | `MODEL_PRICES` | var | JSON, cents per million tokens: `{"openai:<model>":[in,out]}` |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `XAI_API_KEY`, `GEMINI_API_KEY`, `META_API_KEY` | secrets, optional | owner only; customers always use their own keys |
-| `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_PRO` | secrets | card payments stay off until all three are set |
+| `STRIPE_WEBHOOK_SECRET` | secret | required for either Stripe mode |
+| `STRIPE_PAYMENT_LINK`, `STRIPE_PAYMENT_LINK_ID` | vars | Pro buy.stripe.com URL and its matching plink_ identifier |
+| `STRIPE_PORTAL_LINK` | var | Stripe portal login URL for Payment Link customers |
+| `STRIPE_SECRET_KEY`, `STRIPE_PRICE_PRO` | secret and var | optional API checkout mode takes precedence when both are set |
 | `PUBLIC_URL` | var | e.g. `https://frozengpt.finux.tech` |
 | `ANDROID_PACKAGE`, `ANDROID_CERT_SHA256` | vars, optional | turn on `/.well-known/assetlinks.json` for the Android app |
 
-Stripe webhook: `POST /api/billing/webhook/stripe` (events `customer.subscription.*`).
+Send `checkout.session.completed`, `checkout.session.async_payment_succeeded` and `customer.subscription.*` events to `POST /api/billing/webhook/stripe`. Use the same Stripe mode for all settings. The Payment Link flow requires a paid USD 12.99 subscription with the account reference and a signed subscription period. Coupons and free trials are unsupported in this flow. Configure the customer portal before collecting payments. Apply migration 0006 before releasing the Worker.
 
 ## Develop
 
 ```
 npm install
 npm test        # tests: freemium modules, fOTR, and the Worker's routes against SQLite
+npm run test:mobile  # set CHROMIUM_PATH if Chromium is outside /usr/bin
 npm run typecheck
 npm run build   # dist/worker.js
 ```
@@ -79,4 +83,8 @@ FrozenGPT is also a remote MCP server at `https://frozengpt.finux.tech/mcp` with
 enter that URL, choose OAuth, then Create as a plugin. ChatGPT opens FrozenGPT; sign in with your sound key and tap Allow.
 Then type @ in a ChatGPT chat and pick FrozenGPT.
 Tools: `ask_frozengpt` (asks your own AIs with your own keys; `ai` = auto, team, claude, gpt, grok, gemini, muse)
-and `recent_frozengpt_answers`. Tokens are HMAC-signed with FINUX_VAULT (1 h access, 30 day refresh); no new tables.
+and `recent_frozengpt_answers`. Tokens are HMAC-signed with FINUX_VAULT (1 h access, 30 day refresh). Migration 0006 adds grant tracking. Previously issued app tokens require reconnecting. Rotation and revocation leave browser sessions and sound keys separate.
+
+## Run an independent node
+
+See [Frost.it Local](node/README.md) for the standalone open-weight model recipe and optional direct-message Signal bridge. The Worker serves the guide and client files under `/local`. It has no access to your Signal account or local model.

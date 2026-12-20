@@ -17,7 +17,7 @@
 </head>
 <body>
 <header class="bar">
-  <button id="btn-menu" class="icon" aria-label="Open menu" hidden>
+  <button id="btn-menu" class="icon" aria-label="Open menu" aria-controls="drawer" aria-expanded="false" hidden>
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10"/></svg>
   </button>
   <button id="model-pill" class="pill" hidden aria-haspopup="dialog"><span class="logo">Frozen<b>GPT</b></span><span id="model-names" class="names"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg></button>
@@ -50,6 +50,7 @@
     <button id="btn-admin" hidden>Admin</button>
     <button id="plan" class="plan-row"></button>
     <button id="btn-upgrade" class="accent" hidden>Upgrade to Pro</button>
+    <a class="local-link" href="/local" target="_blank" rel="noopener">Local model and Signal ↗</a>
     <button id="btn-out" class="quiet">Sign out</button>
   </div>
 </aside>

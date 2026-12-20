@@ -1,32 +1,15 @@
 // End-to-end tests of the Worker's request handling, against SQLite running the real migrations.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DatabaseSync } from "node:sqlite";
-import { readFileSync } from "node:fs";
+import { database } from "./database.ts";
 import { handle, githubRawUrl, type Env } from "../src/app.ts";
-import type { D1Like } from "../lib/billing.ts";
 import { createSoundKey, challengeMessage, sign, b64, type Identity } from "../lib/fotr.ts";
 
 const HOST = "frozengpt.finux.tech";
 const ITER = 100_000;
 const assets = { html: "<html>app</html>", js: "/*js*/", css: "/*css*/", sw: "/*sw*/", manifest: '{"name":"FrozenGPT"}', icons: { "/icon-192.png": "iVBORw0KGgo=" } };
 
-function d1(): D1Like {
-  const db = new DatabaseSync(":memory:");
-  for (const f of ["0001_base.sql", "0002_freemium_multiuser.sql", "0003_fotr_auth.sql", "0004_attachments.sql", "0005_meta_muse.sql"]) db.exec(readFileSync(new URL(`../db/${f}`, import.meta.url), "utf8"));
-  return {
-    prepare: (sql) => ({
-      bind: (...v) => {
-        const st = db.prepare(sql);
-        return {
-          first: async () => (st.get(...(v as any[])) as any) ?? null,
-          run: async () => ({ meta: { changes: Number(st.run(...(v as any[])).changes) } }),
-          all: async () => ({ results: st.all(...(v as any[])) as any[] }),
-        };
-      },
-    }),
-  };
-}
+const d1 = () => database().db;
 
 // Fake providers. Records which key paid for each call.
 function fakeFetch() {
@@ -459,6 +442,7 @@ test("installable app: manifest, service worker, icons; Android app link only wh
 
 test("private chats: separate conversations, listed newest first, private to their owner, deletable", async () => {
   const s = await setup();
+  const fixed = Date.now(); s.ob.deps.now = () => fixed;
   const ask = (b: Browser, room: string, prompt: string) => b.req("/api/ask", { body: { room, prompt, requestId: uuid(), providers: [{ id: "anthropic", model: "m1" }] } });
   const a = "chat:" + "a".repeat(16), b = "chat:" + "b".repeat(16);
   assert.equal((await ask(s.ob, a, "first chat question")).status, 200);
@@ -564,4 +548,89 @@ test("ChatGPT app: OAuth (DCR + PKCE, approve in app) then MCP tools ask the per
   assert.match(recent.result.content[0].text, /Q: hello from chatgpt/);
   // A forged token is refused
   assert.equal((await raw("/mcp", { method: "POST", headers: { authorization: `Bearer ${tok.access_token}x` }, body: "{}" })).status, 401);
+});
+
+test("pending and revoked members cannot check out or consume someone else's invite after revocation", async () => {
+  const s = await setup({ STRIPE_WEBHOOK_SECRET: uuid(), STRIPE_PAYMENT_LINK_ID: "plink_test", STRIPE_PAYMENT_LINK: "https://buy.stripe.com/demo" });
+  const b = new Browser(s.env, s.deps);
+  const id = await identity(1);
+  await b.register(id, "Pending");
+  assert.equal((await b.req("/api/billing/checkout", { body: { processor: "stripe" } })).status, 403);
+  await s.ob.req("/api/admin/revoke", { body: { userId: id.userId } });
+  await b.login(id);
+  const invite = (await s.ob.req("/api/invites", { body: {} })).json;
+  assert.equal((await b.req("/api/invites/redeem", { body: invite })).status, 400);
+  assert.equal((await new Browser(s.env, s.deps).register(await identity(2), "Active", invite.token)).status, 200);
+  assert.equal((await b.req("/api/me", { headers: { "x-frozen-account": s.owner.userId } })).status, 409);
+});
+
+test("credential checks reject truncated inputs, URL credentials and reflected upstream data", async () => {
+  const s = await setup();
+  const key = uuid(), token = uuid();
+  const b = s.ob;
+  const put = (key: string) => b.req("/api/keys/openai", { method: "PUT", body: { key } });
+  assert.equal((await put("x".repeat(1025))).status, 400);
+  assert.equal((await b.req("/api/connectors/demo", { method: "PUT", body: { url: "https://example.org/mcp?token=" + token } })).status, 400);
+  assert.equal((await b.req("/api/connectors/demo", { method: "PUT", body: { url: "https://example.org/mcp", token } })).status, 200);
+  b.deps.fetchImpl = async () => Response.json({ error: { message: token } }, { status: 400 });
+  assert.ok(!JSON.stringify((await put(key)).json).includes(token));
+  b.deps.fetchImpl = async () => Response.json({ data: [{ id: key }, { id: "m1" }], output_text: token });
+  assert.deepEqual((await put(key)).json.models, ["m1"]);
+  const reply = await b.req("/api/ask", { body: { requestId: uuid(), prompt: "test", providers: [{ id: "openai", model: "m1" }] } });
+  assert.equal(reply.json.results[0].ok, false);
+  for (const res of [reply, await b.req("/api/posts"), await b.req("/api/admin/audit")]) {
+    for (const value of [key, token]) assert.ok(!JSON.stringify(res.json).includes(value));
+  }
+});
+
+test("OAuth binds approval, client, redirect and resource, rotates refresh tokens and revokes the grant on reuse", async () => {
+  const s = await setup();
+  const b = await member(s, 1, "Alice");
+  const redirect = "https://claude.ai/api/mcp/auth_callback";
+  const register = (uri: string) => b.req("/oauth/register", { body: { client_name: "Other", redirect_uris: [uri] } });
+  for (const uri of ["https://claude.ai/elsewhere", redirect + "?x=1", "https://chatgpt.com:444/connector_platform_oauth_redirect"]) {
+    assert.equal((await register(uri)).status, 400);
+  }
+  const client_id = (await register(redirect)).json.client_id;
+  const { pkceS256 } = await import("../lib/oauth.ts");
+  const code_verifier = "v".repeat(48);
+  const resource = "https://" + HOST + "/mcp";
+  const params = new URLSearchParams({ client_id, resource, response_type: "code", redirect_uri: redirect,
+    code_challenge_method: "S256", code_challenge: await pkceS256(code_verifier), state: "s".repeat(550) });
+  const authorize = async () => {
+    const az = await b.req("/oauth/authorize?" + params);
+    const connect = new URL(az.res.headers.get("location")!, resource).searchParams.get("connect");
+    assert.equal((await b.req("/api/oauth/request", { body: { connect } })).json.app, "Claude");
+    const approval = await b.req("/api/oauth/approve", { body: { connect } });
+    assert.equal((await b.req("/api/oauth/approve", { body: { connect } })).status, 400);
+    const back = new URL(approval.json.redirect);
+    assert.equal(back.searchParams.get("state"), params.get("state"));
+    return { grant_type: "authorization_code", code: back.searchParams.get("code"), client_id, redirect_uri: redirect, code_verifier };
+  };
+  const headers = { "content-type": "application/json" };
+  const exchange = (body: unknown) => b.req("/oauth/token", { headers, body });
+  assert.equal((await b.req("/oauth/token", { headers, raw: "{" })).status, 400);
+  const grant = await authorize();
+  for (const fields of [{ client_id: undefined }, { redirect_uri: undefined }, { resource: "https://invalid.example" }]) {
+    assert.equal((await exchange({ ...grant, ...fields })).status, 400);
+  }
+  const tokens = (await exchange(grant)).json;
+  const rt = { grant_type: "refresh_token", client_id, refresh_token: tokens.refresh_token };
+  assert.equal((await exchange({ ...rt, client_id: "other" })).status, 400);
+  const next = (await exchange(rt)).json;
+  assert.ok(next.refresh_token && next.refresh_token !== tokens.refresh_token);
+  const rpc = (token: string, name: string) => b.req("/mcp", { headers: { authorization: "Bearer " + token },
+    body: { id: 1, method: "tools/call", params: { name, arguments: { question: "hello" } } } });
+  const result = await rpc(next.access_token, "ask_frozengpt");
+  assert.equal(result.json.result.isError, true);
+  assert.equal(s.calls.length, 0, "MCP never borrows owner keys");
+  await s.env.DB.prepare("INSERT INTO posts (owner,room,author,body,sent,request_id,kind) VALUES (?,?,?,?,?,?,?)")
+    .bind((await identity(1)).userId,"private","Alice","expired-history",1,uuid(),"question").run();
+  assert.doesNotMatch(JSON.stringify((await rpc(next.access_token, "recent_frozengpt_answers")).json), /expired-history/);
+  assert.equal((await exchange(rt)).status, 400);
+  assert.equal((await rpc(next.access_token, "recent_frozengpt_answers")).status, 401);
+  assert.equal((await exchange({ ...rt, refresh_token: next.refresh_token })).status, 400);
+  const fresh = (await exchange(await authorize())).json;
+  for (const action of ["revoke", "approve"]) await s.ob.req("/api/admin/" + action, { body: { userId: (await identity(1)).userId } });
+  assert.equal((await rpc(fresh.access_token, "recent_frozengpt_answers")).status, 401);
 });

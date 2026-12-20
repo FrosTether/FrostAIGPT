@@ -1,7 +1,7 @@
 // OAuth 2.1 (authorization code + PKCE S256, dynamic client registration) so ChatGPT
 // (and Claude) can connect to FrozenGPT's MCP server for a signed-in person.
-// Stateless: clients, codes and tokens are HMAC-signed blobs keyed from FINUX_VAULT,
-// so no new tables are needed. People approve in the app, after sound-key sign-in.
+// Signed blobs carry the client and resource. D1 keeps an approval ID and a
+// digest of its current refresh token so each authorization is revocable.
 
 const enc = new TextEncoder();
 const b64u = (u: Uint8Array) => btoa(String.fromCharCode(...u)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -14,13 +14,12 @@ export const REFRESH_MS = 30 * 86_400_000;
 export const REQUEST_MS = 15 * 60_000;
 
 /** Where an OAuth client may send people back to. Only ChatGPT and Claude, over https. */
-const REDIRECT_HOSTS = new Set(["chatgpt.com", "chat.openai.com", "claude.ai", "claude.com"]);
 export function allowedRedirect(v: unknown): string | null {
-  if (typeof v !== "string" || v.length > 500) return null;
-  try {
-    const u = new URL(v);
-    return u.protocol === "https:" && REDIRECT_HOSTS.has(u.hostname) && !u.username && !u.password && !u.hash ? u.toString() : null;
-  } catch { return null; }
+  if (typeof v !== "string") return null;
+  if (v === "https://claude.ai/api/mcp/auth_callback" ||
+      v === "https://chatgpt.com/connector_platform_oauth_redirect" ||
+      /^https:\/\/chatgpt\.com\/connector\/oauth\/[A-Za-z0-9_-]{1,160}$/.test(v)) return v;
+  return null;
 }
 
 async function hmacKey(vaultHex: string): Promise<CryptoKey> {
@@ -31,10 +30,10 @@ async function hmacKey(vaultHex: string): Promise<CryptoKey> {
 
 export type Blob =
   | { t: "client"; r: string[]; n: string }
-  | { t: "req"; c: string; r: string; ch: string; st: string; res: string; exp: number }
-  | { t: "code"; u: string; c: string; r: string; ch: string; res: string; exp: number }
-  | { t: "at"; u: string; res: string; exp: number }
-  | { t: "rt"; u: string; c: string; res: string; exp: number };
+  | { t: "req"; g: string; c: string; r: string; ch: string; st: string; res: string; exp: number }
+  | { t: "code"; g: string; u: string; c: string; r: string; ch: string; res: string; exp: number }
+  | { t: "at"; g: string; u: string; res: string; exp: number }
+  | { t: "rt"; g: string; jti: string; u: string; c: string; res: string; exp: number };
 
 export async function signBlob(vaultHex: string, b: Blob): Promise<string> {
   const body = b64u(enc.encode(JSON.stringify(b)));
@@ -43,14 +42,16 @@ export async function signBlob(vaultHex: string, b: Blob): Promise<string> {
 }
 
 export async function openBlob<T extends Blob["t"]>(vaultHex: string, token: unknown, t: T, now: number): Promise<Extract<Blob, { t: T }> | null> {
-  if (typeof token !== "string" || token.length > 4000) return null;
+  if (typeof token !== "string" || token.length > 8192) return null;
   const [body, mac, extra] = token.split(".");
   if (!body || !mac || extra !== undefined) return null;
   try {
-    const ok = await crypto.subtle.verify("HMAC", await hmacKey(vaultHex), unb64u(mac), enc.encode(`fz-oauth|${body}`));
+    const signature = unb64u(mac);
+    if (b64u(signature) !== mac) return null;
+    const ok = await crypto.subtle.verify("HMAC", await hmacKey(vaultHex), signature, enc.encode(`fz-oauth|${body}`));
     if (!ok) return null;
     const b = JSON.parse(new TextDecoder().decode(unb64u(body)));
-    if (b?.t !== t) return null;
+    if (b?.t !== t || (t !== "client" && !/^[0-9a-f]{32}$/.test(b.g))) return null;
     if ("exp" in b && !(typeof b.exp === "number" && b.exp > now)) return null;
     return b;
   } catch { return null; }

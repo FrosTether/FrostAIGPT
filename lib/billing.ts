@@ -1,18 +1,15 @@
-// Who pays for a model call, and the sponsored-budget ledger.
-// Rule: ordinary users never spend the owner's env keys unless their plan
-// has a sponsored budget, the model has a configured price, and the
-// month's remaining budget covers a worst-case reservation. Fails closed.
+// Only explicitly configured owner accounts can use Worker API keys.
+import { ownerIds, type Plan, type ProviderId } from "./plans.ts";
 
-import type { Plan, ProviderId } from "./plans.ts";
-
+interface RunResult { meta: { changes: number } }
+interface Statement {
+  first<T = any>(): Promise<T | null>;
+  run(): Promise<RunResult>;
+  all<T = any>(): Promise<{ results: T[] }>;
+}
 export interface D1Like {
-  prepare(sql: string): {
-    bind(...v: unknown[]): {
-      first<T = any>(): Promise<T | null>;
-      run(): Promise<{ meta: { changes: number } }>;
-      all<T = any>(): Promise<{ results: T[] }>;
-    };
-  };
+  prepare(sql: string): { bind(...v: unknown[]): Statement };
+  batch(statements: Statement[]): Promise<RunResult[]>;
 }
 
 export const ENV_KEY: Record<ProviderId, string> = {
@@ -58,15 +55,18 @@ export async function chooseKey(args: {
   maxOutputTokens: number;
   now?: number;
 }): Promise<KeyChoice> {
-  const { db, env, plan, userId, provider, model } = args;
+  const { env, plan, userId, provider } = args;
   if (args.userKey) return { ok: true, key: args.userKey, sponsored: false, reserveCents: 0 };
 
-  const envKey = env[ENV_KEY[provider]];
-  if (plan.id === "owner" && envKey) return { ok: true, key: envKey, sponsored: true, reserveCents: 0 };
+  const key = plan.id === "owner" && ownerIds(env).has(userId) && env[ENV_KEY[provider]];
+  if (key) return { ok: true, key, sponsored: true, reserveCents: 0 };
+  return { ok: false, code: "no_key", message: `Add your own ${provider} API key in Settings to use this model.` };
+}
 
-  if (!(plan.sponsoredCentsPerMonth > 0) || !envKey) {
-    return { ok: false, code: "no_key", message: `Add your own ${provider} API key in Settings to use this model.` };
-  }
+// Budget estimation is separate from credential selection. A future plan
+// change must never silently grant access to the owner's credentials.
+export async function estimateBudget(args: Parameters<typeof chooseKey>[0]) {
+  const { db, env, plan, userId, provider, model } = args;
   const price = priceOf(env, provider, model);
   if (!price) return { ok: false, code: "unpriced_model", message: "This model isn't available on included usage. Use your own key." };
 
@@ -81,7 +81,7 @@ export async function chooseKey(args: {
   if ((spent?.c ?? 0) + reserve > plan.sponsoredCentsPerMonth) {
     return { ok: false, code: "budget_exhausted", message: "Included usage for this month is used up. Add your own key to keep going." };
   }
-  return { ok: true, key: envKey, sponsored: true, reserveCents: reserve };
+  return { ok: true, reserveCents: reserve };
 }
 
 /**
