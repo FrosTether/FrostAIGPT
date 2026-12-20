@@ -1309,7 +1309,9 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
 
     // ----- invites -----
     if (req.method === "POST" && path === "/api/invites") {
-      const b = await body<{ roomId: string; role: string; days: number; email: string; uses: number }>(req);
+      const b = await body<{ roomId: string; role: string; days: number; email: string; uses: number; label: string }>(req);
+      // Who it's for, like "Amber" or "Track's End crew", so the invite list says whose link is whose.
+      const label = typeof b.label === "string" ? b.label.replace(/[\u0000-\u001f<>]/g, "").replace(/\s+/g, " ").trim().slice(0, 40) : "";
       const roomId = b.roomId ? str(b.roomId, 16) : null;
       if (roomId) {
         if (!/^[0-9a-f]{16}$/.test(roomId) || (await roomAccess(db, user.id, `team:${roomId}`)) !== "admin") return err(403, "Only the room owner can invite people to it.");
@@ -1318,21 +1320,21 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
       const days = Math.min(30, Math.max(1, Math.floor(Number(b.days) || 7)));
       const uses = Math.min(MAX_INVITE_USES, Math.max(1, Math.floor(Number(b.uses) || 1)));
       const token = randHex(24);
-      await db.prepare(`INSERT INTO invites (token_hash, email, room_id, role, created_by, expires, used_by, revoked, max_uses, uses, created) VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?, 0, ?)`)
-        .bind(await sha256Hex(token), str(b.email, 120) || null, roomId, role, user.id, now + days * 86_400_000, uses, now).run();
-      await audit(db, user.id, "invite.create", roomId ?? "site", { role, days, uses }, now);
-      return json(200, { token, expires: now + days * 86_400_000, uses });
+      await db.prepare(`INSERT INTO invites (token_hash, email, room_id, role, created_by, expires, used_by, revoked, max_uses, uses, created, label) VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?, 0, ?, ?)`)
+        .bind(await sha256Hex(token), str(b.email, 120) || null, roomId, role, user.id, now + days * 86_400_000, uses, now, label || null).run();
+      await audit(db, user.id, "invite.create", roomId ?? "site", { role, days, uses, ...(label ? { label } : {}) }, now);
+      return json(200, { token, expires: now + days * 86_400_000, uses, label });
     }
     // The invites this person made: how many seats each has used, and who joined with it.
     // Links can't be shown again, because only a hash of each link is stored.
     if (req.method === "GET" && path === "/api/invites") {
       const r = await db.prepare(
-        `SELECT i.token_hash AS h, i.room_id AS roomId, r.name AS roomName, i.role, i.expires, i.revoked, i.max_uses AS maxUses, i.uses, i.created,
+        `SELECT i.token_hash AS h, i.room_id AS roomId, r.name AS roomName, i.role, i.expires, i.revoked, i.max_uses AS maxUses, i.uses, i.created, i.label,
                 (SELECT group_concat(COALESCE(u.name, x.user_id), ', ') FROM invite_uses x LEFT JOIN users u ON u.id = x.user_id WHERE x.token_hash = i.token_hash) AS joined
            FROM invites i LEFT JOIN rooms r ON r.id = i.room_id WHERE i.created_by=? ORDER BY COALESCE(i.created, i.expires) DESC LIMIT 100`,
       ).bind(user.id).all<any>();
       return json(200, { invites: (r.results ?? []).map((x: any) => ({ id: String(x.h).slice(0, 16), roomId: x.roomId, roomName: x.roomName, role: x.role, expires: x.expires,
-        revoked: !!x.revoked, maxUses: x.maxUses, uses: x.uses, created: x.created, joined: x.joined ?? "" })) });
+        revoked: !!x.revoked, maxUses: x.maxUses, uses: x.uses, created: x.created, label: x.label ?? "", joined: x.joined ?? "" })) });
     }
     if (req.method === "POST" && path === "/api/invites/revoke") {
       const { id } = await body<{ id: string }>(req);
