@@ -10,13 +10,14 @@ const aliases: Record<ID, RegExp> = {
   openai: /\b(gpt|openai|chatgpt)\b/i, anthropic: /\b(claude|anthropic)\b/i,
   gemini: /\bgemini\b/i, xai: /\b(grok|xai)\b/i, meta: /\bmuse\b/i,
 };
+// Gemini leads where it's strong and is the first fallback elsewhere (Jacob, Dec 20).
 const ordering: Record<string,ID[]> = {
-  writing: ["anthropic","openai","gemini","meta","xai"],
-  code: ["openai","anthropic","gemini","xai","meta"],
+  writing: ["anthropic","gemini","openai","meta","xai"],
+  code: ["openai","gemini","anthropic","xai","meta"],
   visual: ["gemini","openai","anthropic","xai","meta"],
-  critique: ["xai","anthropic","openai","gemini","meta"],
-  ideas: ["meta","openai","xai","anthropic","gemini"],
-  general: ["anthropic","openai","gemini","xai","meta"],
+  critique: ["xai","gemini","anthropic","openai","meta"],
+  ideas: ["gemini","meta","openai","xai","anthropic"],
+  general: ["gemini","anthropic","openai","xai","meta"],
 };
 const hints: Record<string,string[]> = {
   code: ["code","debug","debug code","fix this bug","write code","build an app","build a website","write tests","rust","python","typescript","write a function"],

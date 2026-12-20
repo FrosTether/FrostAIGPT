@@ -20,7 +20,7 @@ test("each of the five catalogs is checked independently with no prompt",async()
   })));
   assert.deepEqual(seen,ids);
   assert.deepEqual(rows.map(r=>r.state),["listed","listed","listed","error","listed"]);
-  assert.equal(recommend(rows,"Grok please").pick,"anthropic");
+  assert.equal(recommend(rows,"Grok please").pick,"gemini");
   assert.equal(recommend(rows,"Please use Muse").pick,"meta");
 });
 test("routing suggests only listed models and prefers explicit names",()=>{
@@ -28,7 +28,7 @@ test("routing suggests only listed models and prefers explicit names",()=>{
   assert.equal(recommend(available,"review this document").pick,"anthropic");
   assert.equal(recommend(available,"",true).pick,"gemini");
   assert.equal(recommend(available,"critique this plan").pick,"xai");
-  assert.equal(recommend(available,"brainstorm ideas").pick,"meta");
+  assert.equal(recommend(available,"brainstorm ideas").pick,"gemini");
   assert.equal(recommend(available,"Ask Claude to debug code").pick,"anthropic");
   assert.equal(recommend([],"what is this").pick,undefined);
 });
