@@ -115,6 +115,7 @@ if (FROSTIT) {
   for (const el of document.querySelectorAll(".logo")) el.innerHTML = "Frost<b>.It</b>";
   document.querySelector('meta[name="apple-mobile-web-app-title"]')?.setAttribute("content", "Frost.It");
   document.getElementById("libre-link")?.removeAttribute("hidden");
+  document.getElementById("btn-chain")?.removeAttribute("hidden");
 }
 // FrostWAIV picks first: everyone starts on it once, then their own choice sticks.
 if (localStorage.getItem("fz_mode_v") !== "2") { localStorage.setItem("fz_mode", "auto"); localStorage.setItem("fz_mode_v", "2"); }
@@ -1907,6 +1908,7 @@ $("model-pill").onclick = modelSheet;
 for (const id of ["btn-settings", "btn-costs", "btn-easy", "btn-rooms", "btn-admin", "plan", "btn-upgrade", "btn-install"]) $(id).addEventListener("click", closeDrawer);
 $("btn-settings").onclick = settingsModal;
 $("btn-costs").onclick = () => costsModal();
+$("btn-chain").onclick = () => { closeDrawer(); chainModal(); };
 $("btn-easy").onclick = () => { setEasy(!easy); workspace(); };
 setEasy(easy);
 $("btn-upgrade").onclick = planModal;
@@ -1960,4 +1962,22 @@ async function costsModal(monthOffset = 0) {
     ...blocks,
     ...(untracked ? [h("p", { className: "small muted" }, `${untracked} earlier answer${untracked === 1 ? "" : "s"} came before token counting started, so they show no tokens.`)] : []),
     h("p", { className: "small muted" }, "Calls on your own keys are billed by each AI company. Failed answers cost nothing here."));
+}
+
+/** Frost.it's QoreChain view: the newest blocks from the Frost.it explorer, which replays and checks every block. */
+async function chainModal() {
+  type Chain = { ok: true; network: string; height: number; issued: string; tip: string; verified: boolean; blocks: { height: number; id: string; time: number; miner: string; payout: string }[] } | { ok: false; message: string };
+  let c: Chain;
+  try { c = await api<Chain>("/api/chain"); } catch (e: any) { return toast(e.message, true); }
+  if (!c.ok) return modal(h("h2", {}, "QoreChain"), h("p", {}, c.message));
+  const short = (x: string) => (x ? `${x.slice(0, 8)}…${x.slice(-4)}` : "");
+  const when = (t: number) => (t ? new Date(t * 1000).toLocaleString() : "");
+  modal(
+    h("h2", {}, "QoreChain"),
+    h("p", { className: "small muted" }, `${c.network} · ${c.height} blocks · ${c.issued} QOIN issued · ${c.verified ? "every block checked" : "not checked"}`),
+    h("table", { className: "chain" },
+      h("tr", {}, h("th", {}, "Block"), h("th", {}, "Time"), h("th", {}, "Miner"), h("th", {}, "Reward")),
+      ...c.blocks.map((b) => h("tr", {}, h("td", { className: "mono" }, `#${b.height}`), h("td", { className: "small" }, when(b.time)), h("td", { className: "mono small", title: b.miner }, short(b.miner)), h("td", {}, b.payout)))),
+    h("p", { className: "small muted" }, "From the Frost.it chain explorer. A new block comes about every 5 minutes."),
+  );
 }

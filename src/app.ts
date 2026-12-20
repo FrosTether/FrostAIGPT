@@ -37,6 +37,7 @@ export interface Env extends PayEnv {
   GITHUB_TOKEN?: string; // owner source panel: fine-grained token for this repo only
   SOURCE_REPO?: string; // default FrosTether/FrostAIGPT
   SOURCE_BRANCH?: string; // default main
+  CHAIN_URL?: string; // Frost.it chain explorer JSON, default https://see.finux.tech/api/chain
   [k: string]: unknown;
 }
 
@@ -1181,6 +1182,11 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
       }
     }
 
+    if (req.method === "GET" && path === "/api/chain") {
+      // The QoreChain view in Frost.it: the explorer's own replayed, verified chain, read-only.
+      return json(200, await chainView(env, deps, now));
+    }
+
     if (req.method === "GET" && path === "/api/waiv") {
       const r = await db.prepare(`SELECT count, updated FROM waiv_pack WHERE id=1`).bind().first<{ count: number; updated: number }>();
       return json(200, { lessons: r?.count ?? 0, updated: r?.updated ?? null });
@@ -1458,4 +1464,39 @@ export function githubRawUrl(input: string): string | null {
     return `https://raw.githubusercontent.com/${seg.slice(0, 3).join("/")}/${seg.slice(3).join("/")}`;
   }
   return null;
+}
+
+// ---------- QoreChain view (Frost.it explorer, read-only) ----------
+let chainCache: { at: number; body: unknown } | null = null;
+async function chainView(env: Env, deps: Deps, now: number): Promise<unknown> {
+  if (chainCache && now - chainCache.at < 15_000) return chainCache.body;
+  const src = typeof env.CHAIN_URL === "string" && /^https:\/\/[^\s]+$/.test(env.CHAIN_URL) ? env.CHAIN_URL : "https://see.finux.tech/api/chain";
+  let body: unknown;
+  try {
+    const r = await (deps.fetchImpl ?? fetch)(src, { redirect: "manual", signal: AbortSignal.timeout(8_000), headers: { accept: "application/json" } });
+    const text = r.ok ? await r.text() : "";
+    const j = text && text.length < 2_000_000 ? JSON.parse(text) : null;
+    const hex = (v: unknown) => (typeof v === "string" && /^[0-9a-f]{64}$/.test(v) ? v : "");
+    const amt = (v: unknown) => (typeof v === "string" && /^[0-9.]{1,32}$/.test(v) ? v : "");
+    if (!j || !Array.isArray(j.blocks)) throw new Error("bad");
+    body = {
+      ok: true,
+      network: typeof j.network === "string" ? j.network.replace(/[^\w-]/g, "").slice(0, 24) : "",
+      height: Number.isSafeInteger(j.height) ? j.height : 0,
+      issued: amt(j.issued),
+      tip: hex(j.tip),
+      verified: j.verified === true,
+      blocks: j.blocks.slice(-30).reverse().map((b: any) => ({
+        height: Number.isSafeInteger(b?.height) ? b.height : 0,
+        id: hex(b?.id),
+        time: Number.isSafeInteger(b?.time) ? b.time : 0,
+        miner: hex(b?.miner),
+        payout: amt(b?.payout),
+      })),
+    };
+  } catch {
+    body = { ok: false, message: "The QoreChain explorer isn't answering right now. Try again in a minute." };
+  }
+  chainCache = { at: now, body };
+  return body;
 }

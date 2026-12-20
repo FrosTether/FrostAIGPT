@@ -847,3 +847,30 @@ test("FrostWAIV: the owner's lesson pack answers as a sixth AI, free, alongside 
   const chain = await alice.req("/api/ask", { body: { room: "private", prompt: "what is finux", requestId: uuid(), providers: [{ id: "openai", model: "m1" }], waiv: true, mode: "chain" } });
   assert.ok(!chain.json.results.some((x: any) => x.provider === "frostwaiv"));
 });
+
+test("Frost.it's QoreChain view reads the explorer, keeps only plain fields, and says when it's down", async () => {
+  const s = await setup({ CHAIN_URL: "https://chain.example/api/chain" });
+  const inner = s.deps.fetchImpl!;
+  const id = "ab".repeat(32);
+  let up = true;
+  s.ob.deps.fetchImpl = async (url: any, init: any) => {
+    if (String(url) === "https://chain.example/api/chain") {
+      if (!up) return new Response("down", { status: 503 });
+      return Response.json({ network: "OM-SHARED", height: 2, tip: id, issued: "26.74026740", verified: true, blocks: [
+        { height: 0, id, time: 1798761600, miner: id, payout: "13.37013370", seed: "x" },
+        { height: 1, id, time: 1798761900, miner: "<script>", payout: "13.37013370" },
+      ] });
+    }
+    return inner(url, init);
+  };
+  const r = (await s.ob.req("/api/chain")).json;
+  assert.equal(r.ok, true);
+  assert.deepEqual([r.network, r.height, r.issued, r.verified], ["OM-SHARED", 2, "26.74026740", true]);
+  assert.deepEqual(r.blocks.map((b: any) => b.height), [1, 0]); // newest first
+  assert.equal(r.blocks[0].miner, ""); // anything odd is dropped
+  assert.equal(r.blocks[1].seed, undefined);
+  up = false;
+  s.ob.deps.now = () => Date.now() + 60_000; // past the 15-second cache
+  const down = (await s.ob.req("/api/chain")).json;
+  assert.equal(down.ok, false);
+});
