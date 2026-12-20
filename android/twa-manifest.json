@@ -1,8 +1,8 @@
 {
   "packageId": "tech.finux.frozengpt",
   "host": "frozengpt.finux.tech",
-  "name": "Liberty by Finux",
-  "launcherName": "Liberty",
+  "name": "LibreTY by Finux",
+  "launcherName": "LibreTY",
   "display": "standalone",
   "orientation": "default",
   "themeColor": "#000000",
