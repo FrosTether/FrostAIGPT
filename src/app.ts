@@ -17,7 +17,7 @@ import { siteAccess, roomAccess, redeemInvite, sha256Hex } from "../lib/access.t
 import { handleBilling, enabledProcessors, stripePlans, type PayEnv } from "../lib/payments.ts";
 import { cleanKey, detectProvider, explainKeyCheck, KEY_GUIDE } from "../lib/keyhelp.ts";
 import { verify, challengeMessage, userIdFromSpki, unb64, b64 } from "../lib/fotr.ts";
-import { APP_PATHS } from "../lib/portal.ts";
+import { APP_PATHS, isFrostItHost, frostItManifest } from "../lib/portal.ts";
 import { GitHub, SourceError, sourceConfig, checkChanges, status as sourceStatus, tree as sourceTree, readFile as sourceFile, propose, merge, closePull, unlockToken, checkUnlock, UNLOCK_MS } from "../lib/source.ts";
 
 export interface Env extends PayEnv {
@@ -795,7 +795,8 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
     return new Response(assets.sw, { headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-cache", "service-worker-allowed": "/", ...SECURITY_HEADERS } });
   }
   if (req.method === "GET" && path === "/manifest.webmanifest" && assets.manifest) {
-    return new Response(assets.manifest, { headers: { "content-type": "application/manifest+json", "cache-control": "no-cache", ...SECURITY_HEADERS } });
+    const body = isFrostItHost(url.hostname) ? frostItManifest(assets.manifest) : assets.manifest;
+    return new Response(body, { headers: { "content-type": "application/manifest+json", "cache-control": "no-cache", ...SECURITY_HEADERS } });
   }
   if (req.method === "GET" && assets.icons?.[path]) {
     const bytes = Uint8Array.from(atob(assets.icons[path]), (c) => c.charCodeAt(0));

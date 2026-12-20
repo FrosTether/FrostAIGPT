@@ -765,3 +765,13 @@ test("an invite can let several people in, shows in the invite list, and can be 
   assert.notEqual((await me(d)).member, true, "a revoked invite lets no one in");
   void join;
 });
+
+test("Frost.It: cia.finux.tech installs as its own app with its own manifest", async () => {
+  const s = await setup();
+  const get = async (host: string) => (await handle(new Request(`https://${host}/manifest.webmanifest`), s.env, assets, s.deps)).json() as Promise<any>;
+  const it = await get("cia.finux.tech");
+  assert.equal(it.name, "Frost.It");
+  assert.equal(it.id, "/frostit");
+  const libre = await get(HOST);
+  assert.equal(libre.name, "Finux");
+});
