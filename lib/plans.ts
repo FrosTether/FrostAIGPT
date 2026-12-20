@@ -25,6 +25,8 @@ export interface Plan {
   asksPerHour: number;
   /** Days of history kept for export/search; null = unlimited. */
   historyDays: number | null;
+  /** May make images with their own Gemini, GPT or Grok key. */
+  images: boolean;
 }
 
 export const PLANS: Record<PlanId, Plan> = {
@@ -41,6 +43,7 @@ export const PLANS: Record<PlanId, Plan> = {
     deployments: false,
     asksPerHour: 30,
     historyDays: 30,
+    images: false,
   },
   // Light (Jacob, Dec 20): a cheaper step up from Free. Still bring-your-own-key.
   light: {
@@ -56,6 +59,7 @@ export const PLANS: Record<PlanId, Plan> = {
     deployments: false,
     asksPerHour: 100,
     historyDays: 90,
+    images: false,
   },
   pro: {
     id: "pro",
@@ -71,6 +75,7 @@ export const PLANS: Record<PlanId, Plan> = {
     deployments: true,
     asksPerHour: 300,
     historyDays: null,
+    images: true,
   },
   owner: {
     id: "owner",
@@ -85,6 +90,7 @@ export const PLANS: Record<PlanId, Plan> = {
     deployments: true,
     asksPerHour: Number.POSITIVE_INFINITY,
     historyDays: null,
+    images: true,
   },
 };
 

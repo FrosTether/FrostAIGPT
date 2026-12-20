@@ -349,3 +349,37 @@ export function explainFailure(provider: ProviderId, e: { status?: number | null
   if (Number.isInteger(e.status)) return `${label}: HTTP ${e.status}. Check the model and try again.`;
   return `${label} could not answer. Check the model and connection, then press Retry.`;
 }
+
+// ---------- image generation (Pro) ----------
+export type ImageProvider = "gemini" | "openai" | "xai";
+export const IMAGE_PROVIDERS: ImageProvider[] = ["gemini", "openai", "xai"];
+/** Image models among a provider's catalog, best first. */
+export function imageModels(provider: ImageProvider, list: string[]): string[] {
+  const re = provider === "openai" ? /^(gpt-image|dall-e-3)/ : provider === "gemini" ? /^gemini-.*image/ : /^grok-.*image/;
+  return list.filter((m) => re.test(m) && !/edit|mask|vision/.test(m)).sort((a, b) => b.localeCompare(a, "en", { numeric: true }))
+    .sort((a, b) => Number(/preview|exp/.test(a)) - Number(/preview|exp/.test(b)));
+}
+export interface ImageResult { provider: ImageProvider; model: string; mime: string; data: string }
+/** Make one image from a prompt with the person's own key. Returns base64 data. */
+export async function generateImage(provider: ImageProvider, key: string, model: string, prompt: string, o: CallOpts = {}): Promise<ImageResult> {
+  const built: Built = provider === "gemini"
+    ? { url: `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+        init: json({ contents: [{ role: "user", parts: [{ text: prompt }] }], generationConfig: { responseModalities: ["TEXT", "IMAGE"] } }, { "x-goog-api-key": key }) }
+    : { url: provider === "openai" ? "https://api.openai.com/v1/images/generations" : "https://api.x.ai/v1/images/generations",
+        init: json({ model, prompt, n: 1, ...(provider === "openai" && model.startsWith("gpt-image") ? { size: "1024x1024", output_format: "jpeg", output_compression: 80 } : { response_format: "b64_json" }) },
+          { authorization: `Bearer ${key}` }) };
+  const j = await send(provider, built, { retries: 1, timeoutMs: 120_000, ...o });
+  let mime = "image/png", data: unknown;
+  if (provider === "gemini") {
+    const part = (j?.candidates?.[0]?.content?.parts ?? []).find((p: any) => p?.inlineData?.data);
+    data = part?.inlineData?.data; mime = part?.inlineData?.mimeType ?? mime;
+  } else {
+    data = j?.data?.[0]?.b64_json;
+    if (provider === "openai" && model.startsWith("gpt-image")) mime = "image/jpeg";
+    else if (provider === "xai") mime = "image/jpeg";
+  }
+  if (typeof data !== "string" || !/^[A-Za-z0-9+/=\s]+$/.test(data) || !/^image\/(png|jpeg|webp)$/.test(mime)) {
+    throw new ProviderError(provider, null, "no image", false);
+  }
+  return { provider, model, mime, data: data.replace(/\s/g, "") };
+}
