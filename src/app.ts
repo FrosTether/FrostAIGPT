@@ -8,7 +8,7 @@ import { govern } from "../lib/governor.ts";
 
 import { PLANS, resolvePlan, checkAsk, checkFeature, ownerIds, type Plan, type ProviderId, type Subscription } from "../lib/plans.ts";
 import { chooseKey, claim, settle, priceOf, costCents, monthStart, usageReport, ENV_KEY, type D1Like } from "../lib/billing.ts";
-import { ADAPTERS, ask, listModels, explainFailure, type Turn, type Img } from "../lib/providers.ts";
+import { ADAPTERS, ask, listModels, explainFailure, generateImage, imageModels, IMAGE_PROVIDERS, type ImageProvider, type Turn, type Img } from "../lib/providers.ts";
 import { seal, open } from "../lib/vault.ts";
 import { QOINME_HTML } from "../lib/qoinme.ts";
 import { signBlob, openBlob, pkceS256, allowedRedirect, SCOPE, CODE_MS, ACCESS_MS, REFRESH_MS, REQUEST_MS, VERIFIER_RE, CHALLENGE_RE } from "../lib/oauth.ts";
@@ -348,6 +348,57 @@ function parseAttachments(v: unknown): { ok: true; files: { name: string; mime: 
   if (files.filter((f) => f.kind === "image").length > MAX_IMAGES) return { ok: false, error: `Attach up to ${MAX_IMAGES} images per question.` };
   if (textTotal > MAX_TEXT_TOTAL) return { ok: false, error: "Those files are too long together. Attach fewer or shorter files." };
   return { ok: true, files };
+}
+
+// Image generation (Pro): one image from a prompt, with the person's own Gemini, GPT or Grok key
+// (the owner may also use the server's keys). Gemini goes first. The prompt is saved as a
+// question and the image as an attachment on it named generated-1.<ext>.
+const MAX_GENERATED_B64 = 1_900_000; // D1 keeps a value up to about 2 MB
+async function handleImage(req: Request, env: Env, db: D1Like, user: User, deps: Deps, now: number): Promise<Response> {
+  const b = await body<{ room: string; prompt: string; requestId: string; provider?: string }>(req);
+  const room = normRoom(b.room);
+  const prompt = typeof b.prompt === "string" ? b.prompt.trim() : "";
+  const requestId = str(b.requestId, 40);
+  if (!room) return err(400, "Unknown room.");
+  if (!prompt || prompt.length > 4000) return err(400, "Describe the image in up to 4,000 characters.");
+  if (!UUID_RE.test(requestId)) return err(400, "Missing request ID. Refresh the page.");
+  const access = await roomAccess(db, user.id, room);
+  if (access !== "write" && access !== "admin") return err(403, "You can't post in this room.");
+  const plan = await loadPlan(db, env, user.id, now);
+  if (!plan.images) return err(402, "Making images is a Pro feature.", { code: "upgrade_required" });
+  if ((await asksLastHour(db, user.id, now)) >= plan.asksPerHour) return err(429, "Hourly limit reached. Try again later.", { code: "limit_reached" });
+  const wanted = IMAGE_PROVIDERS.filter((p) => !b.provider || p === b.provider);
+  let last = "Add a Gemini, GPT or Grok key under Keys to make images.";
+  for (const provider of wanted) {
+    const key = (await userKey(db, env, user.id, provider)) ?? (plan.id === "owner" ? (env as any)[ENV_KEY[provider]] ?? null : null);
+    if (!key) continue;
+    let model: string | undefined;
+    try { model = imageModels(provider, await listModels(provider, key, { fetchImpl: deps.fetchImpl }))[0]; } catch { /* try the next AI */ }
+    if (!model) { last = `${ADAPTERS[provider].label} has no image model on your key.`; continue; }
+    const c = await claim(db, { userId: user.id, requestId, provider, model, sponsored: false, reserveCents: 0, budgetCents: 0, now });
+    if (!c.claimed) return err(409, "This image is already being made. Start a new one.");
+    try {
+      const img = await generateImage(provider, key, model, prompt, { fetchImpl: deps.fetchImpl });
+      if (img.data.length > MAX_GENERATED_B64) throw new Error("too big");
+      const ext = img.mime === "image/jpeg" ? "jpg" : img.mime.split("/")[1];
+      await db.prepare(`INSERT OR IGNORE INTO posts (owner, repo, room, author, body, sent, request_id, kind) VALUES (?, NULL, ?, ?, ?, ?, ?, 'question')`)
+        .bind(user.id, room, user.name, prompt, now, requestId).run();
+      await db.prepare(`INSERT OR IGNORE INTO posts (owner, repo, room, author, body, sent, request_id, kind, provider, model) VALUES (?, NULL, ?, ?, ?, ?, ?, 'answer', ?, ?)`)
+        .bind(user.id, room, ADAPTERS[provider].label, `Here's your image, made by ${ADAPTERS[provider].label}.`, now, requestId, provider, model).run();
+      await db.prepare(`INSERT OR IGNORE INTO attachments (owner, room, request_id, name, mime, kind, size, data, created) VALUES (?, ?, ?, ?, ?, 'image', ?, ?, ?)`)
+        .bind(user.id, room, requestId, `generated-1.${ext}`, img.mime, Math.floor((img.data.length * 3) / 4), img.data, now).run();
+      const saved = await db.prepare(`SELECT id FROM posts WHERE owner=? AND room=? AND request_id=? AND kind='answer'`).bind(user.id, room, requestId).first<{ id: number }>();
+      await settle(db, { userId: user.id, requestId, provider }, { ok: true, costCents: 0, postId: saved?.id ?? 0 });
+      const att = await db.prepare(`SELECT id FROM attachments WHERE owner=? AND request_id=? AND name=?`).bind(user.id, requestId, `generated-1.${ext}`).first<{ id: number }>();
+      return json(200, { requestId, provider, model, label: ADAPTERS[provider].label, fileId: att?.id ?? null });
+    } catch (e: any) {
+      await settle(db, { userId: user.id, requestId, provider }, { ok: false });
+      console.warn(JSON.stringify({ event: "image_failed", provider, status: e?.status ?? null }));
+      last = e?.message === "too big" ? `${ADAPTERS[provider].label}'s image was too big to save. Try a simpler picture.` : explainFailure(provider, { status: e?.status, message: e?.message });
+      return err(502, last);
+    }
+  }
+  return err(400, last);
 }
 
 async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: Deps, now: number): Promise<Response> {
@@ -968,6 +1019,7 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
     if (!(await siteAccess(db, env, user.id))) return err(403, "Your access request is waiting for the owner's approval.", { code: "pending" });
 
     if (req.method === "POST" && path === "/api/ask") return handleAsk(req, env, db, user, deps, now);
+    if (req.method === "POST" && path === "/api/images") return handleImage(req, env, db, user, deps, now);
 
     if (req.method === "GET" && path === "/api/posts") {
       const room = normRoom(url.searchParams.get("room") ?? "private");

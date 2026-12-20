@@ -775,3 +775,37 @@ test("Frost.It: cia.finux.tech installs as its own app with its own manifest", a
   const libre = await get(HOST);
   assert.equal(libre.name, "Finux");
 });
+
+test("images: Pro and owner make an image that's saved in the chat; Free is asked to upgrade", async () => {
+  const s = await setup();
+  const inner = s.deps.fetchImpl!;
+  const png = btoa("\x89PNG fake image bytes");
+  s.ob.deps.fetchImpl = async (url: any, init: any) => {
+    const u = String(url);
+    if (u === "https://api.openai.com/v1/models") return Response.json({ data: [{ id: "gpt-4o" }, { id: "gpt-image-1" }, { id: "dall-e-3" }] });
+    if (u === "https://api.openai.com/v1/images/generations") {
+      const body = JSON.parse(init.body);
+      assert.equal(body.model, "gpt-image-1");
+      assert.equal(body.prompt, "a frozen lake at dawn");
+      return Response.json({ data: [{ b64_json: png }] });
+    }
+    return inner(url, init);
+  };
+  const requestId = uuid();
+  const r = await s.ob.req("/api/images", { body: { room: "private", prompt: "a frozen lake at dawn", requestId } });
+  assert.equal(r.status, 200);
+  assert.deepEqual([r.json.provider, r.json.model], ["openai", "gpt-image-1"]);
+  const feed = (await s.ob.req("/api/posts?room=private")).json;
+  assert.ok(feed.posts.some((p: any) => p.request_id === requestId && p.kind === "answer"));
+  const file = feed.attachments.find((a: any) => a.request_id === requestId);
+  assert.equal(file.name, "generated-1.jpg");
+  const img = await handle(new Request(`https://${HOST}/api/file/${file.id}`, { headers: { cookie: s.ob.cookie } }), s.env, assets, s.deps);
+  assert.equal(img.status, 200);
+  assert.equal(img.headers.get("content-type"), "image/jpeg");
+  // The same request ID isn't made (or charged) twice.
+  assert.equal((await s.ob.req("/api/images", { body: { room: "private", prompt: "a frozen lake at dawn", requestId } })).status, 409);
+  const alice = await member(s, 2, "Alice");
+  const free = await alice.req("/api/images", { body: { room: "private", prompt: "x", requestId: uuid() } });
+  assert.equal(free.status, 402);
+  assert.equal(free.json.code, "upgrade_required");
+});

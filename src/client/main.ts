@@ -85,7 +85,7 @@ const closeModal = () => ($("modal") as HTMLDialogElement).close();
 // ---------- state ----------
 interface Me {
   user: { id: string; name: string }; member: boolean; owner: boolean;
-  plan: { id: string; label: string; maxProvidersPerAsk: number; crossReview: boolean; maxOwnedTeamRooms: number | null; asksPerHour: number | null; historyDays: number | null; sponsoredCentsPerMonth: number | null };
+  plan: { id: string; label: string; maxProvidersPerAsk: number; crossReview: boolean; maxOwnedTeamRooms: number | null; asksPerHour: number | null; historyDays: number | null; sponsoredCentsPerMonth: number | null; images?: boolean };
   subscription: { status: string; current_period_end: number; provider: string } | null;
   usage: { sponsoredSpentCents: number; sponsoredLimitCents: number | null; asksLastHour: number };
   keys: string[]; serverKeys: string[]; processors: string[]; stripePlans?: ("light" | "pro")[]; wallet?: string | null;
@@ -820,6 +820,8 @@ const SUGGESTIONS = ["Review this code for bugs", "Explain this error", "Write a
 const FLAKE = '<svg class="flake" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M4.9 6l14.2 12M19.1 6L4.9 18M12 2l-2 2m2-2l2 2M12 22l-2-2m2 2l2-2M4.9 6l.4 2.7M4.9 6l2.7-.4M19.1 18l-.4-2.7m.4 2.7l-2.7.4M19.1 6l-2.7-.4m2.7.4l-.4 2.7M4.9 18l2.7.4M4.9 18l.4-2.7"/></svg>';
 
 function workspace() {
+  // Frost.It Pro: Pro subscribers (and the owner) see it in the name, with image making unlocked.
+  if (FROSTIT && me) for (const el of document.querySelectorAll(".logo")) el.innerHTML = me.owner || me.plan.id === "pro" ? 'Frost<b>.It</b> <small class="pro-tag">Pro</small>' : "Frost<b>.It</b>";
   const draft = $<HTMLTextAreaElement>("prompt");
   renderNav();
   const prompt = h("textarea", { placeholder: intent === "build" ? "Tell Frost.it what to build" : "Message Frost.it", maxLength: 20000, rows: 1, "aria-label": "Message Frost.it" });
@@ -906,7 +908,24 @@ function workspace() {
   const talk = h("button", { type: "button", className: "round talk", "aria-label": "Talk instead of typing" });
   talk.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3"/></svg>';
   talk.onclick = voiceConference;
-  const box = h("div", { className: "box" }, chips, h("div", { className: "row" }, plus, prompt, talk, send));
+  // Pro: make an image from what's typed (Gemini first, then GPT, then Grok, on your own keys).
+  const pic = h("button", { type: "button", className: "round pic", "aria-label": "Make an image", title: "Make an image (Pro)" });
+  pic.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M4 17l5-5 4 4 3-3 4 4"/></svg>';
+  pic.onclick = async () => {
+    const text = prompt.value.trim();
+    if (!me!.owner && !me!.plan.images) { toast(`Making images is part of ${APP} Pro.`, true); return planModal(); }
+    if (!text) { prompt.focus(); return toast("Describe the image you want first."); }
+    pic.disabled = true;
+    toast("Making your image. This can take up to a minute.");
+    try {
+      const r = await api<{ label: string }>("/api/images", { body: { room, prompt: text, requestId: crypto.randomUUID() } });
+      prompt.value = ""; grow();
+      await loadFeed();
+      toast(`${r.label} made your image.`);
+    } catch (e: any) { toast(e.message, true); if (e.code === "upgrade_required") planModal(); }
+    finally { pic.disabled = false; }
+  };
+  const box = h("div", { className: "box" }, chips, h("div", { className: "row" }, plus, prompt, talk, pic, send));
   box.addEventListener("dragover", (e) => { e.preventDefault(); box.classList.add("drop"); });
   box.addEventListener("dragleave", () => box.classList.remove("drop"));
   box.addEventListener("drop", (e) => { e.preventDefault(); box.classList.remove("drop"); if (e.dataTransfer?.files.length) addFiles(e.dataTransfer.files); });
@@ -1142,7 +1161,7 @@ function attachmentView(list: any[]): HTMLElement | null {
   if (!list.length) return null;
   return h("div", { className: "atts" }, ...list.map((f) =>
     f.kind === "image"
-      ? h("a", { href: `/api/file/${f.id}`, target: "_blank", rel: "noopener", className: "thumb", title: f.name }, h("img", { src: `/api/file/${f.id}`, alt: f.name, loading: "lazy" }))
+      ? h("a", { href: `/api/file/${f.id}`, target: "_blank", rel: "noopener", className: f.name.startsWith("generated-") ? "thumb gen" : "thumb", title: f.name }, h("img", { src: `/api/file/${f.id}`, alt: f.name, loading: "lazy" }))
       : h("a", { href: `/api/file/${f.id}`, target: "_blank", rel: "noopener", className: "chip" }, h("span", { className: "ext" }, (f.name.split(".").pop() ?? "txt").slice(0, 4)), h("span", { className: "nm" }, f.name))));
 }
 
@@ -1355,6 +1374,7 @@ function planModal() {
       row("Your own API keys", () => "✓"),
       row("Included model usage", (x) => (x.sponsoredCentsPerMonth ? `${money(x.sponsoredCentsPerMonth)}/mo` : "–")),
       row("Admin review", (x) => yes(x.crossReview)),
+      row("Make images", (x) => yes(!!x.images)),
       row("Team rooms", (x) => (x.maxOwnedTeamRooms ? String(x.maxOwnedTeamRooms) : "Join only")),
       row("Questions per hour", (x) => String(x.asksPerHour)),
       row("History kept", (x) => (x.historyDays ? `${x.historyDays} days` : "Forever"))),
