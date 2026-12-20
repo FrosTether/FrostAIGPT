@@ -1,0 +1,16 @@
+// Cloudflare deploy settings for Liberty (frozengpt.finux.tech).
+// FAM (.github/workflows/fam.yml) builds dist/worker.js and deploys it with this file.
+{
+  "name": "frozengpt",
+  "main": "dist/worker.js",
+  "no_bundle": true,
+  "compatibility_date": "2025-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "routes": [{ "pattern": "frozengpt.finux.tech", "custom_domain": true }],
+  "d1_databases": [
+    { "binding": "DB", "database_name": "frozengpt", "database_id": "1c8233f9-1cc4-441e-8fb4-d46725a6145e" }
+  ],
+  // OWNER_USER_IDS, PUBLIC_URL and STRIPE_PAYMENT_LINK are set in Cloudflare and kept as they are.
+  "keep_vars": true
+}
