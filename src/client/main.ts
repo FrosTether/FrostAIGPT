@@ -13,8 +13,8 @@ const PROVIDERS: { id: ProviderId; label: string; color: string }[] = [
   { id: "gemini", label: "Gemini", color: "var(--gemini)" },
   { id: "meta", label: "Muse", color: "var(--meta)" },
 ];
-const LABEL_COLOR: Record<string, string> = { ...Object.fromEntries(PROVIDERS.map((p) => [p.label, p.color])), FrostWAIV: "var(--waiv)" };
-// FrostWAIV, Jacob's own model, is the sixth AI: it answers from the owner's lesson pack, free.
+const LABEL_COLOR: Record<string, string> = { ...Object.fromEntries(PROVIDERS.map((p) => [p.label, p.color])), Amber: "var(--waiv)", FrostWAIV: "var(--waiv)" };
+// Amber, Jacob's own model, is the sixth AI: it answers from the owner's lesson pack, free.
 let waivOn = localStorage.getItem("fz_waiv") !== "0";
 let waivLessons = 0;
 const waivActive = () => waivOn && waivLessons > 0;
@@ -102,10 +102,10 @@ let room = "private";
 const modelChoice: Partial<Record<ProviderId, string>> = JSON.parse(localStorage.getItem("fz_models") ?? "{}");
 const enabled: Partial<Record<ProviderId, boolean>> = JSON.parse(localStorage.getItem("fz_enabled") ?? '{"gemini":true,"openai":true,"anthropic":true}');
 // Pass-off builder (FrostAIGPT network): models answer one after another, each building on the last.
-// Systems: FrostWAIV picks one AI per question, one model on its own, the team side by side,
+// Systems: Amber picks one AI per question, one model on its own, the team side by side,
 // a pass-off chain, or Runner (Claude plans, GPT runs it, Claude checks).
 type AskMode = "auto" | "solo" | "team" | "chain" | "runner";
-// Frost.It (the companion app on its own address) always opens on FrostWAIV picks.
+// Frost.It (the companion app on its own address) always opens on Amber picks.
 const FROSTIT = isFrostItHost(location.host);
 /** The app's name as people see it: Frost.It on its own address, LibreTY everywhere else. */
 const APP = FROSTIT ? "Frost.It" : "LibreTY";
@@ -118,7 +118,7 @@ if (FROSTIT) {
   document.getElementById("libre-link")?.removeAttribute("hidden");
   document.getElementById("btn-chain")?.removeAttribute("hidden");
 }
-// FrostWAIV picks first: everyone starts on it once, then their own choice sticks.
+// Amber picks first: everyone starts on it once, then their own choice sticks.
 if (localStorage.getItem("fz_mode_v") !== "2") { localStorage.setItem("fz_mode", "auto"); localStorage.setItem("fz_mode_v", "2"); }
 let askMode: AskMode = (["auto", "solo", "team", "chain", "runner"] as const).find((x) => x === localStorage.getItem("fz_mode")) ?? "auto";
 let soloId: ProviderId = (PROVIDERS.find((p) => p.id === localStorage.getItem("fz_solo"))?.id) ?? "anthropic";
@@ -179,7 +179,7 @@ function setEasy(on: boolean) {
   document.body.classList.toggle("easy", on);
   $("btn-easy").textContent = on ? "Easy mode: on" : "Easy mode: off";
 }
-/** FrostWAIV picks one AI for this question from the ticked, connected ones, using its local
+/** Amber picks one AI for this question from the ticked, connected ones, using its local
  * task presets. No AI is asked to choose, so picking costs nothing. */
 async function waivPick(text: string): Promise<{ pick: { id: ProviderId; model: string }; reason: string } | null> {
   const connected = PROVIDERS.filter((p) => me!.keys.includes(p.id) || me!.serverKeys.includes(p.id));
@@ -293,7 +293,7 @@ function authView() {
     ),
   );
   show(invite ? "new" : "in");
-  if(location.hash==="#waiv-pick") pane.before(h("p",{className:"muted"},"Sign in to check your saved AI connections, or use FrostWAIV above without a key."));
+  if(location.hash==="#waiv-pick") pane.before(h("p",{className:"muted"},"Sign in to check your saved AI connections, or use Amber above without a key."));
 }
 
 async function readFile(f: File): Promise<ArrayBuffer> { return f.arrayBuffer(); }
@@ -453,7 +453,7 @@ function renderSystems() {
   };
   const has = (id: ProviderId) => !!me && (me.keys.includes(id) || me.serverKeys.includes(id));
   $("system-list").replaceChildren(
-    row("FrostWAIV picks", "best AI for each question", askMode === "auto", "#7fd1ff", () => pick("auto")),
+    row("Amber picks", "best AI for each question", askMode === "auto", "#7fd1ff", () => pick("auto")),
     ...PROVIDERS.map((p) => row(p.label, has(p.id) ? "on its own" : "no key yet", askMode === "solo" && soloId === p.id, p.color, () => pick("solo", p.id))),
     row("Team", "side by side", askMode === "team", "var(--ice)", () => pick("team")),
     row("Pass-off chain", "FrostAIGPT network", askMode === "chain", "#c99bff", () => pick("chain")),
@@ -514,11 +514,11 @@ async function loadRooms() {
   $("team-list").replaceChildren(...rooms.map((r: any) => item(`team:${r.id}`, `# ${r.name}`, false)));
 }
 
-/** The sixth AI: FrostWAIV answers from your lesson pack, with no key and no cost. */
+/** The sixth AI: Amber answers from your lesson pack, with no key and no cost. */
 function waivPanel(): HTMLElement {
   const box = h("input", { type: "checkbox", checked: waivOn, disabled: !waivLessons });
   box.onchange = () => { waivOn = box.checked; localStorage.setItem("fz_waiv", waivOn ? "1" : "0"); $("model-names").textContent = modelSummary(); };
-  const head = h("header", {}, h("label", {}, box, h("span", { className: "swatch" }), "FrostWAIV"), h("small", { className: "ok" }, "free"));
+  const head = h("header", {}, h("label", {}, box, h("span", { className: "swatch" }), "Amber"), h("small", { className: "ok" }, "free"));
   const note = h("div", { className: "note" }, waivLessons
     ? `Answers from ${waivLessons} lesson${waivLessons === 1 ? "" : "s"}. It speaks up when it has a lesson for your question${askMode === "team" ? ", and says so when it doesn't" : ""}.`
     : me!.owner ? "No lessons yet. Add your lesson pack in Admin." : "No lessons yet.");
@@ -581,7 +581,7 @@ function providerPanel(p: (typeof PROVIDERS)[number]): HTMLElement {
 }
 
 let crossReview = false;
-// FrostWAIV runs under the trainer's own origin. No postMessage, account
+// Amber runs under the trainer's own origin. No postMessage, account
 // data, prompt, attachments, provider keys or chat history cross the frame.
 function waivButton(label:string, fn:()=>void, cls="waiv-choice") {
   const b=h("button",{type:"button",className:cls},label);
@@ -590,7 +590,7 @@ function waivButton(label:string, fn:()=>void, cls="waiv-choice") {
 }
 function openWAIV(){
   closeDrawer();
-  const frame=h("iframe",{title:"FrostWAIV private trainer",className:"waiv-frame",referrerPolicy:"no-referrer"});
+  const frame=h("iframe",{title:"Amber private trainer",className:"waiv-frame",referrerPolicy:"no-referrer"});
   frame.setAttribute("sandbox","allow-scripts allow-same-origin allow-downloads allow-popups allow-popups-to-escape-sandbox");
   frame.src="https://wav.finux.tech/";
   const panel=h("div",{className:"waiv-panel"},
@@ -607,9 +607,9 @@ function checkWAIV(){
   const user = me, prompt=$<HTMLTextAreaElement>("prompt");
   const status=h("p",{className:"muted","aria-live":"polite"},"Checking the model lists for your saved connections…");
   const list=h("div",{className:"waiv-list"});
-  const box=h("div",{},h("h2",{},"FrostWAIV · Check my AIs"),status,list,
+  const box=h("div",{},h("h2",{},"Amber · Check my AIs"),status,list,
     h("p",{className:"small muted"},"This checks model names only. The suggestion uses local task presets. It cannot verify cost, credits or image support. Selecting a model keeps your draft here. Send shares the draft, attachments and recent chat with that provider."),
-    waivButton("Use FrostWAIV on this device",openWAIV));
+    waivButton("Use Amber on this device",openWAIV));
   modal(box);
   const rows=PROVIDERS.map(p=>{
     const note=h("small",{className:"muted"},user.keys.includes(p.id)?"Checking…":"No saved key");
@@ -665,17 +665,17 @@ function modelSheet() {
   else if (me!.plan.id === "pro" && u.sponsoredLimitCents) usage.append(`Included usage: ${money(u.sponsoredSpentCents)} of ${money(u.sponsoredLimitCents)} this month`, h("div", { className: "meter" }, h("i", { style: `width:${Math.min(100, (u.sponsoredSpentCents / u.sponsoredLimitCents) * 100)}%` })));
   else usage.textContent = `Free plan: up to ${me!.plan.maxProvidersPerAsk} models per question, with your own keys.`;
   const toggle = h("div", { className: "seg", role: "tablist" },
-    ...([["auto", "FrostWAIV picks"], ["team", "Side by side"], ["chain", "Pass-off chain"], ["runner", "Runner"]] as const).map(([id, label]) => {
+    ...([["auto", "Amber picks"], ["team", "Side by side"], ["chain", "Pass-off chain"], ["runner", "Runner"]] as const).map(([id, label]) => {
       const b = h("button", { type: "button", role: "tab", "aria-selected": String(askMode === id || (id === "team" && askMode === "solo")) }, label);
       b.onclick = () => { askMode = id; saveChain(); $("model-names").textContent = modelSummary(); modelSheet(); };
       return b;
     }));
   const team = askMode === "team" || askMode === "solo";
-  const help = askMode === "auto" ? "FrostWAIV reads your question and sends it to the one ticked AI that suits it best. Tick the AIs it can choose from."
+  const help = askMode === "auto" ? "Amber reads your question and sends it to the one ticked AI that suits it best. Tick the AIs it can choose from."
     : askMode === "runner" ? "Runner: Claude plans the work, GPT does it, then Claude checks it and gives the final answer. Needs Claude and GPT connected."
     : team ? "Tick the AIs that should answer. Each one replies in its own tab."
     : "The FrostAIGPT network: each AI does its job, then passes its work to the next. The last one gives the final answer.";
-  modal(...([h("h2", {}, "Models"), h("div", { className: "waiv-nav" }, waivButton("FrostWAIV · local", openWAIV), waivButton("Check my AIs", checkWAIV)), toggle,
+  modal(...([h("h2", {}, "Models"), h("div", { className: "waiv-nav" }, waivButton("Amber · local", openWAIV), waivButton("Check my AIs", checkWAIV)), toggle,
     h("p", { className: "small muted" }, help),
     askMode === "chain" ? chainBuilder() : null,
     team || askMode === "auto" ? null : h("h3", { className: "sub" }, "Model versions"),
@@ -851,10 +851,10 @@ function githubModal() {
 
 function modelSummary(): string {
   if (askMode === "solo") return PROVIDERS.find((p) => p.id === soloId)!.label;
-  if (askMode === "auto") return "FrostWAIV picks";
+  if (askMode === "auto") return "Amber picks";
   if (askMode === "runner") return "Claude → GPT → Claude";
   if (askMode === "chain") return chainSteps.map((s) => PROVIDERS.find((p) => p.id === s.id)!.label).join(" → ") || "build a chain";
-  const on = [...PROVIDERS.filter((p) => enabled[p.id]).map((p) => p.label + (askMode === "team" && extraModels(p.id).length ? ` ×${extraModels(p.id).length + 1}` : "")), ...(waivActive() ? ["FrostWAIV"] : [])];
+  const on = [...PROVIDERS.filter((p) => enabled[p.id]).map((p) => p.label + (askMode === "team" && extraModels(p.id).length ? ` ×${extraModels(p.id).length + 1}` : "")), ...(waivActive() ? ["Amber"] : [])];
   return on.length ? on.join(" · ") : "pick models";
 }
 
@@ -863,6 +863,7 @@ const SUGGESTIONS = ["Review this code for bugs", "Explain this error", "Write a
 const FLAKE = '<svg class="flake" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M4.9 6l14.2 12M19.1 6L4.9 18M12 2l-2 2m2-2l2 2M12 22l-2-2m2 2l2-2M4.9 6l.4 2.7M4.9 6l2.7-.4M19.1 18l-.4-2.7m.4 2.7l-2.7.4M19.1 6l-2.7-.4m2.7.4l-.4 2.7M4.9 18l2.7.4M4.9 18l.4-2.7"/></svg>';
 
 function workspace() {
+  companionButton();
   // Frost.It Pro: Pro subscribers (and the owner) see it in the name, with image making unlocked.
   if (FROSTIT && me) for (const el of document.querySelectorAll(".logo")) el.innerHTML = me.owner || me.plan.id === "pro" ? 'Frost<b>.It</b> <small class="pro-tag">Pro</small>' : "Frost<b>.It</b>";
   const draft = $<HTMLTextAreaElement>("prompt");
@@ -935,9 +936,9 @@ function workspace() {
           ]);
     if (askMode === "auto") {
       const w = await waivPick(text);
-      if (!w) { modelSheet(); return toast("Connect an AI first, then FrostWAIV can pick one for each question.", true); }
+      if (!w) { modelSheet(); return toast("Connect an AI first, then Amber can pick one for each question.", true); }
       providers = [w.pick];
-      toast(`FrostWAIV picked ${PROVIDERS.find((p) => p.id === w.pick.id)!.label} (${w.reason}).`);
+      toast(`Amber picked ${PROVIDERS.find((p) => p.id === w.pick.id)!.label} (${w.reason}).`);
     }
     // Fill in any AI that has no model picked yet with its recommended one.
     for (const p of providers) if (!p.model) p.model = await ensureModel(p.id);
@@ -1180,7 +1181,7 @@ async function runAsk(a: NonNullable<typeof lastAsk>, btn: HTMLButtonElement | n
     if (r) {
       if (r.governor?.omitted) toast(`API governor · ${r.governor.omitted} earlier messages omitted. Choose Full to include more history.`);
       await loadFeed(r.results.filter((x) => !x.ok), a);
-      emitAnswered(a, [...r.results, ...r.reviews].filter((x) => x.ok).map((x) => ({ label: x.label ?? (x.provider === "frostwaiv" ? "FrostWAIV" : PROVIDERS.find((p) => p.id === x.provider)?.label ?? x.provider), text: x.text, review: r.reviews.includes(x), final: a.mode === "chain" && x === r.results[r.results.length - 1] })));
+      emitAnswered(a, [...r.results, ...r.reviews].filter((x) => x.ok).map((x) => ({ label: x.label ?? (x.provider === "frostwaiv" ? "Amber" : PROVIDERS.find((p) => p.id === x.provider)?.label ?? x.provider), text: x.text, review: r.reviews.includes(x), final: a.mode === "chain" && x === r.results[r.results.length - 1] })));
     } else {
       if (room === askRoom) await loadFeed([], a);
       try {
@@ -1515,7 +1516,17 @@ async function invitesModal(roomId?: string, roomName?: string) {
 }
 
 async function adminModal() {
-  const [{ users }, { events }] = await Promise.all([api<{ users: any[] }>("/api/admin/users"), api<{ events: any[] }>("/api/admin/audit")]);
+  const [{ users }, { events }, { suggestions }] = await Promise.all([api<{ users: any[] }>("/api/admin/users"), api<{ events: any[] }>("/api/admin/audit"),
+    api<{ suggestions: { id: number; q: string; a: string; name: string | null }[] }>("/api/admin/waiv/suggestions").catch(() => ({ suggestions: [] }))]);
+  // Lessons members suggested for the shared Amber. Only the ones you approve go in.
+  const review = (id: number, approve: boolean) => async () => {
+    try { await api("/api/admin/waiv/review", { body: { id, approve } }); if (approve) waivLessons += 1; adminModal(); } catch (e: any) { toast(e.message, true); }
+  };
+  const waiting = suggestions.map((x) => {
+    const yes = h("button", { className: "primary" }, "Approve"); yes.onclick = review(x.id, true);
+    const no = h("button", {}, "Reject"); no.onclick = review(x.id, false);
+    return h("div", { className: "invite-row" }, h("div", {}, h("strong", {}, x.q), h("div", { className: "small" }, x.a), h("div", { className: "small muted" }, `From ${x.name ?? "a member"}`)), h("div", { className: "row" }, yes, no));
+  });
   const invite = h("button", { className: "primary" }, "Invites");
   invite.onclick = () => invitesModal();
   const rows = users.map((u) => {
@@ -1526,9 +1537,9 @@ async function adminModal() {
     return h("tr", {}, h("td", {}, u.name, h("div", { className: "mono small muted" }, u.id)), h("td", {}, active ? "member" : u.membership === "revoked" ? "revoked" : "waiting"), h("td", {}, btn));
   });
   const code = h("a", { className: "badge", href: "/admin" }, "Update code →");
-  // FrostWAIV's lessons: a frostwaiv/1 pack, a list, or JSONL. No file filter, so Android can pick any file.
+  // Amber's lessons: a frostwaiv/1 pack, a list, or JSONL. No file filter, so Android can pick any file.
   const lessonFile = h("input", { type: "file", hidden: true });
-  const lessons = h("button", {}, waivLessons ? `FrostWAIV lessons (${waivLessons})` : "Add FrostWAIV lessons");
+  const lessons = h("button", {}, waivLessons ? `Amber lessons (${waivLessons})` : "Add Amber lessons");
   lessons.onclick = () => lessonFile.click();
   lessonFile.onchange = async () => {
     const f = lessonFile.files?.[0];
@@ -1536,11 +1547,12 @@ async function adminModal() {
     try {
       const r = await api<{ lessons: number }>("/api/admin/waiv", { body: { text: await f.text() } });
       waivLessons = r.lessons;
-      toast(`FrostWAIV now answers from ${r.lessons} lessons.`);
+      toast(`Amber now answers from ${r.lessons} lessons.`);
       adminModal();
     } catch (e: any) { toast(e.message, true); }
   };
   modal(h("h2", {}, "Admin"), h("div", { className: "row" }, invite, lessons, lessonFile, code),
+    ...(waiting.length ? [h("h3", {}, `Lessons waiting for you (${waiting.length})`), ...waiting] : []),
     h("h3", {}, "People"), h("table", {}, ...rows),
     h("h3", {}, "Recent activity"), h("table", {}, ...events.slice(0, 30).map((e) => h("tr", {}, h("td", { className: "small" }, new Date(e.created).toLocaleString()), h("td", {}, e.action), h("td", { className: "mono small" }, e.target ?? "")))));
 }
@@ -1929,7 +1941,7 @@ $("btn-install").onclick = async () => {
 };
 if ("serviceWorker" in navigator) addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
 
-const waivEntry=waivButton("FrostWAIV",openWAIV,"waiv-switch waiv-top");
+const waivEntry=waivButton("Amber",openWAIV,"waiv-switch waiv-top");
 waivEntry.title="Teach and chat locally without an AI key";
 $("btn-new").before(waivEntry);
 $("btn-menu").onclick = openDrawer;
@@ -2032,4 +2044,53 @@ async function chainModal() {
       ...c.blocks.map((b) => h("tr", {}, h("td", { className: "mono" }, `#${b.height}`), h("td", { className: "small" }, when(b.time)), h("td", { className: "mono small", title: b.miner }, short(b.miner)), h("td", {}, b.payout)))),
     h("p", { className: "small muted" }, "From the Frost.it chain explorer. A new block comes about every 5 minutes."),
   );
+}
+
+// ---------- Frost.It, the companion on every page ----------
+/** The Amber trainer, open to every member: their own private lessons, and suggestions for the shared one. */
+async function trainerModal() {
+  let lessons: { q: string; a: string }[] = [];
+  try { lessons = (await api<{ lessons: { q: string; a: string }[] }>("/api/waiv/mine")).lessons; } catch (e: any) { return toast(e.message, true); }
+  const q = h("input", { type: "text", placeholder: "When someone asks…", maxLength: 480, "aria-label": "Question" });
+  const a = h("textarea", { placeholder: "Frost.It answers…", maxLength: 4000, rows: 3, "aria-label": "Answer" });
+  const share = h("input", { type: "checkbox" });
+  const save = h("button", { className: "primary" }, "Teach it");
+  save.onclick = async () => {
+    try {
+      await api("/api/waiv/mine", { body: { q: q.value, a: a.value } });
+      if (share.checked) await api("/api/waiv/suggest", { body: { q: q.value, a: a.value } });
+      toast(share.checked ? "Saved, and sent to the owner to add for everyone." : "Saved. Frost.It answers you with it now.");
+      await loadWaiv(); trainerModal();
+    } catch (e: any) { toast(e.message, true); }
+  };
+  const file = h("input", { type: "file", hidden: true });
+  const upload = h("button", {}, "Load a lesson file");
+  upload.onclick = () => file.click();
+  file.onchange = async () => {
+    const f = file.files?.[0]; if (!f) return;
+    if (lessons.length && !confirm(`Replace your ${lessons.length} lessons with this file?`)) return;
+    try { const r = await api<{ lessons: number }>("/api/waiv/mine", { body: { text: await f.text() } }); toast(`Frost.It now has ${r.lessons} of your lessons.`); await loadWaiv(); trainerModal(); }
+    catch (e: any) { toast(e.message, true); }
+  };
+  const rows = lessons.slice().reverse().map((l) => {
+    const del = h("button", { className: "tiny", "aria-label": `Remove the lesson "${l.q}"` }, "✕");
+    del.onclick = async () => { try { await api("/api/waiv/mine", { body: { remove: l.q } }); await loadWaiv(); trainerModal(); } catch (e: any) { toast(e.message, true); } };
+    return h("div", { className: "invite-row" }, h("div", {}, h("strong", {}, l.q), h("div", { className: "small" }, l.a)), del);
+  });
+  modal(h("h2", {}, "Teach Frost.It"),
+    h("p", { className: "small muted" }, "Your lessons are private to you, and Frost.It answers you from them first. Tick the box to suggest one for everyone; the owner approves it before it's added."),
+    q, a, h("label", { className: "check" }, share, h("span", {}, "Suggest this for everyone's Frost.It")), h("div", { className: "row" }, save, upload, file),
+    h("h3", {}, lessons.length ? `Your lessons (${lessons.length})` : "No lessons yet"), ...rows);
+}
+
+/** Frost.It's button on every page: talk to it, teach it, or have it make an image. */
+function companionButton() {
+  if (document.getElementById("frostit-fab")) return;
+  const b = h("button", { id: "frostit-fab", className: "frostit-fab", "aria-label": "Frost.It" }, "❄");
+  b.onclick = () => {
+    const talk = h("button", { className: "primary" }, "Talk to Frost.It"); talk.onclick = () => { closeModal(); voiceConference(); };
+    const teach = h("button", {}, "Teach Frost.It"); teach.onclick = () => { closeModal(); trainerModal(); };
+    modal(h("h2", {}, "Frost.It"), h("p", { className: "small muted" }, "Your companion across LibreTY. It picks the best AI for each question and learns from your lessons."), h("div", { className: "row" }, talk, teach));
+  };
+  document.body.append(b);
 }
