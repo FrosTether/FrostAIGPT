@@ -1719,7 +1719,7 @@ addEventListener("beforeinstallprompt", (e: Event) => {
   installPrompt = e;
   $("btn-install").hidden = false;
 });
-addEventListener("appinstalled", () => { installPrompt = null; $("btn-install").hidden = true; toast("Liberty is installed. Open it from your home screen."); });
+addEventListener("appinstalled", () => { installPrompt = null; $("btn-install").hidden = true; toast("LibreTY is installed. Open it from your home screen."); });
 $("btn-install").onclick = async () => {
   if (!installPrompt) return;
   installPrompt.prompt();
