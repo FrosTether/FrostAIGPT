@@ -1,5 +1,6 @@
 // Cookie: the personal assistant page. Same sign-in, keys and AIs as LibreTY.
 import { stripActions, reminderIcs, type CookieItem, type CookieKind } from "../../lib/cookie.ts";
+import { Wave } from "./cookie-wave.ts";
 
 type Me = { user: { id: string; name: string }; member: boolean; owner: boolean };
 type Post = { id: number; author: string; body: string; kind: string; request_id: string | null; sent: number };
@@ -38,7 +39,7 @@ const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 const params = new URLSearchParams(location.search);
 let me: Me | null = null;
 let items: CookieItem[] = [];
-let tab: Tab = (["today", "chat", "lists"] as const).find((t) => t === params.get("view")) ?? (params.get("assist") ? "chat" : "today");
+let tab: Tab = (["today", "chat", "lists"] as const).find((t) => t === params.get("view")) ?? "today";
 let speak = localStorage.getItem("cookie_speak") === "1";
 let busy = false;
 
@@ -53,11 +54,17 @@ const greeting = () => { const hr = new Date().getHours(); return hr < 5 ? "Up l
 const firstName = () => (me?.user.name ?? "").split(/[\s.@]/)[0] || "there";
 
 // ---------- read aloud ----------
-function say(text: string) {
-  if (!speak || !("speechSynthesis" in window)) return;
+/** Reads text aloud when Read aloud is on. Resolves when it's done (right away when it's off). */
+function say(text: string, wave?: Wave): Promise<void> {
+  if (!speak || !("speechSynthesis" in window)) return Promise.resolve();
   speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(text.replace(/[*_`#>]/g, "").slice(0, 2000));
-  speechSynthesis.speak(u);
+  return new Promise((done) => {
+    u.onstart = () => wave?.setMode("speak");
+    u.onboundary = () => wave?.pulse(0.45 + Math.random() * 0.4);
+    u.onend = u.onerror = () => { wave?.setMode("idle"); done(); };
+    speechSynthesis.speak(u);
+  });
 }
 function speakButton() {
   const b = $<HTMLButtonElement>("btn-speak");
@@ -69,22 +76,80 @@ function speakButton() {
 
 // ---------- talking (speech to text) ----------
 const Recognition: any = (window as any).SpeechRecognition ?? (window as any).webkitSpeechRecognition;
-function listen(into: HTMLTextAreaElement, button: HTMLButtonElement, then: () => void) {
-  if (!Recognition) return toast("This browser can't hear you yet. Use Chrome on Android, or type instead.", true);
+/** Hears one thing you say. onText gets the words so far; onDone gets the final words ("" if nothing). */
+function listen(onText: (t: string) => void, onDone: (t: string) => void, wave?: Wave): (() => void) | null {
+  if (!Recognition) { toast("This browser can't hear you yet. Use Chrome on Android, or type instead.", true); return null; }
   const rec = new Recognition();
   rec.lang = navigator.language || "en-US"; rec.interimResults = true; rec.continuous = false;
-  let final = "";
-  button.classList.add("live"); button.textContent = "Listening…";
+  let final = "", ended = false;
+  wave?.setMode("listen");
+  rec.onsoundstart = rec.onspeechstart = () => wave?.pulse(0.5);
   rec.onresult = (e: any) => {
     let interim = "";
     for (let i = e.resultIndex; i < e.results.length; i++) {
       if (e.results[i].isFinal) final += e.results[i][0].transcript; else interim += e.results[i][0].transcript;
     }
-    into.value = (final + interim).trim();
+    wave?.pulse(0.55 + Math.random() * 0.45);
+    onText((final + interim).trim());
   };
-  rec.onerror = (e: any) => { if (e.error === "not-allowed") toast("Cookie needs the microphone. Allow it in the browser's site settings.", true); };
-  rec.onend = () => { button.classList.remove("live"); button.textContent = "Talk"; if (final.trim()) then(); };
-  try { rec.start(); } catch { button.classList.remove("live"); button.textContent = "Talk"; }
+  rec.onerror = (e: any) => { if (e.error === "not-allowed" || e.error === "service-not-allowed") toast("Cookie needs the microphone. Allow it in the browser's site settings.", true); };
+  rec.onend = () => { if (ended) return; ended = true; wave?.setMode("idle"); onDone(final.trim()); };
+  try { rec.start(); } catch { ended = true; wave?.setMode("idle"); onDone(""); return null; }
+  return () => { try { rec.stop(); } catch { /* already stopped */ } };
+}
+
+// ---------- the voice sheet: Cookie as your phone's assistant ----------
+let sheetOpen = false;
+function voiceSheet(after?: () => void) {
+  if (sheetOpen) return;
+  sheetOpen = true;
+  const canvas = h("canvas", { className: "wave big", "aria-hidden": "true" });
+  const caption = h("p", { className: "caption" }, Recognition ? "Listening…" : "Type what you need.");
+  const reply = h("p", { className: "answer" });
+  const box = h("input", { type: "text", placeholder: "Or type to Cookie", maxLength: 20000, "aria-label": "Message to Cookie" });
+  const again = h("button", { type: "button", className: "alt" }, "Talk again");
+  const done = h("button", { type: "button", className: "ghost" }, "Done");
+  const form = h("form", { className: "sheet-type" }, box);
+  const panel = h("div", { className: "sheet", role: "dialog", "aria-modal": "true", "aria-label": "Talk to Cookie" },
+    canvas, caption, reply, form, h("div", { className: "row" }, again, done));
+  const shade = h("div", { className: "shade" }, panel);
+  document.body.append(shade);
+  const wave = new Wave(canvas);
+  let stop: (() => void) | null = null;
+  let changed = false;
+  const close = () => {
+    stop?.(); if ("speechSynthesis" in window) speechSynthesis.cancel();
+    wave.stop(); shade.remove(); sheetOpen = false; document.removeEventListener("keydown", esc);
+    if (changed) after?.();
+  };
+  const esc = (e: KeyboardEvent) => { if (e.key === "Escape") close(); };
+  document.addEventListener("keydown", esc);
+  shade.onclick = (e) => { if (e.target === shade) close(); };
+  done.onclick = close;
+  const ask = async (text: string) => {
+    if (!text) { caption.textContent = "I didn't catch that. Tap Talk again, or type."; return; }
+    caption.textContent = `“${text}”`;
+    reply.textContent = ""; again.disabled = true; box.disabled = true;
+    wave.setMode("think");
+    try {
+      const r = await askCookie(text);
+      changed = true;
+      wave.setMode("idle");
+      reply.replaceChildren(r.text, savedLine(r.saved, r.finished) ?? "");
+      await say(r.text, wave);
+    } catch (e: any) {
+      wave.setMode("idle");
+      reply.replaceChildren(h("span", { className: "bad" }, e.message));
+    } finally { again.disabled = false; box.disabled = false; }
+  };
+  const hear = () => {
+    reply.textContent = ""; caption.textContent = "Listening…";
+    stop = listen((t) => { caption.textContent = t || "Listening…"; }, (t) => { stop = null; ask(t); }, wave);
+    if (!stop) { caption.textContent = "Type what you need."; box.focus(); }
+  };
+  again.onclick = () => { if ("speechSynthesis" in window) speechSynthesis.cancel(); hear(); };
+  form.onsubmit = (e) => { e.preventDefault(); const t = box.value.trim(); box.value = ""; stop?.(); stop = null; ask(t); };
+  if (Recognition) hear(); else box.focus();
 }
 
 // ---------- reminders that ring while Cookie is open ----------
@@ -100,7 +165,7 @@ function checkDue() {
         .catch(() => toast(`Reminder: ${i.body}`));
     } else toast(`Reminder: ${i.body}`);
     navigator.vibrate?.([200, 100, 200]);
-    say(`Reminder: ${i.body}`);
+    void say(`Reminder: ${i.body}`);
   }
   localStorage.setItem("cookie_rung", JSON.stringify([...rung].slice(-300)));
 }
@@ -149,7 +214,7 @@ function savedLine(saved: CookieItem[], finished: number[]) {
 // ---------- views ----------
 function render() {
   for (const b of document.querySelectorAll<HTMLButtonElement>("#tabs button")) b.setAttribute("aria-current", String(b.dataset.tab === tab));
-  if (tab === "today") todayView(); else if (tab === "chat") chatView(); else listsView();
+  if (tab === "today") { todayView(); hero?.wave.start(); } else { hero?.wave.stop(); if (tab === "chat") chatView(); else listsView(); }
 }
 
 function itemRow(i: CookieItem, after: () => void) {
@@ -198,20 +263,21 @@ function todayView() {
   const summary = h("div", { className: "card summary", hidden: true });
   const myDay = h("button", { type: "button", className: "big" }, "My day");
   myDay.onclick = async () => {
-    myDay.disabled = true; myDay.textContent = "Thinking…";
+    myDay.disabled = true; myDay.textContent = "Thinking…"; hero?.wave.setMode("think");
     summary.hidden = false; summary.replaceChildren(h("p", { className: "muted" }, "Cookie is looking over your day…"));
     try {
       const r = await askCookie("Give me my day: what's due or overdue, what's coming up, and what to focus on. Keep it short.");
       summary.replaceChildren(h("p", { className: "answer" }, r.text), h("p", { className: "by" }, `from ${r.ai}`));
-      say(r.text);
+      void say(r.text, hero?.wave);
     } catch (e: any) { summary.replaceChildren(h("p", { className: "bad" }, e.message)); }
-    finally { myDay.disabled = false; myDay.textContent = "My day"; }
+    finally { myDay.disabled = false; myDay.textContent = "My day"; if (hero?.wave.mode === "think") hero.wave.setMode("idle"); }
   };
   const talk = h("button", { type: "button", className: "big alt" }, "Talk to Cookie");
-  talk.onclick = () => { tab = "chat"; history.replaceState(null, "", location.pathname + "?view=chat&assist=1"); render(); };
+  talk.onclick = () => voiceSheet(() => render());
   const rerender = () => todayView();
   $("view").replaceChildren(
     h("section", { className: "hello" },
+      heroWave(),
       h("h1", {}, `${greeting()}, ${firstName()}`),
       h("p", { className: "muted" }, new Date(now).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" }))),
     h("div", { className: "row" }, myDay, talk),
@@ -224,6 +290,12 @@ function todayView() {
     notifyOffer() ?? "",
   );
   if (params.get("myday")) { params.delete("myday"); history.replaceState(null, "", location.pathname + "?view=today"); myDay.click(); }
+}
+
+let hero: { canvas: HTMLCanvasElement; wave: Wave } | null = null;
+function heroWave() {
+  if (!hero) { const canvas = h("canvas", { className: "wave small", "aria-hidden": "true" }); hero = { canvas, wave: new Wave(canvas) }; }
+  return hero.canvas;
 }
 
 function notifyOffer() {
@@ -263,14 +335,13 @@ async function chatView() {
     try {
       const r = await askCookie(text);
       wait.replaceWith(bubble("cookie", r.text, r.ai, savedLine(r.saved, r.finished)));
-      say(r.text);
+      void say(r.text);
     } catch (e: any) {
       wait.replaceWith(h("div", { className: "msg cookie" }, h("p", { className: "bad" }, e.message)));
       if (e.code === "no_keys") feed.append(h("p", { className: "center" }, h("a", { href: "/" }, "Open LibreTY to connect an AI")));
     } finally { busy = false; send.disabled = false; scroll(); }
   };
-  mic.onclick = () => listen(box, mic, () => form.requestSubmit());
-  if (params.get("assist")) { params.delete("assist"); history.replaceState(null, "", location.pathname + "?view=chat"); if (Recognition) listen(box, mic, () => form.requestSubmit()); else box.focus(); }
+  mic.onclick = () => voiceSheet(() => { if (tab === "chat") chatView(); });
 }
 
 function listsView() {
@@ -306,6 +377,7 @@ async function boot() {
   $("tabs").hidden = false;
   for (const b of document.querySelectorAll<HTMLButtonElement>("#tabs button")) b.onclick = () => { tab = b.dataset.tab as Tab; history.replaceState(null, "", location.pathname + `?view=${tab}`); render(); };
   render();
+  if (params.get("assist")) { history.replaceState(null, "", location.pathname + `?view=${tab}`); voiceSheet(() => render()); }
   checkDue();
   setInterval(checkDue, 30_000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) loadItems().then(() => { checkDue(); if (tab !== "chat") render(); }).catch(() => {}); });

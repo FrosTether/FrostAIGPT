@@ -63,3 +63,15 @@ input:focus, select:focus, textarea:focus, button:focus-visible { outline: 2px s
 .toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(76px + env(safe-area-inset-bottom)); background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: 12px; max-width: 92vw; z-index: 5; box-shadow: 0 6px 24px #0008; }
 .toast.bad { background: var(--bad); }
 [hidden] { display: none !important; }
+/* Voice waves and the assistant sheet */
+.wave { display: block; width: 100%; }
+.wave.small { height: 64px; margin: -4px 0 4px; }
+.wave.big { height: 160px; }
+.shade { position: fixed; inset: 0; background: #0009; z-index: 10; display: flex; align-items: flex-end; justify-content: center; animation: fade .18s ease-out; }
+.sheet { width: 100%; max-width: 680px; background: linear-gradient(180deg, #2a1d14, var(--bg) 70%); border: 1px solid var(--line); border-bottom: 0; border-radius: 24px 24px 0 0; padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 10px; animation: rise .22s ease-out; }
+.sheet .caption { text-align: center; font-size: 1.15rem; min-height: 1.6em; color: var(--text); }
+.sheet .answer { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 38dvh; overflow-y: auto; }
+.sheet-type input { width: 100%; }
+@keyframes rise { from { transform: translateY(40px); opacity: 0; } }
+@keyframes fade { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .shade, .sheet, .msg.thinking p { animation: none; } }
