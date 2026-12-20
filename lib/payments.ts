@@ -138,7 +138,7 @@ export function stripeEvent(evt: any, env?: PayEnv): PayEvent {
 
 async function stripePost(env: PayEnv, path: string, form: Record<string, string>, f: Fetch): Promise<any> {
   const res = await f(`https://api.stripe.com/v1/${path}`, {
-    method: "POST", redirect: "error",
+    method: "POST", redirect: "manual",
     headers: { authorization: `Bearer ${env.STRIPE_SECRET_KEY}`, "content-type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams(form).toString(),
   });

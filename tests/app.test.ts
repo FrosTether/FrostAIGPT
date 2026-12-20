@@ -15,6 +15,8 @@ const d1 = () => database().db;
 function fakeFetch() {
   const calls: { url: string; key: string | null; body: any }[] = [];
   const f = (async (url: string, init: any = {}) => {
+    // Like Cloudflare Workers before compatibility date 2026-12-22: redirect "error" rejects before sending.
+    if (init.redirect === "error") throw new TypeError('Unsupported redirect mode "error"');
     const h = init.headers ?? {};
     const key = h.authorization?.replace("Bearer ", "") ?? h["x-api-key"] ?? h["x-goog-api-key"] ?? null;
     calls.push({ url, key, body: init.body ? JSON.parse(init.body) : null });

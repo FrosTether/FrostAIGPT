@@ -284,10 +284,11 @@ async function send(provider: ProviderId, b: Built, o: CallOpts): Promise<any> {
     const timer = setTimeout(() => ctl.abort(), o.timeoutMs ?? 60_000);
     let err: ProviderError;
     try {
-      const res = await f(b.url, { ...b.init, signal: ctl.signal, redirect: "error" });
+      const res = await f(b.url, { ...b.init, signal: ctl.signal, redirect: "manual" });
       const body = await res.text();
       if (res.ok) return JSON.parse(body);
       const transient = res.status === 429 || res.status >= 500;
+      // redirect "manual": Workers rejects "error" before compat date 2026-12-22. A 3xx is not ok, so it fails closed below.
       // Upstream errors can quote credentials, connector tokens or prompt
       // text. Only pass a fixed diagnostic category through to the UI.
       const detail = res.status === 429 && /credit|quota|billing|balance|exceeded|spend/i.test(body)
