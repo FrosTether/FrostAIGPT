@@ -8,7 +8,7 @@
 // The owner never pays and can't be downgraded by a webhook.
 
 import type { D1Like } from "./billing.ts";
-import { PLANS, ownerIds, resolvePlan } from "./plans.ts";
+import { PLANS, ownerIds, resolvePlan, type PaidPlanId } from "./plans.ts";
 
 export type ProcessorId = "stripe" | "btcpay";
 
@@ -21,6 +21,10 @@ export interface PayEnv {
   /** No-code alternative to the API: a Stripe Payment Link (https://buy.stripe.com/...) for the Pro subscription. */
   STRIPE_PAYMENT_LINK?: string;
   STRIPE_PAYMENT_LINK_ID?: string; // plink_... from Stripe, distinct from the public URL
+  /** Light plan ($4.99) Payment Link and its plink_ id. */
+  STRIPE_LIGHT_LINK?: string;
+  STRIPE_LIGHT_LINK_ID?: string;
+  STRIPE_PRICE_LIGHT?: string;
   /** Stripe's no-code customer portal login link (https://billing.stripe.com/p/login/...). */
   STRIPE_PORTAL_LINK?: string;
   BTCPAY_URL?: string; // e.g. https://pay.finux.tech
@@ -32,7 +36,7 @@ export interface PayEnv {
 /** What a verified webhook means for one user's subscription. */
 export type PayEvent =
   | { kind: "ignore"; provider: ProcessorId; eventId: string; type: string }
-  | { kind: "link"; provider: "stripe"; eventId: string; type: string; at: number; userId: string; externalRef: string; customerRef: string }
+  | { kind: "link"; provider: "stripe"; eventId: string; type: string; at: number; userId: string; externalRef: string; customerRef: string; plan: PaidPlanId }
   | {
       kind: "set";
       provider: ProcessorId;
@@ -44,6 +48,7 @@ export type PayEvent =
       periodEnd: number;
       externalRef: string;
       customerRef: string;
+      plan?: PaidPlanId | null; // Stripe only; null keeps the plan already known for this subscription
     }
   | { kind: "extend"; provider: ProcessorId; eventId: string; type: string; at: number; userId: string; days: number; externalRef: string };
 
@@ -80,6 +85,9 @@ function stripeStatus(s: string): "active" | "trialing" | "past_due" | "canceled
 }
 
 const USER_ID_RE = /^fk_[0-9a-f]{40}$/;
+function planForAmount(cents: unknown): PaidPlanId | null {
+  return cents === PLANS.pro.priceCents ? "pro" : cents === PLANS.light.priceCents ? "light" : null;
+}
 
 /** Parse verified Stripe snapshots. A checkout links an account, never sets
  * an estimated billing period. Only a subscription supplies the entitlement. */
@@ -97,12 +105,16 @@ export function stripeEvent(evt: any, env?: PayEnv): PayEvent {
   if (base.type === "checkout.session.completed" || base.type === "checkout.session.async_payment_succeeded") {
     const userId = s.client_reference_id;
     const externalRef = id(s.subscription);
-    if (api || s.mode !== "subscription" || typeof userId !== "string" || !USER_ID_RE.test(userId) ||
+    const link = id(s.payment_link);
+    // Which plan this Payment Link sells. Without env (tests of parsing alone) the amount decides.
+    const plan: PaidPlanId | null = env
+      ? (link && link === env.STRIPE_PAYMENT_LINK_ID ? "pro" : link && link === env.STRIPE_LIGHT_LINK_ID ? "light" : null)
+      : planForAmount(s.amount_subtotal);
+    if (api || !plan || s.mode !== "subscription" || typeof userId !== "string" || !USER_ID_RE.test(userId) ||
         typeof externalRef !== "string" || !externalRef || s.payment_status !== "paid" ||
-        s.currency !== "usd" || s.amount_subtotal !== PLANS.pro.priceCents ||
-        !Number.isSafeInteger(s.amount_total) || s.amount_total < PLANS.pro.priceCents ||
-        !id(s.payment_link) || (env && id(s.payment_link) !== env.STRIPE_PAYMENT_LINK_ID)) return ignore;
-    return { kind: "link", ...base, at, userId, externalRef, customerRef };
+        s.currency !== "usd" || s.amount_subtotal !== PLANS[plan].priceCents ||
+        !Number.isSafeInteger(s.amount_total) || s.amount_total < PLANS[plan].priceCents || !link) return ignore;
+    return { kind: "link", ...base, at, userId, externalRef, customerRef, plan };
   }
 
   if (!["customer.subscription.created", "customer.subscription.updated", "customer.subscription.deleted",
@@ -110,14 +122,18 @@ export function stripeEvent(evt: any, env?: PayEnv): PayEvent {
     typeof s.id !== "string" || !s.id) return ignore;
   const status = base.type === "customer.subscription.deleted" ? "canceled" : stripeStatus(s.status);
   const items = s.items?.data ?? [];
-  const item = api ? items.find((i: any) => id(i.price) === env!.STRIPE_PRICE_PRO) : items[0];
+  const item = api ? items.find((i: any) => id(i.price) === env!.STRIPE_PRICE_PRO || (env!.STRIPE_PRICE_LIGHT && id(i.price) === env!.STRIPE_PRICE_LIGHT)) : items[0];
+  // Plan switches in the Stripe portal arrive here: the item's price tells Light from Pro.
+  const plan: PaidPlanId | null = api && item
+    ? (id(item.price) === env!.STRIPE_PRICE_PRO ? "pro" : "light")
+    : planForAmount(item?.price?.unit_amount);
   const end = item?.current_period_end ?? s.current_period_end;
   if (!status || (status !== "canceled" && (!Number.isSafeInteger(end) || end <= 0))) return ignore;
   // Only API-created subscriptions with our configured price can establish
   // ownership via metadata. Payment Links always require a matching checkout.
   const userId = (!env || (api && item)) && typeof s.metadata?.user_id === "string" ? s.metadata.user_id : null;
   if (api && !item && (status === "active" || status === "trialing")) return ignore;
-  return { kind: "set", ...base, at, userId, status, periodEnd: Number.isSafeInteger(end) ? end * 1000 : at, externalRef: s.id, customerRef };
+  return { kind: "set", ...base, at, userId, status, periodEnd: Number.isSafeInteger(end) ? end * 1000 : at, externalRef: s.id, customerRef, plan };
 }
 
 async function stripePost(env: PayEnv, path: string, form: Record<string, string>, f: Fetch): Promise<any> {
@@ -166,15 +182,17 @@ async function applyStripe(db: D1Like, ev: Extract<PayEvent, { kind: "link" | "s
   const { externalRef: ref, customerRef: customer, userId, at, eventId } = ev;
   const unseen = "NOT EXISTS (SELECT 1 FROM payment_events WHERE provider='stripe' AND event_id=?)";
   const snapshot = ev.kind === "link"
-    ? db.prepare(`INSERT INTO stripe_state (subscription_id, customer_id, user_id, linked_at)
-        SELECT ?, ?, ?, ? WHERE ${unseen}
-        ON CONFLICT(subscription_id) DO UPDATE SET user_id=excluded.user_id, linked_at=excluded.linked_at
+    ? db.prepare(`INSERT INTO stripe_state (subscription_id, customer_id, user_id, linked_at, plan)
+        SELECT ?, ?, ?, ?, ? WHERE ${unseen}
+        ON CONFLICT(subscription_id) DO UPDATE SET user_id=excluded.user_id, linked_at=excluded.linked_at,
+          plan=COALESCE(stripe_state.plan, excluded.plan)
         WHERE stripe_state.customer_id=excluded.customer_id AND stripe_state.user_id IS NULL`)
-      .bind(ref, customer, userId, at, eventId)
-    : db.prepare(`INSERT INTO stripe_state (subscription_id, customer_id, user_id, linked_at, status, period_end, event_at)
-        SELECT ?, ?, ?, ?, ?, ?, ? WHERE ${unseen}
+      .bind(ref, customer, userId, at, ev.plan, eventId)
+    : db.prepare(`INSERT INTO stripe_state (subscription_id, customer_id, user_id, linked_at, status, period_end, event_at, plan)
+        SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE ${unseen}
         ON CONFLICT(subscription_id) DO UPDATE SET
           status=excluded.status, period_end=excluded.period_end, event_at=excluded.event_at,
+          plan=COALESCE(excluded.plan, stripe_state.plan),
           user_id=COALESCE(stripe_state.user_id, excluded.user_id), linked_at=COALESCE(stripe_state.linked_at, excluded.linked_at)
         WHERE stripe_state.customer_id=excluded.customer_id
           AND (excluded.user_id IS NULL OR stripe_state.user_id IS NULL OR stripe_state.user_id=excluded.user_id)
@@ -182,15 +200,15 @@ async function applyStripe(db: D1Like, ev: Extract<PayEvent, { kind: "link" | "s
             OR (excluded.event_at = stripe_state.event_at AND (excluded.status='canceled'
                 OR (stripe_state.status!='canceled' AND (excluded.status='past_due'
                     OR (stripe_state.status!='past_due' AND excluded.period_end >= stripe_state.period_end))))))`)
-      .bind(ref, customer, userId, userId ? at : null, ev.status, ev.periodEnd, at, eventId);
+      .bind(ref, customer, userId, userId ? at : null, ev.status, ev.periodEnd, at, ev.plan ?? null, eventId);
   // A late cancellation for an old subscription must not cancel its replacement.
   const apply = db.prepare(`INSERT INTO subscriptions
       (user_id, plan, status, current_period_end, provider, external_ref, customer_ref, last_event_at, updated)
-      SELECT user_id, 'pro', status, period_end, 'stripe', subscription_id, customer_id, event_at, ?
+      SELECT user_id, COALESCE(plan, 'pro'), status, period_end, 'stripe', subscription_id, customer_id, event_at, ?
       FROM stripe_state WHERE subscription_id=? AND customer_id=? AND user_id IS NOT NULL AND status IS NOT NULL
         AND (? IS NULL OR user_id=?) AND ${unseen}
       ON CONFLICT(user_id) DO UPDATE SET
-        plan='pro', status=excluded.status, current_period_end=excluded.current_period_end, provider='stripe',
+        plan=excluded.plan, status=excluded.status, current_period_end=excluded.current_period_end, provider='stripe',
         external_ref=excluded.external_ref, customer_ref=excluded.customer_ref,
         last_event_at=excluded.last_event_at, updated=excluded.updated
       WHERE subscriptions.external_ref=excluded.external_ref
@@ -248,17 +266,24 @@ export async function applyEvent(db: D1Like, env: PayEnv, ev: PayEvent, now = Da
 // ---------- HTTP routes ----------
 const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
 
-/** The Payment Link, if it's a real buy.stripe.com link. */
-function paymentLink(env: PayEnv): string | null {
+/** The plan's Payment Link, if it's a real buy.stripe.com link with its plink_ id set. */
+function paymentLink(env: PayEnv, plan: PaidPlanId = "pro"): string | null {
+  const [url, linkId] = plan === "pro" ? [env.STRIPE_PAYMENT_LINK, env.STRIPE_PAYMENT_LINK_ID] : [env.STRIPE_LIGHT_LINK, env.STRIPE_LIGHT_LINK_ID];
   try {
-    const u = new URL(env.STRIPE_PAYMENT_LINK ?? "");
-    return u.protocol === "https:" && u.host === "buy.stripe.com" && !u.username && !u.password && /^plink_[A-Za-z0-9]+$/.test(env.STRIPE_PAYMENT_LINK_ID ?? "") ? u.toString() : null;
+    const u = new URL(url ?? "");
+    return u.protocol === "https:" && u.host === "buy.stripe.com" && !u.username && !u.password && /^plink_[A-Za-z0-9]+$/.test(linkId ?? "") ? u.toString() : null;
   } catch { return null; }
+}
+
+/** Paid plans someone can buy right now through Stripe. */
+export function stripePlans(env: PayEnv): PaidPlanId[] {
+  const api = !!(env.STRIPE_SECRET_KEY && env.STRIPE_PRICE_PRO);
+  return (["light", "pro"] as const).filter((p) => api ? (p === "pro" || !!env.STRIPE_PRICE_LIGHT) : !!paymentLink(env, p));
 }
 
 export function enabledProcessors(env: PayEnv): ProcessorId[] {
   const out: ProcessorId[] = [];
-  if (env.STRIPE_WEBHOOK_SECRET && ((env.STRIPE_SECRET_KEY && env.STRIPE_PRICE_PRO) || paymentLink(env))) out.push("stripe");
+  if (env.STRIPE_WEBHOOK_SECRET && stripePlans(env).length) out.push("stripe");
   if (env.BTCPAY_URL && env.BTCPAY_STORE_ID && env.BTCPAY_API_KEY && env.BTCPAY_WEBHOOK_SECRET) out.push("btcpay");
   return out;
 }
@@ -295,26 +320,29 @@ export async function handleBilling(req: Request, env: PayEnv, db: D1Like, userI
 
   if (!userId) return reply(401, { error: "sign in first" });
   if (req.method === "GET" && path === "/options") {
-    return reply(200, { processors: procs, price: { pro: PLANS.pro.priceCents, currency: "USD" }, owner: ownerIds(env).has(userId) });
+    return reply(200, { processors: procs, price: { pro: PLANS.pro.priceCents, light: PLANS.light.priceCents, currency: "USD" }, stripePlans: procs.includes("stripe") ? stripePlans(env) : [], owner: ownerIds(env).has(userId) });
   }
   if (ownerIds(env).has(userId)) return reply(400, { error: "The owner account doesn't need a plan." });
   const back = env.PUBLIC_URL ?? new URL(req.url).origin;
 
   if (req.method === "POST" && path === "/checkout") {
-    const { processor } = (await req.json().catch(() => ({}))) as { processor?: ProcessorId };
+    const { processor, plan: wanted } = (await req.json().catch(() => ({}))) as { processor?: ProcessorId; plan?: string };
     if (!processor || !procs.includes(processor)) return reply(400, { error: "Payment method not available." });
+    const plan: PaidPlanId = wanted === "light" ? "light" : "pro";
+    if (processor === "stripe" && !stripePlans(env).includes(plan)) return reply(400, { error: `${PLANS[plan].label} isn't for sale yet.` });
+    if (processor === "btcpay" && plan !== "pro") return reply(400, { error: "Crypto payments are for Pro only." });
     const current = await db
       .prepare(`SELECT plan, status, current_period_end, provider, customer_ref FROM subscriptions WHERE user_id=?`)
       .bind(userId)
       .first<{ plan: string; status: string; current_period_end: number; provider: string; customer_ref: string | null }>();
     // A second checkout would start a second subscription and charge twice.
-    if (current && ((current.provider === "stripe" && current.status !== "canceled") || resolvePlan(userId, env, { plan: current.plan, status: current.status, currentPeriodEnd: current.current_period_end } as any).id === "pro")) {
-      return reply(409, { error: "You already have a subscription. Use Manage plan to check it." });
+    if (current && ((current.provider === "stripe" && current.status !== "canceled") || resolvePlan(userId, env, { plan: current.plan, status: current.status, currentPeriodEnd: current.current_period_end } as any).id !== "free")) {
+      return reply(409, { error: "You already have a subscription. Use Manage plan to check it or switch plans." });
     }
     try {
-      if (processor === "stripe" && paymentLink(env) && !(env.STRIPE_SECRET_KEY && env.STRIPE_PRICE_PRO)) {
+      if (processor === "stripe" && paymentLink(env, plan) && !(env.STRIPE_SECRET_KEY && env.STRIPE_PRICE_PRO)) {
         // No API key: send them to the Payment Link, tagged with their account so the webhook knows who paid.
-        const u = new URL(paymentLink(env)!);
+        const u = new URL(paymentLink(env, plan)!);
         u.searchParams.set("client_reference_id", userId);
         return reply(200, { url: u.toString() });
       }
@@ -324,7 +352,7 @@ export async function handleBilling(req: Request, env: PayEnv, db: D1Like, userI
         const s = await stripePost(env, "checkout/sessions", {
           ...who,
           mode: "subscription",
-          "line_items[0][price]": env.STRIPE_PRICE_PRO!,
+          "line_items[0][price]": plan === "light" ? env.STRIPE_PRICE_LIGHT! : env.STRIPE_PRICE_PRO!,
           "line_items[0][quantity]": "1",
           client_reference_id: userId,
           "subscription_data[metadata][user_id]": userId,

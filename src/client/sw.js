@@ -1,4 +1,4 @@
-// FrozenGPT service worker: keeps the app shell available so the installed app
+// Finux service worker: keeps the app shell available so the installed app
 // opens instantly and shows a friendly page offline. It never caches /api/,
 // so conversations, keys and files always come fresh from the server.
 const CACHE = "frozengpt-__BUILD__";

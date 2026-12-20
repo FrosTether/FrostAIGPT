@@ -1,4 +1,4 @@
-# FrozenGPT (Finux Build Pro)
+# Finux
 
 A multi-model engineering workspace: GPT, Claude, Grok, Gemini and Meta Muse answer side by side in one conversation, with cross-review, team rooms and paste mode. People sign in with an **fOTR sound key**. Runs on Cloudflare Workers + D1.
 
@@ -57,8 +57,16 @@ FrozenGPT is an installable web app: it has a manifest, icons, a service worker 
 | `STRIPE_SECRET_KEY`, `STRIPE_PRICE_PRO` | secret and var | optional API checkout mode takes precedence when both are set |
 | `PUBLIC_URL` | var | e.g. `https://frozengpt.finux.tech` |
 | `ANDROID_PACKAGE`, `ANDROID_CERT_SHA256` | vars, optional | turn on `/.well-known/assetlinks.json` for the Android app |
+| `GITHUB_TOKEN` | secret, optional | owner source panel: fine-grained token for this repo only (Contents and Pull requests read/write, Checks read) |
+| `SOURCE_REPO`, `SOURCE_BRANCH` | vars, optional | default `FrosTether/FrostAIGPT` and `main` |
 
 Send `checkout.session.completed`, `checkout.session.async_payment_succeeded` and `customer.subscription.*` events to `POST /api/billing/webhook/stripe`. Use the same Stripe mode for all settings. The Payment Link flow requires a paid USD 12.99 subscription with the account reference and a signed subscription period. Coupons and free trials are unsupported in this flow. Configure the customer portal before collecting payments. Apply migration 0006 before releasing the Worker.
+
+## User portal and owner admin panel
+
+- **Portal** (`/portal`, and `/` on menthol.finux.tech once that address points at this Worker): account ID, plan and billing, usage this hour, API keys and team rooms on one page. `/chat` opens the chat on the portal's address. The portal host list is in `lib/portal.ts`.
+- **Admin panel** (`/admin`, owner only): shows what's live and the latest FAM runs, lists open pull requests with their checks, and lets the owner edit files in the browser. Edits never touch the live site directly: **Propose change** commits them to a new `admin/…` branch and opens a pull request, FAM tests it, and **Merge** (only when every check passed, at the exact commit shown) squash-merges it into `main`, which deploys it.
+- Reading needs the owner's session. Proposing, merging and closing also need a fresh sound-key signature (the admin unlock), good for 15 minutes on that session only. Files under `.github/` can't be changed from the panel. Code: `lib/source.ts`, tests: `tests/source.test.ts`.
 
 ## Develop
 
@@ -94,3 +102,9 @@ See [Frost.it Local](node/README.md) for the standalone open-weight model recipe
 Open the drawer to select Auto, Save or Full. Auto uses 18,000 characters of prior history for chat and 48,000 for heavier requests. Save, or Auto at 80% of the hourly limit, uses 6,000. The prior history allowance scales down with the square root of the provider count. The current question, its attachments and the current chain or review are added outside that allowance. Provider-specific context limits still apply. Full restores the previous 60-post window and 2,000 output-token cap. These settings manage request size, not a guaranteed monetary limit. History remains in D1.
 
 Amber Instant Messenger at /amber is a local draft and Signal handoff page. A Signal username fragment can be supplied after /amber and is removed from the address bar on load. Copying puts text on the system clipboard. Confirm the recipient and send in Signal. No LibreSignal client or Signal account is bundled.
+
+## License
+
+Finux / FrozenGPT is free software under the GNU Affero General Public License v3.0 or later (see LICENSE).
+If you run a modified version as a network service, the AGPL requires you to offer your users its full source code.
+Copyright (C) 2026 Jacob T. Frost (FrosTether). The names Finux, FrozenGPT, Frost.it and FrostQoin are not licensed for use by others.

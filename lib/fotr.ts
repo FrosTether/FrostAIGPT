@@ -203,7 +203,7 @@ export async function openSoundKey(wav: ArrayBuffer, passphrase: string): Promis
 }
 
 /** The exact bytes a user signs to answer a server challenge. Bound to the site host. */
-export function challengeMessage(purpose: "register" | "login", challengeId: string, nonce: string, host: string): Uint8Array {
+export function challengeMessage(purpose: "register" | "login" | "admin", challengeId: string, nonce: string, host: string): Uint8Array {
   return te.encode(`finux-build|fotr-auth|v1|${purpose}|${challengeId}|${nonce}|${host}`);
 }
 

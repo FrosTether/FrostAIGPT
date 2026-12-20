@@ -1,5 +1,5 @@
 import { govern } from "../lib/governor.ts";
-// FrozenGPT (Finux Build Pro) request handling.
+// Finux request handling.
 // Sign-in is by fOTR sound key: the browser signs a one-time server challenge
 // with the key unlocked from the user's WAV + passphrase. The server keeps
 // public keys only. Everything after sign-in runs through the freemium
@@ -14,9 +14,11 @@ import { QOINME_HTML } from "../lib/qoinme.ts";
 import { signBlob, openBlob, pkceS256, allowedRedirect, SCOPE, CODE_MS, ACCESS_MS, REFRESH_MS, REQUEST_MS, VERIFIER_RE, CHALLENGE_RE } from "../lib/oauth.ts";
 import { connectorName, connectorUrl, CONNECTOR_PREFIX, MAX_CONNECTORS, MCP_PROVIDERS, PRESETS, type Connector } from "../lib/connectors.ts";
 import { siteAccess, roomAccess, redeemInvite, sha256Hex } from "../lib/access.ts";
-import { handleBilling, enabledProcessors, type PayEnv } from "../lib/payments.ts";
+import { handleBilling, enabledProcessors, stripePlans, type PayEnv } from "../lib/payments.ts";
 import { cleanKey, detectProvider, explainKeyCheck, KEY_GUIDE } from "../lib/keyhelp.ts";
 import { verify, challengeMessage, userIdFromSpki, unb64, b64 } from "../lib/fotr.ts";
+import { APP_PATHS } from "../lib/portal.ts";
+import { GitHub, SourceError, sourceConfig, checkChanges, status as sourceStatus, tree as sourceTree, readFile as sourceFile, propose, merge, closePull, unlockToken, checkUnlock, UNLOCK_MS } from "../lib/source.ts";
 
 export interface Env extends PayEnv {
   DB: D1Like;
@@ -31,6 +33,9 @@ export interface Env extends PayEnv {
   GEMINI_API_KEY?: string;
   META_API_KEY?: string;
   FROST_WALLET_URL?: string; // Frost.wav wallet link shown next to API keys
+  GITHUB_TOKEN?: string; // owner source panel: fine-grained token for this repo only
+  SOURCE_REPO?: string; // default FrosTether/FrostAIGPT
+  SOURCE_BRANCH?: string; // default main
   [k: string]: unknown;
 }
 
@@ -62,7 +67,7 @@ const BUILD_PROMPT =
   "Build mode: the person wants this built. Give a two or three line plan, then every file needed, complete and runnable, " +
   "each in its own fenced code block with the file path on the line before it. No placeholders or TODOs. End with the exact commands to run it.";
 const SYSTEM_PROMPT =
-  "You are one of several AI engineers working together in FrozenGPT, a shared engineering workspace by Finux. " +
+  "You are one of several AI engineers working together in Finux, a shared engineering workspace. " +
   "Answer the latest question directly and concretely. Earlier answers from other models may appear in the conversation, labelled with their names in brackets; " +
   "don't start your own reply with your name or a bracketed label. Only speak for yourself: never guess whether another model is connected, active or about to reply. " +
   "Files the user attached appear inside the question as [Attached file: name] blocks, and images are attached directly. " +
@@ -505,7 +510,7 @@ async function handleConnect(req: Request, env: Env, db: D1Like, url: URL, deps:
   const vault = env.FINUX_VAULT;
 
   if (req.method === "GET" && path.startsWith("/.well-known/oauth-protected-resource")) {
-    return json(200, { resource, authorization_servers: [base], scopes_supported: [SCOPE], bearer_methods_supported: ["header"], resource_name: "FrozenGPT" }, CORS);
+    return json(200, { resource, authorization_servers: [base], scopes_supported: [SCOPE], bearer_methods_supported: ["header"], resource_name: "Finux" }, CORS);
   }
   if (req.method === "GET" && (path.startsWith("/.well-known/oauth-authorization-server"))) {
     return json(200, {
@@ -613,8 +618,8 @@ async function handleConnect(req: Request, env: Env, db: D1Like, url: URL, deps:
     switch (msg.method) {
       case "initialize": {
         const v = MCP_VERSIONS.includes(msg.params?.protocolVersion) ? msg.params.protocolVersion : MCP_VERSIONS[0];
-        return reply({ protocolVersion: v, capabilities: { tools: {} }, serverInfo: { name: "FrozenGPT", title: "FrozenGPT · Frost.it", version: "1.0.0" },
-          instructions: "FrozenGPT asks the person's own AIs (Claude, GPT, Grok, Gemini, Muse) with their own API keys and saves the answers in their FrozenGPT history." });
+        return reply({ protocolVersion: v, capabilities: { tools: {} }, serverInfo: { name: "Finux", title: "Finux · Frost.it", version: "1.0.0" },
+          instructions: "Finux asks the person's own AIs (Claude, GPT, Grok, Gemini, Muse) with their own API keys and saves the answers in their Finux history." });
       }
       case "ping": return reply({});
       case "tools/list": return reply({ tools: MCP_TOOLS });
@@ -628,17 +633,17 @@ async function handleConnect(req: Request, env: Env, db: D1Like, url: URL, deps:
 const SECURITY = [{ type: "oauth2", scopes: [SCOPE] }];
 const MCP_TOOLS = [
   {
-    name: "ask_frozengpt",
-    title: "Ask FrozenGPT",
-    description: "Ask the person's own AIs in FrozenGPT (Frost.it) a question and get their answers. Use ai='team' to ask every AI they have a key for side by side, or name one: claude, gpt, grok, gemini, muse. The question and answers are saved in their FrozenGPT history.",
+    name: "ask_finux",
+    title: "Ask Finux",
+    description: "Ask the person's own AIs in Finux (Frost.it) a question and get their answers. Use ai='team' to ask every AI they have a key for side by side, or name one: claude, gpt, grok, gemini, muse. The question and answers are saved in their Finux history.",
     inputSchema: { type: "object", properties: { question: { type: "string", description: "The question or task.", maxLength: MAX_PROMPT }, ai: { type: "string", enum: ["auto", "team", "claude", "gpt", "grok", "gemini", "muse"], description: "Which AI to ask. auto picks one; team asks all." } }, required: ["question"], additionalProperties: false },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true, idempotentHint: false },
     securitySchemes: SECURITY,
   },
   {
-    name: "recent_frozengpt_answers",
-    title: "Recent FrozenGPT answers",
-    description: "Read the person's most recent questions and AI answers from FrozenGPT.",
+    name: "recent_finux_answers",
+    title: "Recent Finux answers",
+    description: "Read the person's most recent questions and AI answers from Finux.",
     inputSchema: { type: "object", properties: { limit: { type: "integer", minimum: 1, maximum: 20, description: "How many questions to return (default 5)." } }, additionalProperties: false },
     annotations: { readOnlyHint: true, openWorldHint: false },
     securitySchemes: SECURITY,
@@ -647,7 +652,7 @@ const MCP_TOOLS = [
 
 async function callTool(env: Env, db: D1Like, user: User, name: string, args: any, deps: Deps, now: number) {
   const text = (t: string, isError = false) => ({ content: [{ type: "text", text: t }], isError });
-  if (name === "recent_frozengpt_answers") {
+  if (name === "recent_finux_answers") {
     const limit = Math.min(20, Math.max(1, Math.floor(Number(args?.limit) || 5)));
     const plan = await loadPlan(db, env, user.id, now);
     const rows = await db.prepare(`SELECT request_id, kind, author, body FROM posts WHERE owner=? AND room NOT LIKE 'team:%' AND request_id IS NOT NULL AND sent>=? ORDER BY id DESC LIMIT ?`)
@@ -661,7 +666,7 @@ async function callTool(env: Env, db: D1Like, user: User, name: string, args: an
     const out = [...groups.values()].slice(-limit).map((g) => g.join("\n\n")).join("\n\n---\n\n");
     return text(out || `No questions yet.${since ? ` Your plan keeps ${since} days of history.` : ""}`);
   }
-  if (name !== "ask_frozengpt") return text(`Unknown tool ${name}.`, true);
+  if (name !== "ask_finux") return text(`Unknown tool ${name}.`, true);
   const question = typeof args?.question === "string" ? args.question.trim() : "";
   if (!question) return text("Ask a question.", true);
   const plan = await loadPlan(db, env, user.id, now);
@@ -679,10 +684,10 @@ async function callTool(env: Env, db: D1Like, user: User, name: string, args: an
     if (want !== "team" && providers.length) break;
     if (providers.length >= plan.maxProvidersPerAsk) break;
   }
-  if (!providers.length) return text(want in AI_NAMES ? `Add your ${ADAPTERS[AI_NAMES[want]].label} API key in FrozenGPT Settings first.` : "Add an AI API key in FrozenGPT Settings (frozengpt.finux.tech) first.", true);
+  if (!providers.length) return text(want in AI_NAMES ? `Add your ${ADAPTERS[AI_NAMES[want]].label} API key in Finux Settings first.` : "Add an AI API key in Finux Settings (frozengpt.finux.tech) first.", true);
   const r = await handleAsk(new Request("https://internal/api/ask", { method: "POST", body: JSON.stringify({ room: "private", prompt: question, requestId: crypto.randomUUID(), providers, crossReview: false }) }), env, db, user, deps, now);
   const j: any = await r.json();
-  if (!r.ok) return text(j.error ?? "FrozenGPT couldn't answer.", true);
+  if (!r.ok) return text(j.error ?? "Finux couldn't answer.", true);
   const parts = (j.results ?? []).map((x: any) => `**${ADAPTERS[x.provider as ProviderId]?.label ?? x.provider}** (${x.model}):\n${x.ok ? x.text : `couldn't answer: ${x.message}`}`);
   return text(parts.join("\n\n"), !(j.results ?? []).some((x: any) => x.ok));
 }
@@ -722,13 +727,13 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
       "content-security-policy": "default-src 'none'; style-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'" } });
   }
   // Static app
-  if (req.method === "GET" && (path === "/" || path === "/index.html")) {
+  if (req.method === "GET" && APP_PATHS.includes(path)) {
     return new Response(assets.html, {
       headers: {
         "content-type": "text/html; charset=utf-8",
         "cache-control": "no-store",
         "content-security-policy":
-          "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+          "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src https://wav.finux.tech/; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
         ...SECURITY_HEADERS,
       },
     });
@@ -737,6 +742,7 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
   if (req.method === "GET" && path === "/app.css") return new Response(assets.css, { headers: { "content-type": "text/css; charset=utf-8", "cache-control": "no-cache", ...SECURITY_HEADERS } });
   if (req.method === "GET" && path === "/health") return json(200, { ok: true });
   // Shareable upgrade link: opens the app and, once signed in, the Pro plan.
+  if (req.method === "GET" && path === "/light") return new Response(null, { status: 302, headers: { location: "/?upgrade=light", ...SECURITY_HEADERS } });
   if (req.method === "GET" && (path === "/pro" || path === "/upgrade")) return new Response(null, { status: 302, headers: { location: "/?upgrade=1", ...SECURITY_HEADERS } });
 
   // Qoin.me: the Frost.wav wallet home page (the wallet itself stays on the person's device).
@@ -783,11 +789,14 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
     // ----- fOTR sign-in -----
     if (req.method === "POST" && path === "/api/auth/challenge") {
       const { purpose } = await body<{ purpose: string }>(req);
-      if (purpose !== "register" && purpose !== "login") return err(400, "Bad purpose.");
+      if (purpose !== "register" && purpose !== "login" && purpose !== "admin") return err(400, "Bad purpose.");
       await db.prepare(`DELETE FROM auth_challenges WHERE expires<?`).bind(now).run();
-      const id = randHex(16), nonce = randHex(32);
+      // Admin unlock challenges share the table without a migration: the column only allows
+      // register/login, so they're stored as login rows whose id starts with "admin-". The
+      // signed message still says "admin", so a login signature can never unlock, or the reverse.
+      const id = (purpose === "admin" ? "admin-" : "") + randHex(16), nonce = randHex(32);
       await db.prepare(`INSERT INTO auth_challenges (id, nonce, purpose, expires, used) VALUES (?, ?, ?, ?, NULL)`)
-        .bind(id, nonce, purpose, now + CHALLENGE_MS).run();
+        .bind(id, nonce, purpose === "admin" ? "login" : purpose, now + CHALLENGE_MS).run();
       return json(200, { challengeId: id, nonce, host: url.host, expires: now + CHALLENGE_MS });
     }
 
@@ -859,8 +868,9 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
         keys: keys.results.map((k) => k.service).filter((k) => PROVIDERS.includes(k as ProviderId)),
         serverKeys: isOwner ? PROVIDERS.filter((p) => !!env[ENV_KEY[p]]) : [],
         processors: enabledProcessors(env),
+        stripePlans: enabledProcessors(env).includes("stripe") ? stripePlans(env) : [],
         wallet: walletUrl(env),
-        plans: { free: PLANS.free, pro: PLANS.pro },
+        plans: { free: PLANS.free, light: PLANS.light, pro: PLANS.pro },
       });
     }
 
@@ -1143,9 +1153,91 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
         const r = await db.prepare(`SELECT actor, action, target, detail, created FROM audit_events ORDER BY id DESC LIMIT 100`).bind().all();
         return json(200, { events: r.results });
       }
+      if (path === "/api/admin/unlock" || path.startsWith("/api/admin/source/")) return handleSource(req, env, db, url, user, deps, now, secure);
     }
     return err(404, "Unknown route.");
   }
+}
+
+// ---------- owner source panel ----------
+// Reading needs the owner's session. Anything that writes to GitHub also needs a fresh
+// sound-key signature (the admin unlock), good for 15 minutes on this session only.
+async function handleSource(req: Request, env: Env, db: D1Like, url: URL, user: User, deps: Deps, now: number, secure: boolean): Promise<Response> {
+  const path = url.pathname;
+  const sessionHash = await sha256Hex(cookie(req, "fz_session") ?? "");
+  const unlocked = await checkUnlock(env.FINUX_VAULT, cookie(req, "fz_admin"), sessionHash, user.id, now);
+
+  if (req.method === "POST" && path === "/api/admin/unlock") {
+    if (!env.FINUX_VAULT) return err(503, "FINUX_VAULT isn't set, so the admin unlock is off.");
+    const b = await body<{ challengeId: string; signature: string }>(req);
+    const challengeId = str(b.challengeId, 64);
+    if (!challengeId.startsWith("admin-")) return err(400, "That unlock attempt expired. Try again.");
+    const burned = await db.prepare(`UPDATE auth_challenges SET used=? WHERE id=? AND purpose='login' AND used IS NULL AND expires>?`).bind(now, challengeId, now).run();
+    if (burned.meta.changes !== 1) return err(400, "That unlock attempt expired. Try again.");
+    const ch = await db.prepare(`SELECT nonce FROM auth_challenges WHERE id=?`).bind(challengeId).first<{ nonce: string }>();
+    const u = await db.prepare(`SELECT public_key FROM users WHERE id=?`).bind(user.id).first<{ public_key: string }>();
+    if (!u || !(await verify(u.public_key, str(b.signature, 200), challengeMessage("admin", challengeId, ch!.nonce, url.host)))) {
+      await audit(db, user.id, "admin.unlock_failed", null, null, now);
+      return err(401, "That sound key isn't the one signed in here.");
+    }
+    const expires = now + UNLOCK_MS;
+    await audit(db, user.id, "admin.unlock", null, null, now);
+    return json(200, { ok: true, expires }, { "set-cookie": `fz_admin=${await unlockToken(env.FINUX_VAULT, sessionHash, user.id, expires)}; Path=/api/admin/; HttpOnly; SameSite=Strict; Max-Age=${UNLOCK_MS / 1000}${secure ? "; Secure" : ""}` });
+  }
+  if (req.method === "POST" && path === "/api/admin/source/lock") {
+    return json(200, { ok: true }, { "set-cookie": `fz_admin=; Path=/api/admin/; HttpOnly; SameSite=Strict; Max-Age=0${secure ? "; Secure" : ""}` });
+  }
+
+  let cfg: ReturnType<typeof sourceConfig>;
+  try { cfg = sourceConfig(env); } catch (e) { return err(500, (e as Error).message); }
+  if (!cfg.token) return json(200, { configured: false, repo: cfg.repo, branch: cfg.branch, unlockedUntil: unlocked });
+  const gh = new GitHub(cfg.repo, cfg.token, deps.fetchImpl ?? fetch);
+  try {
+    if (req.method === "GET" && path === "/api/admin/source/status") {
+      return json(200, { configured: true, unlockedUntil: unlocked, ...(await sourceStatus(gh, cfg.repo, cfg.branch)) });
+    }
+    if (req.method === "GET" && path === "/api/admin/source/tree") {
+      return json(200, await sourceTree(gh, cfg.branch));
+    }
+    if (req.method === "GET" && path === "/api/admin/source/file") {
+      const p = url.searchParams.get("path") ?? "";
+      if (!/^[A-Za-z0-9._\-\/]{1,300}$/.test(p) || p.split("/").includes("..")) return err(400, "Bad path.");
+      return json(200, await sourceFile(gh, p, cfg.branch));
+    }
+    // ----- writes: need the admin unlock -----
+    if (req.method === "POST" && path.startsWith("/api/admin/source/")) {
+      if (!unlocked) return err(403, "Unlock with your sound key first.", { code: "locked" });
+      if (path === "/api/admin/source/propose") {
+        const b = await body<{ title: string; changes: unknown }>(req, 2_000_000);
+        const title = str(b.title, 120).replace(/[\r\n]/g, " ");
+        if (!title) return err(400, "Say what the change does.");
+        const changes = checkChanges(b.changes);
+        const pr = await propose(gh, cfg.branch, changes, title, user.id, now);
+        await audit(db, user.id, "source.propose", `#${pr.number}`, { files: changes.map((c) => c.path), title }, now);
+        return json(200, pr);
+      }
+      if (path === "/api/admin/source/merge") {
+        const b = await body<{ number: number; headSha: string }>(req);
+        const n = Number(b.number);
+        const sha = str(b.headSha, 40);
+        if (!Number.isInteger(n) || n < 1 || !/^[0-9a-f]{40}$/.test(sha)) return err(400, "Bad pull request.");
+        const m = await merge(gh, cfg.repo, cfg.branch, n, sha);
+        await audit(db, user.id, "source.merge", `#${n}`, { sha: m.sha }, now);
+        return json(200, m);
+      }
+      if (path === "/api/admin/source/close") {
+        const n = Number((await body<{ number: number }>(req)).number);
+        if (!Number.isInteger(n) || n < 1) return err(400, "Bad pull request.");
+        const r = await closePull(gh, cfg.repo, n);
+        await audit(db, user.id, "source.close", `#${n}`, null, now);
+        return json(200, r);
+      }
+    }
+  } catch (e) {
+    if (e instanceof SourceError) return err(e.status, e.message);
+    throw e;
+  }
+  return err(404, "Unknown route.");
 }
 
 // ---------- files ----------
