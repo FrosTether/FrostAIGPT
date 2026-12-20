@@ -101,11 +101,14 @@ const enabled: Partial<Record<ProviderId, boolean>> = JSON.parse(localStorage.ge
 type AskMode = "auto" | "solo" | "team" | "chain" | "runner";
 // Frost.It (the companion app on its own address) always opens on FrostWAIV picks.
 const FROSTIT = isFrostItHost(location.host);
+/** The app's name as people see it: Frost.It on its own address, LibreTY everywhere else. */
+const APP = FROSTIT ? "Frost.It" : "LibreTY";
 if (FROSTIT && !sessionStorage.getItem("fz_frostit")) { localStorage.setItem("fz_mode", "auto"); sessionStorage.setItem("fz_frostit", "1"); }
 if (FROSTIT) {
   document.title = "Frost.It";
   document.body.classList.add("frostit");
   for (const el of document.querySelectorAll(".logo")) el.innerHTML = "Frost<b>.It</b>";
+  document.querySelector('meta[name="apple-mobile-web-app-title"]')?.setAttribute("content", "Frost.It");
   document.getElementById("libre-link")?.removeAttribute("hidden");
 }
 // FrostWAIV picks first: everyone starts on it once, then their own choice sticks.
@@ -250,8 +253,10 @@ function authView() {
   tabNew.onclick = () => show("new");
   $("view").replaceChildren(
     h("section", { className: "hero" },
-      h("h1", {}, "Five AIs. ", h("span", {}, "One frozen chat.")),
-      h("p", { className: "muted" }, "Finux puts GPT, Claude, Grok, Gemini and Muse in one workspace. You sign in with an fOTR sound key: a small audio file that holds your identity, locked with your passphrase. There's no password on our server to steal, because the server only ever sees your public key."),
+      FROSTIT ? h("h1", {}, "Frost.It. ", h("span", {}, "Your AI companion.")) : h("h1", {}, "Five AIs. ", h("span", {}, "One frozen chat.")),
+      h("p", { className: "muted" }, FROSTIT
+        ? "Ask Frost.it anything, by typing or talking. It picks the best AI for each question, from Gemini, Claude, GPT, Grok and Muse. Same account as LibreTY. You sign in"
+        : "LibreTY puts GPT, Claude, Grok, Gemini and Muse in one workspace. You sign in with an fOTR sound key: a small audio file that holds your identity, locked with your passphrase. There's no password on our server to steal, because the server only ever sees your public key."),
       h("div", { className: "card" }, h("div", { className: "tabs-auth", role: "tablist" }, tabIn, tabNew), pane),
       h("a", { className: "local-link", href: "/local" }, "Run Frost.it locally or connect Signal ↗"),
       h("p", { className: "small muted" }, "fOTR sound keys use your browser's built-in encryption (ECDSA P-256, AES-256-GCM, PBKDF2). The design hasn't had an independent security audit yet."),
@@ -366,7 +371,7 @@ function pendingView() {
   out.onclick = signOut;
   $("view").replaceChildren(h("section", { className: "hero" }, h("div", { className: "card" },
     h("h2", {}, "You're on the list"),
-    h("p", {}, "Finux is invite-only for now. The owner can approve your request, or you can use an invite code."),
+    h("p", {}, `${APP} is invite-only for now. The owner can approve your request, or you can use an invite code.`),
     h("p", { className: "small muted" }, "Your account ID: ", h("span", { className: "mono" }, me!.user.id), " ", copyBtn(me!.user.id)),
     h("div", { className: "row" }, inv, redeem), h("p", {}, out))));
 }
@@ -962,7 +967,7 @@ function speak(label: string, text: string): Promise<void> {
 function voiceConference() {
   const SR: any = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
   if (!SR || !("speechSynthesis" in window)) {
-    return modal(h("h2", {}, "Live voice conference"), h("p", {}, "This browser can't do live speech yet. Open Finux in Chrome or Edge (Android, Windows, Mac) or Safari on a recent iPhone."));
+    return modal(h("h2", {}, "Live voice conference"), h("p", {}, `This browser can't do live speech yet. Open ${APP} in Chrome or Edge (Android, Windows, Mac) or Safari on a recent iPhone.`));
   }
   let live = true;
   let rec: any = null;
@@ -1245,7 +1250,7 @@ function settingsModal() {
     : null;
   const conn = h("div", { id: "connectors" }, h("p", { className: "small muted" }, "Loading connectors…"));
   modal(h("h2", {}, "Connect your AIs"),
-    h("p", { className: "small muted" }, "You only need one key to start. Each AI bills you directly, never Finux. Keys are checked with the AI, then locked on the server (AES-256-GCM) and never shown again."),
+    h("p", { className: "small muted" }, `You only need one key to start. Each AI bills you directly, never ${APP}. Keys are checked with the AI, then locked on the server (AES-256-GCM) and never shown again.`),
     h("div", { className: "prov", style: "--c:var(--cyan);margin-bottom:14px" }, h("header", {}, "Quick connect"), quick, hint, h("div", { style: "margin-top:8px" }, quickSave)),
     ...(wallet ? [wallet] : []), ...rows, conn);
   renderConnectors(conn);
@@ -1294,10 +1299,10 @@ function planModal() {
     const share = h("button", { className: "primary" }, "Share the Pro link");
     const link = `${location.origin}/pro`;
     share.onclick = async () => {
-      try { if (navigator.share) await navigator.share({ title: "Finux Pro", text: "Five AIs in one chat. Get Finux Pro:", url: link }); else { await copyText(link); toast("Pro link copied."); } } catch { /* share sheet closed */ }
+      try { if (navigator.share) await navigator.share({ title: `${APP} Pro`, text: `Five AIs in one chat. Get ${APP} Pro:`, url: link }); else { await copyText(link); toast("Pro link copied."); } } catch { /* share sheet closed */ }
     };
     action.append(h("p", {}, "You're the owner, so you have no limits and are never charged."), share,
-      h("p", { className: "small muted" }, `${link} opens Finux and takes people to Pro after they sign in, so their payment is linked to their account.`));
+      h("p", { className: "small muted" }, `${link} opens ${APP} and takes people to Pro after they sign in, so their payment is linked to their account.`));
   }
   else if (me!.plan.id !== "free" || (me!.subscription?.provider === "stripe" && me!.subscription.status !== "canceled")) {
     const sub = me!.subscription;
@@ -1393,7 +1398,7 @@ async function invitesModal(roomId?: string, roomName?: string) {
   };
   const list = h("div", { className: "invite-list" }, h("p", { className: "muted" }, "Loading…"));
   modal(h("h2", {}, roomName ? `Invites to ${roomName}` : "Invites"),
-    h("p", { className: "small muted" }, roomName ? "People who join with a link get into this team room." : "People who join with a link get access to LibreTY."),
+    h("p", { className: "small muted" }, roomName ? "People who join with a link get into this team room." : `People who join with a link get access to ${APP}.`),
     h("div", { className: "row" }, uses, make), h("h3", {}, "Your invite links"), list);
   try {
     const { invites } = await api<{ invites: { id: string; roomId: string | null; roomName: string | null; expires: number; revoked: boolean; maxUses: number; uses: number; joined: string }[] }>("/api/invites");
@@ -1453,7 +1458,7 @@ function portalView() {
   const keyRow = PROVIDERS.map((p) => h("span", { className: "chip" }, h("span", { className: "nm" }, p.label), m.keys.includes(p.id) ? h("span", { className: "ok" }, "✓") : h("span", { className: "muted" }, "–")));
   $("view").replaceChildren(h("section", { className: "portal" },
     h("h1", {}, `Hi, ${m.user.name}`),
-    h("p", { className: "muted" }, "Your Finux account in one place."),
+    h("p", { className: "muted" }, `Your ${APP} account in one place.`),
     h("div", { className: "portal-grid" },
       h("div", { className: "card" },
         h("h3", {}, "Account"),
@@ -1478,7 +1483,7 @@ function portalView() {
       ),
     ),
     h("div", { className: "row portal-actions" },
-      h("a", { className: "badge", href: chatHref() }, "Open Finux chat →"),
+      h("a", { className: "badge", href: chatHref() }, `Open ${APP} chat →`),
       btn("Team rooms", roomsModal),
       m.owner ? btn("People and invites", adminModal) : null,
       m.owner ? h("a", { className: "badge", href: "/admin" }, "Update code →") : null,
@@ -1706,9 +1711,9 @@ async function connectModal() {
     catch (e: any) { toast(e.message, true); allow.disabled = false; }
   };
   deny.onclick = () => ($("modal") as HTMLDialogElement).close();
-  modal(h("h2", {}, `Connect ${info.app} to Finux?`),
-    h("p", {}, `${info.app} (${info.host}) will be able to ask your AIs in Finux and read your recent answers, as you.`),
-    h("p", { className: "small muted" }, "It uses your own API keys, and answers are saved in your Finux history. It never sees your keys or your sound key. To disconnect, remove Finux in that app's settings."),
+  modal(h("h2", {}, `Connect ${info.app} to ${APP}?`),
+    h("p", {}, `${info.app} (${info.host}) will be able to ask your AIs in ${APP} and read your recent answers, as you.`),
+    h("p", { className: "small muted" }, `It uses your own API keys, and answers are saved in your ${APP} history. It never sees your keys or your sound key. To disconnect, remove ${APP} in that app's settings.`),
     h("div", { className: "row", style: "margin-top:14px" }, allow, deny));
 }
 
@@ -1795,7 +1800,7 @@ addEventListener("beforeinstallprompt", (e: Event) => {
   installPrompt = e;
   $("btn-install").hidden = false;
 });
-addEventListener("appinstalled", () => { installPrompt = null; $("btn-install").hidden = true; toast("LibreTY is installed. Open it from your home screen."); });
+addEventListener("appinstalled", () => { installPrompt = null; $("btn-install").hidden = true; toast(`${APP} is installed. Open it from your home screen.`); });
 $("btn-install").onclick = async () => {
   if (!installPrompt) return;
   installPrompt.prompt();
