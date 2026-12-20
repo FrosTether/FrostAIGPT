@@ -49,6 +49,11 @@ const SESSION_DAYS = 30;
 const CHALLENGE_MS = 120_000;
 const MAX_PENDING = 200;
 const MAX_PROMPT = 20_000;
+const RUNNER_ROLES = [
+  "Plan. Work out what the question needs and write a short numbered plan for GPT to carry out. Don't do the work yourself.",
+  "Run. Carry out Claude's plan in full and hand back the finished work.",
+  "Check. Compare GPT's work with your plan and the question, fix anything wrong or missing, then give the complete final answer.",
+];
 const MAX_ROLE = 200; // characters in one pass-off step's job description
 
 const HISTORY_POSTS = 60;
@@ -332,7 +337,9 @@ function parseAttachments(v: unknown): { ok: true; files: { name: string; mime: 
 
 async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: Deps, now: number): Promise<Response> {
   const b = await body<{ room: string; prompt: string; requestId: string; providers: (ProviderPick & { role?: string })[]; crossReview: boolean; retry: boolean; attachments: InAtt[]; mode?: string; admins?: unknown; governor?: unknown; intent?: string }>(req, MAX_ASK_BODY);
-  const chain = b.mode === "chain";
+  // Runner: Claude plans, ChatGPT does the work, Claude checks it and gives the final answer.
+  const runner = b.mode === "runner";
+  const chain = b.mode === "chain" || runner;
   const room = normRoom(b.room);
   const prompt = typeof b.prompt === "string" ? b.prompt.trim() : "";
   const requestId = str(b.requestId, 40);
@@ -348,6 +355,9 @@ async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: D
     if (picks.some((x) => x.id === p.id)) return err(400, "Pick each provider once.");
     picks.push({ id: p.id as ProviderId, model: p.model });
     roles.push(typeof p.role === "string" ? p.role.replace(/\s+/g, " ").trim().slice(0, MAX_ROLE) : "");
+  }
+  if (runner && !(picks.length === 2 && picks.some((p) => p.id === "anthropic") && picks.some((p) => p.id === "openai"))) {
+    return err(400, "Runner mode needs Claude and ChatGPT, each with a model picked.");
   }
 
   // roomAccess
@@ -384,13 +394,22 @@ async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: D
     files: atts.some(a => a.request_id === requestId), pressure: recent / plan.asksPerHour,
   });
   const output = stats.output;
-  const askedNames = picks.map((p) => ADAPTERS[p.id].label).join(chain ? " → " : ", ");
-  const system = chain
+  const askedNames = runner ? "Claude → GPT → Claude" : picks.map((p) => ADAPTERS[p.id].label).join(chain ? " → " : ", ");
+  const system = runner
+    ? `${SYSTEM_PROMPT} This is a FrostAIGPT runner: Claude plans, GPT carries out the plan, then Claude checks the work and gives the final answer.`
+    : chain
     ? `${SYSTEM_PROMPT} This is a FrostAIGPT pass-off chain: ${askedNames}. Each model builds on the work before it and hands a better version to the next.`
     : `${SYSTEM_PROMPT} This question was sent to: ${askedNames}.`;
   const promptChars = history.reduce((n, t) => n + t.text.length + (t.images?.length ?? 0) * 1500 * 3, system.length);
 
   const sys = b.intent === "build" ? `${system} ${BUILD_PROMPT}` : system;
+  if (runner) {
+    const claude = picks.find((p) => p.id === "anthropic")!, gpt = picks.find((p) => p.id === "openai")!;
+    const out = await runChain({ db, env, plan, user, room, requestId, picks: [claude, gpt, claude], roles: RUNNER_ROLES, output, history, system: sys, deps, now, retry: !!b.retry,
+      steps: [{ requestId, kind: "pass" }, { requestId, kind: "pass" }, { requestId: `${requestId}:review`, kind: "review" }] });
+    // Claude's check is the final word, shown and read out like an admin review.
+    return json(200, { requestId, governor: stats, results: out.slice(0, 2), reviews: out.slice(2) });
+  }
   if (chain) return json(200, { requestId, governor: stats, results: await runChain({ db, env, plan, user, room, requestId, picks, roles, output, history, system: sys, deps, now, retry: !!b.retry }), reviews: [] });
 
   const settled = await Promise.allSettled(picks.map((pick) =>
@@ -435,6 +454,8 @@ async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: D
 async function runChain(a: {
   db: D1Like; env: Env; plan: Plan; user: User; room: string; requestId: string; picks: ProviderPick[]; roles: string[];
   output: number; history: Turn[]; system: string; deps: Deps; now: number; retry: boolean;
+  /** Per-step ledger key and post kind, so one model can take two steps (Runner). */
+  steps?: { requestId: string; kind: "pass" | "review" }[];
 }): Promise<ProviderOutcome[]> {
   const results: ProviderOutcome[] = [];
   const handed: Turn[] = [];
@@ -452,7 +473,7 @@ async function runChain(a: {
     const promptChars = history.reduce((s, t) => s + t.text.length + (t.images?.length ?? 0) * 1500 * 3, a.system.length);
     let out: ProviderOutcome;
     try {
-      out = await runProvider({ db: a.db, env: a.env, plan: a.plan, user: a.user, room: a.room, requestId: a.requestId, kind: "pass", pick, output: a.output, history, promptChars, deps: a.deps, now: a.now + i, retryFailed: a.retry, system: a.system });
+      out = await runProvider({ db: a.db, env: a.env, plan: a.plan, user: a.user, room: a.room, requestId: a.steps?.[i]?.requestId ?? a.requestId, kind: a.steps?.[i]?.kind ?? "pass", pick, output: a.output, history, promptChars, deps: a.deps, now: a.now + i, retryFailed: a.retry, system: a.system });
     } catch {
       out = { provider: pick.id, model: pick.model, ok: false, code: "internal", message: "Something went wrong with this model." };
     }
