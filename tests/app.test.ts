@@ -847,3 +847,26 @@ test("FrostWAIV: the owner's lesson pack answers as a sixth AI, free, alongside 
   const chain = await alice.req("/api/ask", { body: { room: "private", prompt: "what is finux", requestId: uuid(), providers: [{ id: "openai", model: "m1" }], waiv: true, mode: "chain" } });
   assert.ok(!chain.json.results.some((x: any) => x.provider === "frostwaiv"));
 });
+
+test("side by side: one AI can answer with two or three of its models, each named and paid once", async () => {
+  const s = await setup();
+  const id = uuid();
+  const body = { room: "private", prompt: "compare", requestId: id, mode: "team", providers: [{ id: "openai", model: "m1" }, { id: "openai", model: "m2" }, { id: "anthropic", model: "m1" }] };
+  const r = await s.ob.req("/api/ask", { body });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.json.results.map((x: any) => [x.provider, x.model, x.ok, x.label ?? null]), [["openai", "m1", true, "GPT · m1"], ["openai", "m2", true, "GPT · m2"], ["anthropic", "m1", true, null]]);
+  const posts = (await s.ob.req("/api/posts?room=private")).json.posts.filter((p: any) => p.request_id === id && p.kind === "answer");
+  assert.deepEqual(posts.map((p: any) => p.author).sort(), ["Claude", "GPT · m1", "GPT · m2"]);
+  // Asking again doesn't call or charge again.
+  const calls = s.calls.length;
+  const again = await s.ob.req("/api/ask", { body });
+  assert.equal(s.calls.length, calls);
+  assert.ok(again.json.results.every((x: any) => x.repeated));
+  // Same model twice, four from one AI, or one AI twice in a chain are refused.
+  const ask = (providers: any[], mode = "team") => s.ob.req("/api/ask", { body: { room: "private", prompt: "x", requestId: uuid(), mode, providers } });
+  assert.equal((await ask([{ id: "openai", model: "m1" }, { id: "openai", model: "m1" }])).status, 400);
+  assert.equal((await ask(["m1", "m2", "m3", "m4"].map((model) => ({ id: "openai", model })))).status, 400);
+  assert.equal((await ask([{ id: "openai", model: "m1" }, { id: "openai", model: "m2" }], "chain")).status, 400);
+  // It's still one question toward the hourly limit.
+  assert.equal((await s.ob.req("/api/me")).json.usage.asksLastHour, 1);
+});

@@ -366,3 +366,5 @@ body.amber{--ice:#ffc871;--ice2:#ffc871;background:radial-gradient(ellipse at to
 .atts .thumb.gen{width:100%;max-width:520px;height:auto}
 .atts .thumb.gen img{width:100%;height:auto;max-height:none;object-fit:contain;border-radius:12px}
 .pro-tag{font-size:11px;font-weight:700;letter-spacing:.04em;padding:2px 6px;border-radius:6px;background:var(--ice,#7fd1ff);color:#0e0f13;vertical-align:middle}
+
+.more-models .row{gap:6px;margin-top:6px}.more-models select{flex:1}

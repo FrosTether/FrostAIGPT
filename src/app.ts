@@ -144,7 +144,7 @@ async function loadPlan(db: D1Like, env: Env, userId: string, now: number): Prom
 
 async function asksLastHour(db: D1Like, userId: string, now: number): Promise<number> {
   const r = await db.prepare(
-    `SELECT COUNT(DISTINCT replace(request_id, ':review', '')) AS n FROM usage_ledger WHERE user_id=? AND created>=?`,
+    `SELECT COUNT(DISTINCT substr(request_id, 1, 36)) AS n FROM usage_ledger WHERE user_id=? AND created>=?`,
   ).bind(userId, now - 3_600_000).first<{ n: number }>();
   return r?.n ?? 0;
 }
@@ -211,6 +211,16 @@ async function roomPosts(db: D1Like, userId: string, room: string, plan: Plan, n
 }
 
 // ---------- the ask pipeline ----------
+const MAX_MODELS_PER_AI = 3;
+/** When an AI answers with more than one of its models, each answer is named by its model and
+ * the second and third get their own ledger rows (the first keeps the plain request ID). */
+function modelSlot(picks: ProviderPick[], i: number, requestId: string): { label?: string; ledgerId?: string } {
+  const p = picks[i];
+  const same = picks.filter((x) => x.id === p.id);
+  if (same.length < 2) return {};
+  const n = picks.slice(0, i).filter((x) => x.id === p.id).length;
+  return { label: `${ADAPTERS[p.id].label} · ${p.model}`.slice(0, 80), ...(n ? { ledgerId: `${requestId}:m${n + 1}` } : {}) };
+}
 interface ProviderPick { id: ProviderId; model: string }
 /** FrostWAIV is Jacob's own model: it answers from the owner's lesson pack, free and keyless. */
 const WAIV = { id: "frostwaiv", label: "FrostWAIV" } as const;
@@ -238,16 +248,20 @@ async function runWaiv(db: D1Like, user: User, room: string, requestId: string, 
 }
 
 type ProviderOutcome =
-  | { provider: ProviderId; model: string; ok: true; postId: number; text: string; sponsored: boolean; costCents: number; repeated?: boolean }
-  | { provider: ProviderId; model: string; ok: false; code: string; message: string };
+  | { provider: ProviderId; model: string; label?: string; ok: true; postId: number; text: string; sponsored: boolean; costCents: number; repeated?: boolean }
+  | { provider: ProviderId; model: string; label?: string; ok: false; code: string; message: string };
 
 async function runProvider(args: {
   db: D1Like; env: Env; plan: Plan; user: User; room: string; requestId: string; kind: "answer" | "review" | "pass";
   pick: ProviderPick; output: number; history: Turn[]; promptChars: number; deps: Deps; now: number; retryFailed?: boolean; system?: string;
+  /** When one AI answers with two or more of its models: the post's name, and its own ledger row. */
+  label?: string; ledgerId?: string;
 }): Promise<ProviderOutcome> {
-  const { db, env, plan, user, room, requestId, kind, pick, deps, now } = args;
-  const base = { provider: pick.id, model: pick.model };
-  const label = ADAPTERS[pick.id].label;
+  const { db, env, plan, user, room, kind, pick, deps, now } = args;
+  const requestId = args.ledgerId ?? args.requestId;
+  const postRequestId = args.requestId;
+  const label = args.label ?? ADAPTERS[pick.id].label;
+  const base = { provider: pick.id, model: pick.model, ...(args.label ? { label } : {}) };
   // open → chooseKey
   const own = await userKey(db, env, user.id, pick.id);
   const choice = await chooseKey({
@@ -299,9 +313,9 @@ async function runProvider(args: {
     const text = r.text.replace(LABEL_PREFIX, "").trim() || "(empty answer)";
     await db.prepare(
       `INSERT OR IGNORE INTO posts (owner, repo, room, author, body, sent, request_id, kind, provider, model) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).bind(user.id, room, label, text, now, requestId, kind, pick.id, r.model).run();
+    ).bind(user.id, room, label, text, now, postRequestId, kind, pick.id, r.model).run();
     const saved = await db.prepare(`SELECT id FROM posts WHERE owner=? AND room=? AND request_id=? AND kind=? AND author=?`)
-      .bind(user.id, room, requestId, kind, label).first<{ id: number }>();
+      .bind(user.id, room, postRequestId, kind, label).first<{ id: number }>();
     const price = priceOf(env as Record<string, string | undefined>, pick.id, pick.model);
     const cost = choice.sponsored && price
       ? costCents(price, r.inputTokens ?? Math.ceil(args.promptChars / 3), r.outputTokens ?? args.output)
@@ -444,7 +458,11 @@ async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: D
   const roles: string[] = [];
   for (const p of Array.isArray(b.providers) ? b.providers : []) {
     if (!p || !PROVIDERS.includes(p.id as ProviderId) || typeof p.model !== "string" || !MODEL_RE.test(p.model)) return err(400, "Unknown model.");
-    if (picks.some((x) => x.id === p.id)) return err(400, "Pick each provider once.");
+    // Side by side can use up to three models from one AI; a chain takes each AI once.
+    const same = picks.filter((x) => x.id === p.id);
+    if (same.length && (chain || same.length >= MAX_MODELS_PER_AI || same.some((x) => x.model === p.model))) {
+      return err(400, chain ? "Pick each provider once." : `Pick up to ${MAX_MODELS_PER_AI} different models from each AI.`);
+    }
     picks.push({ id: p.id as ProviderId, model: p.model });
     roles.push(typeof p.role === "string" ? p.role.replace(/\s+/g, " ").trim().slice(0, MAX_ROLE) : "");
   }
@@ -509,8 +527,8 @@ async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: D
   if (chain) return json(200, { requestId, governor: stats, results: await runChain({ db, env, plan, user, room, requestId, picks, roles, output, history, system: sys, deps, now, retry: !!b.retry }), reviews: [] });
 
   const waivP = waiv ? runWaiv(db, user, room, requestId, prompt, b.mode === "team" || !picks.length, now).catch(() => null) : Promise.resolve(null);
-  const settled = await Promise.allSettled(picks.map((pick) =>
-    runProvider({ db, env, plan, user, room, requestId, kind: "answer", pick, output, history, promptChars, deps, now, retryFailed: !!b.retry, system: sys })));
+  const settled = await Promise.allSettled(picks.map((pick, i) =>
+    runProvider({ db, env, plan, user, room, requestId, kind: "answer", pick, output, history, promptChars, deps, now, retryFailed: !!b.retry, system: sys, ...modelSlot(picks, i, requestId) })));
   const results: ProviderOutcome[] = settled.map((s, i) =>
     s.status === "fulfilled" ? s.value : { provider: picks[i].id, model: picks[i].model, ok: false, code: "internal", message: "Something went wrong with this model." });
 
@@ -523,7 +541,8 @@ async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: D
     // The person picks the admins (any of the five); Claude and GPT if they didn't say.
     const picked = Array.isArray(b.admins) ? PROVIDERS.filter((id) => (b.admins as unknown[]).includes(id)) : ADMIN_PROVIDERS;
     const admins = answered.filter((a) => picked.includes(a.provider));
-    const reviewers = admins.length ? admins : answered;
+    // One review per AI, from its first model that answered.
+    const reviewers = (admins.length ? admins : answered).filter((a, i, all) => all.findIndex((x) => x.provider === a.provider) === i);
     const reviewPrompt = admins.length
       ? "You are an admin of this AI team. Read the team's answers above to the latest question, point out mistakes, risks and anything missing, then give the team's final answer briefly."
       : "Review the other models' answers above to the latest question. Point out mistakes, risks and anything missing, then give your corrected final answer briefly.";

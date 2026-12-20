@@ -23,7 +23,7 @@ let adminIds: ProviderId[] = (() => {
   try { const v = JSON.parse(localStorage.getItem("fz_admins") ?? "null"); if (Array.isArray(v)) return v.filter((id) => PROVIDERS.some((p) => p.id === id)); } catch {}
   return ["anthropic", "openai"];
 })();
-const isAdminLabel = (label: string) => PROVIDERS.some((p) => p.label === label && adminIds.includes(p.id));
+const isAdminLabel = (label: string) => PROVIDERS.some((p) => p.label === label.split(" · ")[0] && adminIds.includes(p.id));
 const adminNames = () => PROVIDERS.filter((p) => adminIds.includes(p.id)).map((p) => p.label).join(" and ") || "every model";
 function adminTag(p: { id: ProviderId }) {
   const on = adminIds.includes(p.id);
@@ -523,8 +523,15 @@ function waivPanel(): HTMLElement {
   return h("div", { className: "prov", style: "--c:var(--waiv)" }, head, note);
 }
 
+// Side by side can ask up to three models from one AI. The first is its main pick; these are the rest.
+const MORE_MODELS = 2;
+const moreModels: Partial<Record<ProviderId, string[]>> = (() => { try { return JSON.parse(localStorage.getItem("fz_more") ?? "{}") ?? {}; } catch { return {}; } })();
+const saveMore = () => localStorage.setItem("fz_more", JSON.stringify(moreModels));
+const extraModels = (id: ProviderId) => [...new Set((moreModels[id] ?? []).filter((m) => m && m !== modelChoice[id]))].slice(0, MORE_MODELS);
+
 function providerPanel(p: (typeof PROVIDERS)[number]): HTMLElement {
   const hasKey = me!.keys.includes(p.id) || me!.serverKeys.includes(p.id);
+  const extras = h("div", { className: "more-models" });
   const box = h("input", { type: "checkbox", checked: !!enabled[p.id] });
   const sel = h("select", { "aria-label": `${p.label} model` });
   const note = h("div", { className: "note" });
@@ -536,6 +543,24 @@ function providerPanel(p: (typeof PROVIDERS)[number]): HTMLElement {
     sel.replaceChildren(...models.map((m) => h("option", { value: m }, m === best ? `${m} (recommended)` : m)));
     if (modelChoice[p.id] && models.includes(modelChoice[p.id]!)) sel.value = modelChoice[p.id]!;
     else if (best) { sel.value = best; modelChoice[p.id] = best; localStorage.setItem("fz_models", JSON.stringify(modelChoice)); }
+    // Side by side: add a second or third model from this AI. Each answers in its own tab.
+    const drawExtras = () => {
+      if (askMode !== "team") return extras.replaceChildren();
+      const list = (moreModels[p.id] = extraModels(p.id).filter((m) => models.includes(m)));
+      const rows = list.map((m, i) => {
+        const pick = h("select", { "aria-label": `${p.label} model ${i + 2}` }, ...models.map((x) => h("option", { value: x, selected: x === m }, x)));
+        pick.onchange = () => { list[i] = pick.value; saveMore(); drawExtras(); $("model-names").textContent = modelSummary(); };
+        const del = h("button", { type: "button", className: "tiny", "aria-label": `Remove ${m}` }, "✕");
+        del.onclick = () => { list.splice(i, 1); saveMore(); drawExtras(); $("model-names").textContent = modelSummary(); };
+        return h("div", { className: "row" }, pick, del);
+      });
+      const unused = models.filter((m) => m !== modelChoice[p.id] && !list.includes(m));
+      const add = h("button", { type: "button", className: "quiet small" }, "+ Add another model");
+      add.onclick = () => { list.push(best && unused.includes(best) ? best : unused[0]); saveMore(); drawExtras(); $("model-names").textContent = modelSummary(); };
+      extras.replaceChildren(...rows, ...(list.length < MORE_MODELS && unused.length ? [add] : []));
+    };
+    sel.addEventListener("change", drawExtras);
+    drawExtras();
   };
   const head = h("header", {}, h("label", {}, box, h("span", { className: "swatch" }), p.label, adminTag(p)), hasKey ? h("small", { className: "ok" }, "key ✓") : null);
   if (!hasKey) {
@@ -550,7 +575,7 @@ function providerPanel(p: (typeof PROVIDERS)[number]): HTMLElement {
       fill(modelCache[p.id]!);
     }).catch((e) => { sel.replaceChildren(h("option", {}, "Couldn't load")); note.textContent = e.message; });
   }
-  return h("div", { className: "prov", style: `--c:${p.color}` }, head, sel, note);
+  return h("div", { className: "prov", style: `--c:${p.color}` }, head, sel, extras, note);
 }
 
 let crossReview = false;
@@ -827,7 +852,7 @@ function modelSummary(): string {
   if (askMode === "auto") return "FrostWAIV picks";
   if (askMode === "runner") return "Claude → GPT → Claude";
   if (askMode === "chain") return chainSteps.map((s) => PROVIDERS.find((p) => p.id === s.id)!.label).join(" → ") || "build a chain";
-  const on = [...PROVIDERS.filter((p) => enabled[p.id]).map((p) => p.label), ...(waivActive() ? ["FrostWAIV"] : [])];
+  const on = [...PROVIDERS.filter((p) => enabled[p.id]).map((p) => p.label + (askMode === "team" && extraModels(p.id).length ? ` ×${extraModels(p.id).length + 1}` : "")), ...(waivActive() ? ["FrostWAIV"] : [])];
   return on.length ? on.join(" · ") : "pick models";
 }
 
@@ -902,7 +927,10 @@ function workspace() {
         ? (["anthropic", "openai"] as const).map((id) => ({ id, model: (modelChoice[id] ?? "").trim() }))
       : askMode === "solo"
         ? [{ id: soloId, model: (modelChoice[soloId] ?? "").trim() }]
-        : PROVIDERS.filter((p) => enabled[p.id]).map((p) => ({ id: p.id, model: (modelChoice[p.id] ?? "").trim() }));
+        : PROVIDERS.filter((p) => enabled[p.id]).flatMap((p) => [
+            { id: p.id, model: (modelChoice[p.id] ?? "").trim() },
+            ...(askMode === "team" ? extraModels(p.id).map((model) => ({ id: p.id, model })) : []),
+          ]);
     if (askMode === "auto") {
       const w = await waivPick(text);
       if (!w) { modelSheet(); return toast("Connect an AI first, then FrostWAIV can pick one for each question.", true); }
@@ -1150,7 +1178,7 @@ async function runAsk(a: NonNullable<typeof lastAsk>, btn: HTMLButtonElement | n
     if (r) {
       if (r.governor?.omitted) toast(`API governor · ${r.governor.omitted} earlier messages omitted. Choose Full to include more history.`);
       await loadFeed(r.results.filter((x) => !x.ok), a);
-      emitAnswered(a, [...r.results, ...r.reviews].filter((x) => x.ok).map((x) => ({ label: x.provider === "frostwaiv" ? "FrostWAIV" : PROVIDERS.find((p) => p.id === x.provider)?.label ?? x.provider, text: x.text, review: r.reviews.includes(x), final: a.mode === "chain" && x === r.results[r.results.length - 1] })));
+      emitAnswered(a, [...r.results, ...r.reviews].filter((x) => x.ok).map((x) => ({ label: x.label ?? (x.provider === "frostwaiv" ? "FrostWAIV" : PROVIDERS.find((p) => p.id === x.provider)?.label ?? x.provider), text: x.text, review: r.reviews.includes(x), final: a.mode === "chain" && x === r.results[r.results.length - 1] })));
     } else {
       if (room === askRoom) await loadFeed([], a);
       try {
@@ -1229,7 +1257,7 @@ async function loadFeed(failures: any[] = [], ask: typeof lastAsk = null) {
       const verdict = a.kind === "review" && isAdminLabel(a.author);
       const step = a.kind === "pass" ? passes.indexOf(a) + 1 : 0;
       const label = step ? `${step}. ${a.author}${step === passes.length ? " ✓" : ""}` : a.kind === "review" ? (verdict ? `♊\uFE0E ${a.author} verdict` : `${a.author} review`) : a.author;
-      const color = LABEL_COLOR[a.author] ?? "var(--ice)";
+      const color = LABEL_COLOR[a.author] ?? LABEL_COLOR[a.author.split(" · ")[0]] ?? "var(--ice)";
       labels.push({ label, color });
       const copy = h("button", { type: "button" }, "Copy");
       copy.onclick = () => copyText(a.body);
@@ -1241,8 +1269,8 @@ async function loadFeed(failures: any[] = [], ask: typeof lastAsk = null) {
       const pr = PROVIDERS.find((p) => p.id === f.provider);
       const retry = h("button", { className: "danger tiny", style: "margin-top:6px" }, "Retry");
       retry.onclick = () => runAsk(ask!.mode === "chain" || ask!.mode === "runner" ? ask! : { ...ask!, providers: ask!.providers.filter((p) => p.id === f.provider), crossReview: false }, retry, () => {}, true);
-      labels.push({ label: `${pr?.label ?? f.provider} ⚠`, color: "var(--red)" });
-      items.push(h("div", { className: "answer fail" }, h("div", { className: "who" }, `${pr?.label ?? f.provider} couldn't answer`), h("div", { className: "txt" }, h("p", {}, ...inline(f.message))), retry));
+      labels.push({ label: `${f.label ?? pr?.label ?? f.provider} ⚠`, color: "var(--red)" });
+      items.push(h("div", { className: "answer fail" }, h("div", { className: "who" }, `${f.label ?? pr?.label ?? f.provider} couldn't answer`), h("div", { className: "txt" }, h("p", {}, ...inline(f.message))), retry));
     }
     const files = g.q ? attachments.filter((f) => f.request_id === g.q.request_id && f.owner === g.q.owner) : [];
     return h("div", { style: "display:flex;flex-direction:column;gap:10px" },
