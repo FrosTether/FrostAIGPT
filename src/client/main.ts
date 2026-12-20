@@ -1240,6 +1240,14 @@ async function boot() {
   room = newChatId();
   workspace();
   connectModal();
+  // Opened from Android's share sheet: put the shared text and link in the message box.
+  const q = new URLSearchParams(location.search);
+  const shared = [q.get("share_title"), q.get("share_text"), q.get("share_url")].filter((v, i, a) => v && a.indexOf(v) === i).join("\n");
+  if (shared) {
+    history.replaceState(null, "", "/");
+    const box = $<HTMLTextAreaElement>("prompt");
+    if (box) { box.value = shared.slice(0, 20000); box.focus(); box.dispatchEvent(new Event("input")); }
+  }
   if (new URLSearchParams(location.search).get("upgrade")) { history.replaceState(null, "", "/"); if (!me.owner && me.plan.id !== "pro") planModal(); }
   const billing = new URLSearchParams(location.search).get("billing");
   if (billing === "success") {
