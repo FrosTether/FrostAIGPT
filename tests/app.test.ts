@@ -707,3 +707,16 @@ test("Runner needs exactly Claude and GPT", async () => {
   assert.equal(r.status, 400);
   assert.match(r.json.error, /Runner mode needs Claude and ChatGPT/);
 });
+
+test("AI cost page API: this month's answers per AI, signed-in only", async () => {
+  const s = await setup({ MODEL_PRICES: JSON.stringify({ "openai:m1": [100, 400] }) });
+  await s.ob.req("/api/ask", { body: { room: "private", prompt: "q", requestId: uuid(), mode: "team", providers: [{ id: "openai", model: "m1" }, { id: "anthropic", model: "m1" }] } });
+  const r = await s.ob.req("/api/usage");
+  assert.equal(r.status, 200);
+  assert.match(r.json.month, /^\d{4}-\d{2}$/);
+  const by = Object.fromEntries(r.json.lines.map((l: any) => [l.provider, l]));
+  assert.deepEqual([by.openai.calls, by.openai.inputTokens, by.openai.outputTokens], [1, 100, 50]);
+  assert.equal(by.anthropic.calls, 1);
+  assert.equal((await s.ob.req("/api/usage?month=2001-01")).json.lines.length, 0);
+  assert.equal((await new Browser(s.env, s.deps).req("/api/usage")).status, 401);
+});
