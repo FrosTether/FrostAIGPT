@@ -2,7 +2,8 @@
 // The owner (Jacob) is exempt from every plan limit. Everyone else is on
 // "free" unless an active paid subscription row says otherwise.
 
-export type PlanId = "free" | "pro" | "owner";
+export type PlanId = "free" | "light" | "pro" | "owner";
+export type PaidPlanId = "light" | "pro";
 export type ProviderId = "openai" | "anthropic" | "xai" | "gemini" | "meta";
 
 export interface Plan {
@@ -41,6 +42,21 @@ export const PLANS: Record<PlanId, Plan> = {
     asksPerHour: 30,
     historyDays: 30,
   },
+  // Light (Jacob, Dec 20): a cheaper step up from Free. Still bring-your-own-key.
+  light: {
+    id: "light",
+    label: "Light",
+    priceCents: 499,
+    sponsoredCentsPerMonth: 0,
+    maxProvidersPerAsk: 3,
+    crossReview: true,
+    maxOwnedTeamRooms: 1,
+    githubRead: true,
+    githubWrite: false,
+    deployments: false,
+    asksPerHour: 100,
+    historyDays: 90,
+  },
   pro: {
     id: "pro",
     label: "Pro",
@@ -73,7 +89,7 @@ export const PLANS: Record<PlanId, Plan> = {
 };
 
 export interface Subscription {
-  plan: PlanId;
+  plan: "free" | PaidPlanId;
   status: "active" | "trialing" | "past_due" | "canceled";
   currentPeriodEnd: number; // unix ms
 }
@@ -94,11 +110,11 @@ export function resolvePlan(
   if (ownerIds(env).has(userId)) return PLANS.owner;
   if (
     sub &&
-    sub.plan === "pro" &&
+    (sub.plan === "pro" || sub.plan === "light") &&
     (sub.status === "active" || sub.status === "trialing") &&
     sub.currentPeriodEnd > now
   ) {
-    return PLANS.pro;
+    return PLANS[sub.plan];
   }
   return PLANS.free;
 }

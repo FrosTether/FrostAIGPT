@@ -1,4 +1,4 @@
-// Qoin.me: the Frost.wav wallet home page, served by FrozenGPT at /qoinme.
+// Qoin.me: the Frost.wav wallet home page, served by Finux at /qoinme.
 // Facts come from FrosTether/frost-qore (docs/QOIN-ME.md, docs/FROSTQORE-SUITE.md).
 // The wallet itself stays on the person's device; this page never asks for it.
 
@@ -30,7 +30,7 @@ footer{color:var(--muted);font-size:14px;margin-top:26px}
 <main>
 <div class="top"><span>FINUX / QOIN.ME</span><a href="/">FROZENGPT ↗</a></div>
 <h1>Your <span>Frost.wav</span> wallet</h1>
-<p class="lead">Qoin.me is the FrostQoin wallet. It lives on your own phone or computer. FrozenGPT and Finux never hold your wallet, backup or password.</p>
+<p class="lead">Qoin.me is the FrostQoin wallet. It lives on your own phone or computer. Finux never hold your wallet, backup or password.</p>
 
 <section>
 <h2>1. Get the apps</h2>
@@ -56,5 +56,5 @@ footer{color:var(--muted);font-size:14px;margin-top:26px}
 <p><b>Test network today.</b> FrostQoin runs on test networks with zero value. No mainnet has launched, and no coins are being sold or given away yet.</p>
 </section>
 
-<footer>Keep your wallet private. Nobody from Finux, FrozenGPT or Frost.it will ever ask for your backup, password or private key.</footer>
+<footer>Keep your wallet private. Nobody from Finux or Frost.it will ever ask for your backup, password or private key.</footer>
 </main></html>`;

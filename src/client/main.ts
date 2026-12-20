@@ -1,4 +1,4 @@
-// Liberty browser app. All sound-key cryptography runs here, on the device.
+// Finux browser app. All sound-key cryptography runs here, on the device.
 import { createSoundKey, openSoundKey, challengeMessage, sign, b64, SoundKeyError, type Identity } from "../../lib/fotr.ts";
 import { isPortalHost } from "../../lib/portal.ts";
 
@@ -86,8 +86,8 @@ interface Me {
   plan: { id: string; label: string; maxProvidersPerAsk: number; crossReview: boolean; maxOwnedTeamRooms: number | null; asksPerHour: number | null; historyDays: number | null; sponsoredCentsPerMonth: number | null };
   subscription: { status: string; current_period_end: number; provider: string } | null;
   usage: { sponsoredSpentCents: number; sponsoredLimitCents: number | null; asksLastHour: number };
-  keys: string[]; serverKeys: string[]; processors: string[]; wallet?: string | null;
-  plans: { free: any; pro: any };
+  keys: string[]; serverKeys: string[]; processors: string[]; stripePlans?: ("light" | "pro")[]; wallet?: string | null;
+  plans: { free: any; light: any; pro: any };
 }
 let me: Me | null = null;
 let room = "private";
@@ -190,7 +190,7 @@ function authView() {
   $("view").replaceChildren(
     h("section", { className: "hero" },
       h("h1", {}, "Five AIs. ", h("span", {}, "One frozen chat.")),
-      h("p", { className: "muted" }, "Liberty puts GPT, Claude, Grok, Gemini and Muse in one workspace. You sign in with an fOTR sound key: a small audio file that holds your identity, locked with your passphrase. There's no password on our server to steal, because the server only ever sees your public key."),
+      h("p", { className: "muted" }, "Finux puts GPT, Claude, Grok, Gemini and Muse in one workspace. You sign in with an fOTR sound key: a small audio file that holds your identity, locked with your passphrase. There's no password on our server to steal, because the server only ever sees your public key."),
       h("div", { className: "card" }, h("div", { className: "tabs-auth", role: "tablist" }, tabIn, tabNew), pane),
       h("a", { className: "local-link", href: "/local" }, "Run Frost.it locally or connect Signal ↗"),
       h("p", { className: "small muted" }, "fOTR sound keys use your browser's built-in encryption (ECDSA P-256, AES-256-GCM, PBKDF2). The design hasn't had an independent security audit yet."),
@@ -304,7 +304,7 @@ function pendingView() {
   out.onclick = signOut;
   $("view").replaceChildren(h("section", { className: "hero" }, h("div", { className: "card" },
     h("h2", {}, "You're on the list"),
-    h("p", {}, "Liberty is invite-only for now. The owner can approve your request, or you can use an invite code."),
+    h("p", {}, "Finux is invite-only for now. The owner can approve your request, or you can use an invite code."),
     h("p", { className: "small muted" }, "Your account ID: ", h("span", { className: "mono" }, me!.user.id), " ", copyBtn(me!.user.id)),
     h("div", { className: "row" }, inv, redeem), h("p", {}, out))));
 }
@@ -371,7 +371,7 @@ function renderNav() {
   chrome(true);
   const plan = $("plan");
   plan.textContent = me.owner ? "Owner · no limits" : `${me.plan.label} plan · ${me.usage.asksLastHour}/${me.plan.asksPerHour} this hour`;
-  $("btn-upgrade").hidden = me.owner || me.plan.id === "pro";
+  $("btn-upgrade").hidden = me.owner || me.plan.id !== "free";
   $("btn-admin").hidden = !me.owner;
   $("model-names").textContent = modelSummary();
 }
@@ -798,7 +798,7 @@ function speak(label: string, text: string): Promise<void> {
 function voiceConference() {
   const SR: any = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
   if (!SR || !("speechSynthesis" in window)) {
-    return modal(h("h2", {}, "Live voice conference"), h("p", {}, "This browser can't do live speech yet. Open Liberty in Chrome or Edge (Android, Windows, Mac) or Safari on a recent iPhone."));
+    return modal(h("h2", {}, "Live voice conference"), h("p", {}, "This browser can't do live speech yet. Open Finux in Chrome or Edge (Android, Windows, Mac) or Safari on a recent iPhone."));
   }
   let live = true;
   let rec: any = null;
@@ -1047,7 +1047,7 @@ function settingsModal() {
     : null;
   const conn = h("div", { id: "connectors" }, h("p", { className: "small muted" }, "Loading connectors…"));
   modal(h("h2", {}, "Your API keys"),
-    h("p", { className: "small muted" }, "Bring your own keys: each AI bills you directly, never Liberty. Keys are tested with the provider, then encrypted on the server (AES-256-GCM) and never shown again or sent to your browser."),
+    h("p", { className: "small muted" }, "Bring your own keys: each AI bills you directly, never Finux. Keys are tested with the provider, then encrypted on the server (AES-256-GCM) and never shown again or sent to your browser."),
     ...(wallet ? [wallet] : []), ...rows, conn);
   renderConnectors(conn);
 }
@@ -1096,31 +1096,35 @@ async function renderConnectors(box: HTMLElement) {
 
 function planModal() {
   const p = me!.plans;
-  const row = (label: string, f: (x: any) => string) => h("tr", {}, h("td", {}, label), h("td", {}, f(p.free)), h("td", {}, f(p.pro)));
+  const row = (label: string, f: (x: any) => string) => h("tr", {}, h("td", {}, label), h("td", {}, f(p.free)), h("td", {}, f(p.light)), h("td", {}, f(p.pro)));
   const yes = (b: boolean) => (b ? "✓" : "–");
   const action = h("div", { style: "margin-top:16px" });
   if (me!.owner) {
     const share = h("button", { className: "primary" }, "Share the Pro link");
     const link = `${location.origin}/pro`;
     share.onclick = async () => {
-      try { if (navigator.share) await navigator.share({ title: "Liberty Pro", text: "Five AIs in one chat. Get Liberty Pro:", url: link }); else { await copyText(link); toast("Pro link copied."); } } catch { /* share sheet closed */ }
+      try { if (navigator.share) await navigator.share({ title: "Finux Pro", text: "Five AIs in one chat. Get Finux Pro:", url: link }); else { await copyText(link); toast("Pro link copied."); } } catch { /* share sheet closed */ }
     };
     action.append(h("p", {}, "You're the owner, so you have no limits and are never charged."), share,
-      h("p", { className: "small muted" }, `${link} opens Liberty and takes people to Pro after they sign in, so their payment is linked to their account.`));
+      h("p", { className: "small muted" }, `${link} opens Finux and takes people to Pro after they sign in, so their payment is linked to their account.`));
   }
-  else if (me!.plan.id === "pro" || (me!.subscription?.provider === "stripe" && me!.subscription.status !== "canceled")) {
+  else if (me!.plan.id !== "free" || (me!.subscription?.provider === "stripe" && me!.subscription.status !== "canceled")) {
     const sub = me!.subscription;
-    action.append(h("p", {}, me!.plan.id !== "pro" ? "Check the status of your existing Stripe subscription before making another payment." : `You're on Pro${sub ? ` until ${new Date(sub.current_period_end).toLocaleDateString()}` : ""}.`));
-    const manage = h("button", {}, "Manage or cancel");
+    action.append(h("p", {}, me!.plan.id === "free" ? "Check the status of your existing Stripe subscription before making another payment." : `You're on ${me!.plan.label}${sub ? ` until ${new Date(sub.current_period_end).toLocaleDateString()}` : ""}.${me!.plan.id === "light" ? " To move up to Pro, use Manage plan." : ""}`));
+    const manage = h("button", {}, "Manage plan");
     manage.onclick = async () => { try { location.href = (await api<{ url: string }>("/api/billing/portal", { body: {} })).url; } catch (e: any) { toast(e.message, true); } };
     action.append(manage);
   } else if (me!.processors.includes("stripe")) {
-    const card = h("button", { className: "primary" }, `Upgrade with card, ${money(p.pro.priceCents)}/month`);
-    card.onclick = async () => { card.disabled = true; try { location.href = (await api<{ url: string }>("/api/billing/checkout", { body: { processor: "stripe" } })).url; } catch (e: any) { toast(e.message, true); card.disabled = false; } };
-    action.append(card, h("p", { className: "small muted" }, "Bring your own API keys. Model usage is billed separately by each provider. Cancel through Stripe."));
+    const buy = (plan: "light" | "pro") => {
+      const b = h("button", { className: plan === "pro" ? "primary" : "" }, `Get ${p[plan].label}, ${money(p[plan].priceCents)}/month`);
+      b.onclick = async () => { b.disabled = true; try { location.href = (await api<{ url: string }>("/api/billing/checkout", { body: { processor: "stripe", plan } })).url; } catch (e: any) { toast(e.message, true); b.disabled = false; } };
+      return b;
+    };
+    const plans = (me!.stripePlans ?? ["pro"]).map(buy);
+    action.append(h("div", { className: "row", style: "flex-wrap:wrap;gap:8px" }, ...plans), h("p", { className: "small muted" }, "Bring your own API keys. Model usage is billed separately by each provider. Cancel any time through Stripe."));
   } else action.append(h("p", { className: "muted" }, "Upgrades open soon."));
   modal(h("h2", {}, "Plans"),
-    h("table", {}, h("tr", {}, h("th", {}), h("th", {}, "Free"), h("th", {}, `Pro · ${money(p.pro.priceCents)}/mo`)),
+    h("table", {}, h("tr", {}, h("th", {}), h("th", {}, "Free"), h("th", {}, `Light · ${money(p.light.priceCents)}/mo`), h("th", {}, `Pro · ${money(p.pro.priceCents)}/mo`)),
       row("Models per question", (x) => String(x.maxProvidersPerAsk)),
       row("Your own API keys", () => "✓"),
       row("Included model usage", (x) => (x.sponsoredCentsPerMonth ? `${money(x.sponsoredCentsPerMonth)}/mo` : "–")),
@@ -1200,7 +1204,7 @@ async function adminModal() {
 }
 
 // ---------- user portal ----------
-// One page for the account: plan, usage, keys, billing, rooms. At /portal on every Liberty
+// One page for the account: plan, usage, keys, billing, rooms. At /portal on every Finux
 // address, and at / on the portal's own address (lib/portal.ts).
 let appMode: "chat" | "portal" | "admin" = "chat";
 function pickMode(): typeof appMode {
@@ -1224,7 +1228,7 @@ function portalView() {
   const keyRow = PROVIDERS.map((p) => h("span", { className: "chip" }, h("span", { className: "nm" }, p.label), m.keys.includes(p.id) ? h("span", { className: "ok" }, "✓") : h("span", { className: "muted" }, "–")));
   $("view").replaceChildren(h("section", { className: "portal" },
     h("h1", {}, `Hi, ${m.user.name}`),
-    h("p", { className: "muted" }, "Your Liberty account in one place."),
+    h("p", { className: "muted" }, "Your Finux account in one place."),
     h("div", { className: "portal-grid" },
       h("div", { className: "card" },
         h("h3", {}, "Account"),
@@ -1249,7 +1253,7 @@ function portalView() {
       ),
     ),
     h("div", { className: "row portal-actions" },
-      h("a", { className: "badge", href: chatHref() }, "Open Liberty chat →"),
+      h("a", { className: "badge", href: chatHref() }, "Open Finux chat →"),
       btn("Team rooms", roomsModal),
       m.owner ? btn("People and invites", adminModal) : null,
       m.owner ? h("a", { className: "badge", href: "/admin" }, "Update code →") : null,
@@ -1286,7 +1290,7 @@ async function unlockAdmin(): Promise<boolean> {
       } catch (err: any) { toast(err?.message ?? "Couldn't unlock.", true); go.disabled = false; }
     };
     modal(h("h2", {}, "Unlock code changes"),
-      h("p", {}, "Changing Liberty's code needs your sound key again, even though you're signed in."),
+      h("p", {}, "Changing Finux's code needs your sound key again, even though you're signed in."),
       form);
     ($("modal") as HTMLDialogElement).addEventListener("close", () => { if (!done) resolve(false); }, { once: true });
   });
@@ -1318,7 +1322,7 @@ async function sourceView() {
   let st: any;
   try { st = await api("/api/admin/source/status"); } catch (e: any) { view.replaceChildren(h("section", { className: "src" }, h("p", { className: "bad" }, e.message))); return; }
   const top = h("div", { className: "row src-top" },
-    h("h1", {}, "Update Liberty's code"), h("span", { className: "spacer" }),
+    h("h1", {}, "Update Finux's code"), h("span", { className: "spacer" }),
     st.unlockedUntil ? h("span", { className: "src-state success" }, `unlocked until ${new Date(st.unlockedUntil).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`) : h("span", { className: "src-state none" }, "locked"),
     (() => { const b = h("button", { type: "button", className: "quiet" }, st.unlockedUntil ? "Lock" : "Unlock"); b.onclick = async () => { if (st.unlockedUntil) await api("/api/admin/source/lock", { body: {} }); else await unlockAdmin(); sourceView(); }; return b; })(),
     h("a", { className: "badge", href: isPortalHost(location.host) ? "/" : "/portal" }, "Account"),
@@ -1477,9 +1481,9 @@ async function connectModal() {
     catch (e: any) { toast(e.message, true); allow.disabled = false; }
   };
   deny.onclick = () => ($("modal") as HTMLDialogElement).close();
-  modal(h("h2", {}, `Connect ${info.app} to Liberty?`),
-    h("p", {}, `${info.app} (${info.host}) will be able to ask your AIs in Liberty and read your recent answers, as you.`),
-    h("p", { className: "small muted" }, "It uses your own API keys, and answers are saved in your Liberty history. It never sees your keys or your sound key. To disconnect, remove Liberty in that app's settings."),
+  modal(h("h2", {}, `Connect ${info.app} to Finux?`),
+    h("p", {}, `${info.app} (${info.host}) will be able to ask your AIs in Finux and read your recent answers, as you.`),
+    h("p", { className: "small muted" }, "It uses your own API keys, and answers are saved in your Finux history. It never sees your keys or your sound key. To disconnect, remove Finux in that app's settings."),
     h("div", { className: "row", style: "margin-top:14px" }, allow, deny));
 }
 
@@ -1511,18 +1515,18 @@ async function boot() {
     const box = $<HTMLTextAreaElement>("prompt");
     if (box) { box.value = shared.slice(0, 20000); box.focus(); box.dispatchEvent(new Event("input")); }
   }
-  if (new URLSearchParams(location.search).get("upgrade")) { history.replaceState(null, "", "/"); if (!me.owner && me.plan.id !== "pro") planModal(); }
+  if (new URLSearchParams(location.search).get("upgrade")) { history.replaceState(null, "", "/"); if (!me.owner && me.plan.id === "free") planModal(); }
   const billing = new URLSearchParams(location.search).get("billing");
   if (billing === "success") {
     history.replaceState(null, "", "/");
     toast("Thanks! Waiting for Stripe to confirm the payment…");
     // The webhook usually lands within seconds; check for up to a minute.
-    for (let i = 0; i < 20 && me.plan.id !== "pro"; i++) {
+    for (let i = 0; i < 20 && me.plan.id === "free"; i++) {
       await new Promise((r) => setTimeout(r, 3000));
       try { me = await api<Me>("/api/me"); } catch { /* keep waiting */ }
     }
-    if (me.plan.id === "pro") { workspace(); toast("You're on Pro now."); }
-    else toast("Stripe has not confirmed Pro yet. Refresh before trying another payment.");
+    if (me.plan.id !== "free") { workspace(); toast(`You're on ${me.plan.label} now.`); }
+    else toast("Stripe has not confirmed your plan yet. Refresh before trying another payment.");
   }
 }
 
@@ -1533,7 +1537,7 @@ addEventListener("beforeinstallprompt", (e: Event) => {
   installPrompt = e;
   $("btn-install").hidden = false;
 });
-addEventListener("appinstalled", () => { installPrompt = null; $("btn-install").hidden = true; toast("Liberty is installed. Open it from your home screen."); });
+addEventListener("appinstalled", () => { installPrompt = null; $("btn-install").hidden = true; toast("Finux is installed. Open it from your home screen."); });
 $("btn-install").onclick = async () => {
   if (!installPrompt) return;
   installPrompt.prompt();

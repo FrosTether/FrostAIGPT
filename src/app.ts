@@ -1,5 +1,5 @@
 import { govern } from "../lib/governor.ts";
-// FrozenGPT (Finux Build Pro) request handling.
+// Finux request handling.
 // Sign-in is by fOTR sound key: the browser signs a one-time server challenge
 // with the key unlocked from the user's WAV + passphrase. The server keeps
 // public keys only. Everything after sign-in runs through the freemium
@@ -14,7 +14,7 @@ import { QOINME_HTML } from "../lib/qoinme.ts";
 import { signBlob, openBlob, pkceS256, allowedRedirect, SCOPE, CODE_MS, ACCESS_MS, REFRESH_MS, REQUEST_MS, VERIFIER_RE, CHALLENGE_RE } from "../lib/oauth.ts";
 import { connectorName, connectorUrl, CONNECTOR_PREFIX, MAX_CONNECTORS, MCP_PROVIDERS, PRESETS, type Connector } from "../lib/connectors.ts";
 import { siteAccess, roomAccess, redeemInvite, sha256Hex } from "../lib/access.ts";
-import { handleBilling, enabledProcessors, type PayEnv } from "../lib/payments.ts";
+import { handleBilling, enabledProcessors, stripePlans, type PayEnv } from "../lib/payments.ts";
 import { verify, challengeMessage, userIdFromSpki, unb64, b64 } from "../lib/fotr.ts";
 import { APP_PATHS } from "../lib/portal.ts";
 import { GitHub, SourceError, sourceConfig, checkChanges, status as sourceStatus, tree as sourceTree, readFile as sourceFile, propose, merge, closePull, unlockToken, checkUnlock, UNLOCK_MS } from "../lib/source.ts";
@@ -66,7 +66,7 @@ const BUILD_PROMPT =
   "Build mode: the person wants this built. Give a two or three line plan, then every file needed, complete and runnable, " +
   "each in its own fenced code block with the file path on the line before it. No placeholders or TODOs. End with the exact commands to run it.";
 const SYSTEM_PROMPT =
-  "You are one of several AI engineers working together in FrozenGPT, a shared engineering workspace by Finux. " +
+  "You are one of several AI engineers working together in Finux, a shared engineering workspace. " +
   "Answer the latest question directly and concretely. Earlier answers from other models may appear in the conversation, labelled with their names in brackets; " +
   "don't start your own reply with your name or a bracketed label. Only speak for yourself: never guess whether another model is connected, active or about to reply. " +
   "Files the user attached appear inside the question as [Attached file: name] blocks, and images are attached directly. " +
@@ -509,7 +509,7 @@ async function handleConnect(req: Request, env: Env, db: D1Like, url: URL, deps:
   const vault = env.FINUX_VAULT;
 
   if (req.method === "GET" && path.startsWith("/.well-known/oauth-protected-resource")) {
-    return json(200, { resource, authorization_servers: [base], scopes_supported: [SCOPE], bearer_methods_supported: ["header"], resource_name: "FrozenGPT" }, CORS);
+    return json(200, { resource, authorization_servers: [base], scopes_supported: [SCOPE], bearer_methods_supported: ["header"], resource_name: "Finux" }, CORS);
   }
   if (req.method === "GET" && (path.startsWith("/.well-known/oauth-authorization-server"))) {
     return json(200, {
@@ -617,8 +617,8 @@ async function handleConnect(req: Request, env: Env, db: D1Like, url: URL, deps:
     switch (msg.method) {
       case "initialize": {
         const v = MCP_VERSIONS.includes(msg.params?.protocolVersion) ? msg.params.protocolVersion : MCP_VERSIONS[0];
-        return reply({ protocolVersion: v, capabilities: { tools: {} }, serverInfo: { name: "FrozenGPT", title: "FrozenGPT · Frost.it", version: "1.0.0" },
-          instructions: "FrozenGPT asks the person's own AIs (Claude, GPT, Grok, Gemini, Muse) with their own API keys and saves the answers in their FrozenGPT history." });
+        return reply({ protocolVersion: v, capabilities: { tools: {} }, serverInfo: { name: "Finux", title: "Finux · Frost.it", version: "1.0.0" },
+          instructions: "Finux asks the person's own AIs (Claude, GPT, Grok, Gemini, Muse) with their own API keys and saves the answers in their Finux history." });
       }
       case "ping": return reply({});
       case "tools/list": return reply({ tools: MCP_TOOLS });
@@ -632,17 +632,17 @@ async function handleConnect(req: Request, env: Env, db: D1Like, url: URL, deps:
 const SECURITY = [{ type: "oauth2", scopes: [SCOPE] }];
 const MCP_TOOLS = [
   {
-    name: "ask_frozengpt",
-    title: "Ask FrozenGPT",
-    description: "Ask the person's own AIs in FrozenGPT (Frost.it) a question and get their answers. Use ai='team' to ask every AI they have a key for side by side, or name one: claude, gpt, grok, gemini, muse. The question and answers are saved in their FrozenGPT history.",
+    name: "ask_finux",
+    title: "Ask Finux",
+    description: "Ask the person's own AIs in Finux (Frost.it) a question and get their answers. Use ai='team' to ask every AI they have a key for side by side, or name one: claude, gpt, grok, gemini, muse. The question and answers are saved in their Finux history.",
     inputSchema: { type: "object", properties: { question: { type: "string", description: "The question or task.", maxLength: MAX_PROMPT }, ai: { type: "string", enum: ["auto", "team", "claude", "gpt", "grok", "gemini", "muse"], description: "Which AI to ask. auto picks one; team asks all." } }, required: ["question"], additionalProperties: false },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true, idempotentHint: false },
     securitySchemes: SECURITY,
   },
   {
-    name: "recent_frozengpt_answers",
-    title: "Recent FrozenGPT answers",
-    description: "Read the person's most recent questions and AI answers from FrozenGPT.",
+    name: "recent_finux_answers",
+    title: "Recent Finux answers",
+    description: "Read the person's most recent questions and AI answers from Finux.",
     inputSchema: { type: "object", properties: { limit: { type: "integer", minimum: 1, maximum: 20, description: "How many questions to return (default 5)." } }, additionalProperties: false },
     annotations: { readOnlyHint: true, openWorldHint: false },
     securitySchemes: SECURITY,
@@ -651,7 +651,7 @@ const MCP_TOOLS = [
 
 async function callTool(env: Env, db: D1Like, user: User, name: string, args: any, deps: Deps, now: number) {
   const text = (t: string, isError = false) => ({ content: [{ type: "text", text: t }], isError });
-  if (name === "recent_frozengpt_answers") {
+  if (name === "recent_finux_answers") {
     const limit = Math.min(20, Math.max(1, Math.floor(Number(args?.limit) || 5)));
     const plan = await loadPlan(db, env, user.id, now);
     const rows = await db.prepare(`SELECT request_id, kind, author, body FROM posts WHERE owner=? AND room NOT LIKE 'team:%' AND request_id IS NOT NULL AND sent>=? ORDER BY id DESC LIMIT ?`)
@@ -665,7 +665,7 @@ async function callTool(env: Env, db: D1Like, user: User, name: string, args: an
     const out = [...groups.values()].slice(-limit).map((g) => g.join("\n\n")).join("\n\n---\n\n");
     return text(out || `No questions yet.${since ? ` Your plan keeps ${since} days of history.` : ""}`);
   }
-  if (name !== "ask_frozengpt") return text(`Unknown tool ${name}.`, true);
+  if (name !== "ask_finux") return text(`Unknown tool ${name}.`, true);
   const question = typeof args?.question === "string" ? args.question.trim() : "";
   if (!question) return text("Ask a question.", true);
   const plan = await loadPlan(db, env, user.id, now);
@@ -683,10 +683,10 @@ async function callTool(env: Env, db: D1Like, user: User, name: string, args: an
     if (want !== "team" && providers.length) break;
     if (providers.length >= plan.maxProvidersPerAsk) break;
   }
-  if (!providers.length) return text(want in AI_NAMES ? `Add your ${ADAPTERS[AI_NAMES[want]].label} API key in FrozenGPT Settings first.` : "Add an AI API key in FrozenGPT Settings (frozengpt.finux.tech) first.", true);
+  if (!providers.length) return text(want in AI_NAMES ? `Add your ${ADAPTERS[AI_NAMES[want]].label} API key in Finux Settings first.` : "Add an AI API key in Finux Settings (frozengpt.finux.tech) first.", true);
   const r = await handleAsk(new Request("https://internal/api/ask", { method: "POST", body: JSON.stringify({ room: "private", prompt: question, requestId: crypto.randomUUID(), providers, crossReview: false }) }), env, db, user, deps, now);
   const j: any = await r.json();
-  if (!r.ok) return text(j.error ?? "FrozenGPT couldn't answer.", true);
+  if (!r.ok) return text(j.error ?? "Finux couldn't answer.", true);
   const parts = (j.results ?? []).map((x: any) => `**${ADAPTERS[x.provider as ProviderId]?.label ?? x.provider}** (${x.model}):\n${x.ok ? x.text : `couldn't answer: ${x.message}`}`);
   return text(parts.join("\n\n"), !(j.results ?? []).some((x: any) => x.ok));
 }
@@ -741,6 +741,7 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
   if (req.method === "GET" && path === "/app.css") return new Response(assets.css, { headers: { "content-type": "text/css; charset=utf-8", "cache-control": "no-cache", ...SECURITY_HEADERS } });
   if (req.method === "GET" && path === "/health") return json(200, { ok: true });
   // Shareable upgrade link: opens the app and, once signed in, the Pro plan.
+  if (req.method === "GET" && path === "/light") return new Response(null, { status: 302, headers: { location: "/?upgrade=light", ...SECURITY_HEADERS } });
   if (req.method === "GET" && (path === "/pro" || path === "/upgrade")) return new Response(null, { status: 302, headers: { location: "/?upgrade=1", ...SECURITY_HEADERS } });
 
   // Qoin.me: the Frost.wav wallet home page (the wallet itself stays on the person's device).
@@ -866,8 +867,9 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
         keys: keys.results.map((k) => k.service).filter((k) => PROVIDERS.includes(k as ProviderId)),
         serverKeys: isOwner ? PROVIDERS.filter((p) => !!env[ENV_KEY[p]]) : [],
         processors: enabledProcessors(env),
+        stripePlans: enabledProcessors(env).includes("stripe") ? stripePlans(env) : [],
         wallet: walletUrl(env),
-        plans: { free: PLANS.free, pro: PLANS.pro },
+        plans: { free: PLANS.free, light: PLANS.light, pro: PLANS.pro },
       });
     }
 

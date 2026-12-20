@@ -1,4 +1,4 @@
-// Owner source panel: read and change Liberty's own code on GitHub from inside the app.
+// Owner source panel: read and change Finux's own code on GitHub from inside the app.
 // Nothing here edits the live site directly. A change becomes a branch and a pull request;
 // FAM tests and builds it, and merging it into main is what deploys it.
 //
@@ -162,14 +162,14 @@ export async function propose(gh: GitHub, branch: string, changes: Change[], tit
     ? { path: c.path, mode: byPath.get(c.path)!.mode, type: "blob", sha: null }
     : { path: c.path, mode: byPath.get(c.path)?.mode === "100755" ? "100755" : "100644", type: "blob", content: c.content });
   const newTree = await gh.call(`POST`, `/git/trees`, { base_tree: headCommit.tree.sha, tree: entries });
-  const message = `${title}\n\nProposed from the Liberty admin panel by ${actor}.`;
+  const message = `${title}\n\nProposed from the Finux admin panel by ${actor}.`;
   const commit = await gh.call(`POST`, `/git/commits`, { message, tree: newTree.sha, parents: [headSha] });
   const stamp = new Date(now).toISOString().replace(/[-:]/g, "").replace(/\..*/, "").replace("T", "-");
   const name = `admin/${stamp}-${commit.sha.slice(0, 6)}`;
   await gh.call(`POST`, `/git/refs`, { ref: `refs/heads/${name}`, sha: commit.sha });
   const pr = await gh.call(`POST`, `/pulls`, {
     title, head: name, base: branch,
-    body: `Proposed from the Liberty admin panel by \`${actor}\`.\n\nFiles: ${changes.map((c) => `\`${c.path}\`${c.delete ? " (deleted)" : ""}`).join(", ")}\n\nFAM tests and builds this pull request. Merging it into \`${branch}\` deploys it.`,
+    body: `Proposed from the Finux admin panel by \`${actor}\`.\n\nFiles: ${changes.map((c) => `\`${c.path}\`${c.delete ? " (deleted)" : ""}`).join(", ")}\n\nFAM tests and builds this pull request. Merging it into \`${branch}\` deploys it.`,
   });
   return { number: pr.number as number, url: pr.html_url as string, branch: name, sha: commit.sha as string };
 }

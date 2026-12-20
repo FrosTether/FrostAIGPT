@@ -1,4 +1,4 @@
-# FrozenGPT (Finux Build Pro)
+# Finux
 
 A multi-model engineering workspace: GPT, Claude, Grok, Gemini and Meta Muse answer side by side in one conversation, with cross-review, team rooms and paste mode. People sign in with an **fOTR sound key**. Runs on Cloudflare Workers + D1.
 
