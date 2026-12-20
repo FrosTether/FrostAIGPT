@@ -1338,10 +1338,9 @@ async function roomsModal() {
     catch (e: any) { toast(e.message, true); if (e.code === "upgrade_required") planModal(); }
   };
   const list = rooms.map((r) => {
-    const inv = h("button", {}, "Invite link");
+    const inv = h("button", {}, "Invites");
     inv.onclick = async () => {
-      try { const t = await api<{ token: string }>("/api/invites", { body: { roomId: r.id, role: "member", days: 7 } }); showInvite(t.token); }
-      catch (e: any) { toast(e.message, true); }
+      invitesModal(r.id, r.name);
     };
     const members = h("button", { className: "ghost" }, "Members");
     members.onclick = async () => {
@@ -1360,18 +1359,53 @@ async function roomsModal() {
     name, h("div", { style: "height:8px" }), repo, h("div", { style: "margin-top:10px" }, create));
 }
 
-function showInvite(token: string) {
+function showInvite(token: string, uses = 1, back?: () => void) {
   const link = `${location.origin}/#invite=${token}`;
   const input = h("input", { type: "text", value: link, readOnly: true });
   const copy = h("button", { className: "primary" }, "Copy link");
   copy.onclick = () => navigator.clipboard.writeText(link).then(() => toast("Invite link copied."));
-  modal(h("h2", {}, "Invite link"), h("p", { className: "small muted" }, "Works once and expires in 7 days. Only share it with the person you're inviting."), input, h("div", { style: "margin-top:10px" }, copy));
+  const done = h("button", { className: "ghost" }, "Back to invites");
+  done.onclick = () => back?.();
+  modal(h("h2", {}, "Invite link"),
+    h("p", { className: "small muted" }, uses > 1 ? `${uses} people can join with this link, and it expires in 7 days. This is the only time it's shown, so copy it now.` : "Works once and expires in 7 days. This is the only time it's shown, so copy it now."),
+    input, h("div", { className: "row", style: "margin-top:10px" }, copy, back ? done : null));
+}
+
+/** Your invites: make a link for 1 to 100 people, see who joined with each, and revoke any. */
+async function invitesModal(roomId?: string, roomName?: string) {
+  const uses = h("select", { "aria-label": "How many people" }, ...[1, 5, 10, 25, 50, 100].map((n) => h("option", { value: String(n) }, n === 1 ? "1 person" : `${n} people`)));
+  const make = h("button", { className: "primary" }, "Make invite link");
+  make.onclick = async () => {
+    try {
+      const n = Number(uses.value);
+      const t = await api<{ token: string }>("/api/invites", { body: { days: 7, uses: n, ...(roomId ? { roomId, role: "member" } : {}) } });
+      showInvite(t.token, n, () => invitesModal(roomId, roomName));
+    } catch (e: any) { toast(e.message, true); }
+  };
+  const list = h("div", { className: "invite-list" }, h("p", { className: "muted" }, "Loading…"));
+  modal(h("h2", {}, roomName ? `Invites to ${roomName}` : "Invites"),
+    h("p", { className: "small muted" }, roomName ? "People who join with a link get into this team room." : "People who join with a link get access to LibreTY."),
+    h("div", { className: "row" }, uses, make), h("h3", {}, "Your invite links"), list);
+  try {
+    const { invites } = await api<{ invites: { id: string; roomId: string | null; roomName: string | null; expires: number; revoked: boolean; maxUses: number; uses: number; joined: string }[] }>("/api/invites");
+    const mine = invites.filter((i) => (roomId ? i.roomId === roomId : true));
+    if (!mine.length) { list.replaceChildren(h("p", { className: "muted" }, "No invite links yet.")); return; }
+    list.replaceChildren(...mine.map((i) => {
+      const state = i.revoked ? "revoked" : i.uses >= i.maxUses ? "all used" : i.expires <= Date.now() ? "expired" : `expires ${new Date(i.expires).toLocaleDateString()}`;
+      const off = h("button", { className: "danger", hidden: i.revoked || i.uses >= i.maxUses || i.expires <= Date.now() }, "Revoke");
+      off.onclick = async () => { try { await api("/api/invites/revoke", { body: { id: i.id } }); invitesModal(roomId, roomName); } catch (e: any) { toast(e.message, true); } };
+      return h("div", { className: "invite-row" },
+        h("div", {}, h("strong", {}, `${i.uses} of ${i.maxUses} used`), " ", h("span", { className: "small muted" }, `${i.roomName ? i.roomName + " · " : ""}${state}`),
+          i.joined ? h("div", { className: "small muted" }, `Joined: ${i.joined}`) : null),
+        off);
+    }));
+  } catch (e: any) { list.replaceChildren(h("p", { className: "muted" }, e.message)); }
 }
 
 async function adminModal() {
   const [{ users }, { events }] = await Promise.all([api<{ users: any[] }>("/api/admin/users"), api<{ events: any[] }>("/api/admin/audit")]);
-  const invite = h("button", { className: "primary" }, "New site invite link");
-  invite.onclick = async () => { try { showInvite((await api<{ token: string }>("/api/invites", { body: { days: 7 } })).token); } catch (e: any) { toast(e.message, true); } };
+  const invite = h("button", { className: "primary" }, "Invites");
+  invite.onclick = () => invitesModal();
   const rows = users.map((u) => {
     const active = u.membership === "active" || u.id === me!.user.id;
     const btn = u.id === me!.user.id ? h("span", { className: "small muted" }, "you") :

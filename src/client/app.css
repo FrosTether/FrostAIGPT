@@ -359,3 +359,6 @@ body.amber{--ice:#ffc871;--ice2:#ffc871;background:radial-gradient(ellipse at to
 .cost-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
 .cost-amt{font-variant-numeric:tabular-nums}
 .cost-model{padding-left:8px}
+
+.invite-list{display:flex;flex-direction:column;gap:8px}
+.invite-row{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 10px;border:1px solid var(--line);border-radius:10px}
