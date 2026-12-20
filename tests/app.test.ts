@@ -440,6 +440,9 @@ test("installable app: manifest, service worker, icons; Android app link only wh
   assert.deepEqual(al.json[0].target.sha256_cert_fingerprints, [fp]);
   const bad = new Browser({ ...s.env, ANDROID_PACKAGE: "tech.finux.frozengpt", ANDROID_CERT_SHA256: "nope" }, s.deps);
   assert.equal((await bad.req("/.well-known/assetlinks.json", { noHeader: true })).status, 404);
+  // Frost.It's own Android app is listed beside LibreTY's once its key is set.
+  const both = new Browser({ ...s.env, ANDROID_PACKAGE: "tech.finux.frozengpt", ANDROID_CERT_SHA256: fp, ANDROID_FROSTIT_CERT_SHA256: fp }, s.deps);
+  assert.deepEqual((await both.req("/.well-known/assetlinks.json", { noHeader: true })).json.map((x: any) => x.target.package_name), ["tech.finux.frozengpt", "tech.finux.frostit"]);
 });
 
 test("private chats: separate conversations, listed newest first, private to their owner, deletable", async () => {

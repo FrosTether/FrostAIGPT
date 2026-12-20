@@ -1,0 +1,83 @@
+{
+  "packageId": "tech.finux.frostit",
+  "host": "cia.finux.tech",
+  "name": "Frost.It",
+  "launcherName": "Frost.It",
+  "display": "standalone",
+  "orientation": "default",
+  "themeColor": "#000000",
+  "themeColorDark": "#000000",
+  "navigationColor": "#000000",
+  "navigationColorDark": "#000000",
+  "navigationDividerColor": "#000000",
+  "navigationDividerColorDark": "#000000",
+  "backgroundColor": "#000000",
+  "enableNotifications": false,
+  "startUrl": "/?source=frostit-android",
+  "iconUrl": "https://cia.finux.tech/icon-512.png",
+  "maskableIconUrl": "https://cia.finux.tech/icon-maskable-512.png",
+  "splashScreenFadeOutDuration": 300,
+  "signingKey": {
+    "path": "./android.keystore",
+    "alias": "android"
+  },
+  "appVersion": "1.0.0",
+  "appVersionCode": 1,
+  "shortcuts": [],
+  "fileHandlers": [],
+  "shareTarget": {
+    "action": "/share-target",
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": {
+      "title": "share_title",
+      "text": "share_text",
+      "url": "share_url",
+      "files": [
+        {
+          "name": "files",
+          "accept": [
+            "image/png",
+            "image/jpeg",
+            "image/webp",
+            "image/*",
+            "text/*",
+            ".txt",
+            ".md",
+            ".json",
+            ".csv",
+            ".log",
+            ".py",
+            ".js",
+            ".ts",
+            ".html",
+            ".css",
+            ".sh",
+            ".sql",
+            ".yaml",
+            ".yml",
+            ".toml",
+            ".xml"
+          ]
+        }
+      ]
+    }
+  },
+  "generatorApp": "bubblewrap-cli",
+  "webManifestUrl": "https://cia.finux.tech/manifest.webmanifest",
+  "fallbackType": "customtabs",
+  "features": {},
+  "alphaDependencies": {
+    "enabled": false
+  },
+  "enableSiteSettingsShortcut": true,
+  "isChromeOSOnly": false,
+  "isMetaQuest": false,
+  "fullScopeUrl": "https://cia.finux.tech/",
+  "minSdkVersion": 24,
+  "fingerprints": [],
+  "additionalTrustedOrigins": [],
+  "retainedBundles": [],
+  "protocolHandlers": [],
+  "displayOverride": []
+}
