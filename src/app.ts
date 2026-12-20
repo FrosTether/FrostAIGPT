@@ -940,7 +940,7 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
       try {
         const ctl = new AbortController();
         const timer = setTimeout(() => ctl.abort(), 15_000);
-        const res = await (deps.fetchImpl ?? fetch)(raw, { signal: ctl.signal, redirect: "error" }).finally(() => clearTimeout(timer));
+        const res = await (deps.fetchImpl ?? fetch)(raw, { signal: ctl.signal, redirect: "manual" }).finally(() => clearTimeout(timer));
         if (res.status === 404) return err(404, "GitHub couldn't find that file. Private repos aren't supported yet.");
         if (!res.ok) return err(502, `GitHub answered HTTP ${res.status}.`);
         const text = await res.text();
