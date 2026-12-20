@@ -205,7 +205,7 @@ function authView() {
 async function readFile(f: File): Promise<ArrayBuffer> { return f.arrayBuffer(); }
 
 function signInForm(): HTMLElement {
-  const file = h("input", { type: "file", accept: ".wav,audio/wav,audio/x-wav,audio/wave", required: true });
+  const file = h("input", { type: "file", required: true }) /* no accept filter: Android grays out WAVs saved with an unknown type; openSoundKey checks the file */;
   const pass = h("input", { type: "password", autocomplete: "current-password", required: true });
   const status = h("p", { className: "small muted" });
   const go = h("button", { className: "primary", type: "submit" }, "Unlock and sign in");
@@ -1383,7 +1383,7 @@ const src = { files: [] as SrcFile[], staged: new Map<string, Staged>(), open: n
 
 async function unlockAdmin(): Promise<boolean> {
   return new Promise((resolve) => {
-    const file = h("input", { type: "file", accept: ".wav,audio/wav,audio/x-wav,audio/wave", required: true });
+    const file = h("input", { type: "file", required: true }) /* no accept filter: Android grays out WAVs saved with an unknown type; openSoundKey checks the file */;
     const pass = h("input", { type: "password", autocomplete: "current-password", required: true });
     const go = h("button", { className: "primary", type: "submit" }, "Unlock for 15 minutes");
     const form = h("form", {}, h("label", {}, "Your sound key (.wav)"), file, h("label", {}, "Passphrase"), pass, h("div", { className: "row portal-actions" }, go));
