@@ -1,4 +1,5 @@
 import { govern } from "../lib/governor.ts";
+import { DOT_TEAM, dotInstructions, dotLabel } from "../lib/dot.ts";
 import { GEMINI_REVIEWER, teamReviewers } from "../lib/review.ts";
 export { ADMIN_PROVIDERS } from "../lib/review.ts";
 import { fit as waivFit, parse as waivParse } from "./client/waiv-fit.mjs";
@@ -260,6 +261,7 @@ async function runProvider(args: {
   pick: ProviderPick; output: number; history: Turn[]; promptChars: number; deps: Deps; now: number; retryFailed?: boolean; system?: string;
   /** When one AI answers with two or more of its models: the post's name, and its own ledger row. */
   label?: string; ledgerId?: string;
+  withoutConnectors?: boolean;
 }): Promise<ProviderOutcome> {
   const { db, env, plan, user, room, kind, pick, deps, now } = args;
   const requestId = args.ledgerId ?? args.requestId;
@@ -297,7 +299,7 @@ async function runProvider(args: {
   }
   // ask → save → settle
   try {
-    const connectors = MCP_PROVIDERS.includes(pick.id) ? await userConnectors(db, env, user.id) : [];
+    const connectors = !args.withoutConnectors && MCP_PROVIDERS.includes(pick.id) ? await userConnectors(db, env, user.id) : [];
     const input = { model: pick.model, system: args.system ?? SYSTEM_PROMPT, history: args.history, maxOutputTokens: args.output };
     let r;
     try {
@@ -474,6 +476,12 @@ async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: D
   if (runner && !(picks.length === 2 && picks.some((p) => p.id === "anthropic") && picks.some((p) => p.id === "openai"))) {
     return err(400, "Runner mode needs Claude and ChatGPT, each with a model picked.");
   }
+  // Each project gets its own private chat, prompt, request ID and retry.
+  const dot = b.mode === "dot" ? DOT_TEAM.find(d => d.id === picks[0]?.id) : undefined;
+  if (b.mode === "dot" && (!dot || picks.length !== 1 || !room.startsWith("chat:") ||
+      b.crossReview || b.waiv || parsed.files.length || roles.some(Boolean))) {
+    return err(400, "Send one text brief per private DoT chat to DoT, Gemini or Grok.");
+  }
 
   // roomAccess
   const access = await roomAccess(db, user.id, room);
@@ -502,10 +510,23 @@ async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: D
   ).bind(user.id, room, user.name, prompt, now, requestId).run();
 
   const posts = await roomPosts(db, user.id, room, plan, now, HISTORY_POSTS);
-  const names = await nameMap(db, posts.map((p) => p.owner));
   // On retry, anchor the context at this question, even if newer messages arrived.
   const index = posts.findIndex(p => p.owner === user.id && p.request_id === requestId && p.kind === "question");
   if (index < 0 || posts[index].body !== prompt) return err(409, "Start a new question to continue.");
+  if (dot) {
+    // Never include previous turns, attachments, connectors or another AI's answer.
+    const { history, stats } = govern([{ role: "user", text: prompt }], {
+      mode: b.governor, build: true, providers: 1, files: false, pressure: recent / plan.asksPerHour,
+    });
+    const system = dotInstructions(dot);
+    const result = await runProvider({
+      db, env, plan, user, room, requestId, kind: "answer", pick: picks[0],
+      output: stats.output, history, promptChars: prompt.length + system.length, deps, now,
+      retryFailed: !!b.retry, system, label: dotLabel(dot), withoutConnectors: true,
+    });
+    return json(200, { requestId, governor: stats, results: [result], reviews: [] });
+  }
+  const names = await nameMap(db, posts.map((p) => p.owner));
   const kept = posts.slice(0, index + 1);
   const atts = await attachmentsFor(db, user.id, room, kept.filter((p) => p.kind === "question").map((p) => p.request_id ?? ""), true);
   const { history, stats } = govern(toTurns(kept, names, atts, requestId), {

@@ -7,6 +7,62 @@ import { database } from "./database.ts";
 import { sha256Hex } from "../lib/access.ts";
 import worker from "../dist/worker.js";
 
+test("Frost.it DoT starts three private briefs together and retries only the failed assignment", async (t) => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || "/usr/bin/chromium" });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 640 }, isMobile: true, hasTouch: true, serviceWorkers: "block" });
+  page.setDefaultTimeout(6000);
+  const calls = [], errors = [];
+  page.on("pageerror", e => errors.push(e.message));
+  await page.addInitScript(() => localStorage.setItem("fz_models", JSON.stringify({ openai: "gpt-test", gemini: "gemini-test", xai: "grok-test" })));
+  let release;
+  const barrier = new Promise(resolve => { release = resolve; });
+  t.after(() => release());
+  await page.route("**/*", async route => {
+    const req = route.request(), url = new URL(req.url());
+    if (url.origin !== "https://cia.finux.tech") return route.abort();
+    if (url.pathname === "/api/me") return route.fulfill({ json: {
+      user: { id: "test", name: "Test" }, owner: true, member: true, usage: {}, plan: { id: "owner" },
+      keys: ["xai", "gemini", "openai"], serverKeys: [],
+    } });
+    if (url.pathname === "/api/ask") {
+      const body = req.postDataJSON();
+      calls.push(body);
+      if (calls.length === 3) release();
+      await barrier;
+      const { id: provider, model } = body.providers[0];
+      const ok = provider !== "gemini" || body.retry;
+      return route.fulfill({ json: { results: [{ provider, ok, model, text: "Answer for " + provider, message: "Offline" }] } });
+    }
+    if (url.pathname.startsWith("/api/")) return route.fulfill({ json: { chats: [], posts: [], rooms: [], lessons: 0 } });
+    const response = await worker.fetch(new Request(req.url()), {});
+    await route.fulfill({ status: response.status, headers: Object.fromEntries(response.headers), body: Buffer.from(await response.arrayBuffer()) });
+  });
+  await page.goto("https://cia.finux.tech/");
+  await page.locator("#prompt").fill("unsent draft");
+  await page.locator("#btn-menu").click();
+  await page.getByRole("button", { name: /Delores project tree/ }).click();
+  assert.equal(calls.length, 0);
+  assert.equal(await page.locator(".dot-job").count(), 3);
+  const fits = () => page.locator("dialog").evaluate(d => d.scrollWidth <= d.clientWidth + 1);
+  assert.ok(await fits());
+  await page.getByLabel("Gemini ♊ · FrostQore").fill("my Rust brief");
+  await page.getByText("Send 3 briefs").click();
+  await page.getByRole("button", { name: "Retry FrostQore" }).click();
+  await page.locator(".dot-job .ok").nth(2).waitFor();
+  assert.equal(calls.length, 4);
+  assert.equal(new Set(calls.map(c => c.room)).size, 3);
+  assert.equal(new Set(calls.map(c => c.requestId)).size, 3);
+  assert.ok(calls.every(c => c.mode === "dot" && c.providers.length === 1 && !c.prompt.includes("unsent draft")));
+  assert.ok(calls.every(c => c.prompt.includes("my Rust brief") === (c.providers[0].id === "gemini")));
+  assert.equal(calls.at(-1).providers[0].id, "gemini");
+  assert.equal(calls.at(-1).retry, true);
+  assert.ok(await fits());
+  await page.locator(".close").click();
+  assert.equal(await page.locator("#prompt").inputValue(), "unsent draft");
+  assert.deepEqual(errors, []);
+});
+
 test("mobile registration, room isolation, drawer, settings and sign-out", async (t) => {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || "/usr/bin/chromium" });
   t.after(() => browser.close());

@@ -221,6 +221,17 @@ h3.sub{font-size:14px;color:var(--muted);font-weight:600;margin:14px 0 6px}
 .sys-row.on{background:var(--panel2);border-color:var(--line2)}
 .sys-row.on .nm{font-weight:600}
 .sys-edit{font-size:13px;text-align:left;padding:6px 10px}
+.dot-tree{--trunk:var(--line2);overflow-wrap:anywhere}
+.dot-tree h2{margin:0;color:var(--frost)}
+.dot-tree .row{flex-wrap:wrap;gap:8px}
+.dot-job{position:relative;margin:0 0 12px 20px;padding:12px;background:var(--panel);border:1px solid var(--line2);border-radius:14px}
+.dot-job::before{content:"";position:absolute;left:-16px;top:-13px;width:15px;height:calc(100% + 14px);border-left:1px solid var(--trunk)}
+.dot-job:last-of-type::before{height:38px}
+.dot-job::after{content:"";position:absolute;left:-16px;top:25px;width:15px;border-top:1px solid var(--trunk)}
+.dot-job strong{color:var(--c);font-size:16px}
+.dot-job textarea{display:block;margin:8px 0;resize:vertical;font-size:16px}
+.dot-job [role=status]{flex:1 1 110px;min-width:0;font-size:14px}
+.dot-job summary{cursor:pointer;color:var(--ice);padding:10px 0}
 /* talk button: only shown in Easy mode */
 .round.talk{display:none;background:var(--panel2);border:1px solid var(--line2);color:var(--text)}
 .prov a{color:var(--ice)}
