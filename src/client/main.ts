@@ -1,4 +1,5 @@
 import {check,recommend} from "./waiv-route.ts";
+import { GEMINI_REVIEWER, reviewAdmins, teamReviewers } from "../../lib/review.ts";
 import { cardSvg, cardPng, type Card } from "./member-card.ts";
 // Finux browser app. All sound-key cryptography runs here, on the device.
 import { cleanKey, detectProvider, KEY_GUIDE } from "../../lib/keyhelp.ts";
@@ -19,14 +20,20 @@ let waivOn = localStorage.getItem("fz_waiv") !== "0";
 let waivLessons = 0;
 const waivActive = () => waivOn && waivLessons > 0;
 async function loadWaiv() { try { waivLessons = (await api<{ lessons: number }>("/api/waiv")).lessons; } catch { /* keep 0 */ } }
-// Admins give the final word in admin review. Claude and GPT by default; any of the five can be picked.
 let adminIds: ProviderId[] = (() => {
-  try { const v = JSON.parse(localStorage.getItem("fz_admins") ?? "null"); if (Array.isArray(v)) return v.filter((id) => PROVIDERS.some((p) => p.id === id)); } catch {}
-  return ["anthropic", "openai"];
+  try {
+    const saved = JSON.parse(localStorage.getItem("fz_admins") ?? "null");
+    const ids = reviewAdmins(saved);
+    if (Array.isArray(saved) && saved.includes("openai")) {
+      try { localStorage.setItem("fz_admins", JSON.stringify(ids)); } catch { /* keep in memory */ }
+    }
+    return ids;
+  } catch { return reviewAdmins(null); }
 })();
 const isAdminLabel = (label: string) => PROVIDERS.some((p) => p.label === label.split(" · ")[0] && adminIds.includes(p.id));
-const adminNames = () => PROVIDERS.filter((p) => adminIds.includes(p.id)).map((p) => p.label).join(" and ") || "every model";
+const adminNames = () => PROVIDERS.filter((p) => adminIds.includes(p.id)).map((p) => p.id === "gemini" ? GEMINI_REVIEWER : p.label).join(" and ") || "all eligible reviewers";
 function adminTag(p: { id: ProviderId }) {
+  if (p.id === "openai") return null;
   const on = adminIds.includes(p.id);
   const b = h("button", { type: "button", className: "admin-toggle" + (on ? " on" : ""), "aria-pressed": String(on), title: on ? "Admin: gives the final word. Tap to remove." : "Make this AI an admin" }, on ? "admin" : "+ admin");
   b.onclick = (e) => {
@@ -680,7 +687,7 @@ function modelSheet() {
     askMode === "chain" ? chainBuilder() : null,
     team || askMode === "auto" ? null : h("h3", { className: "sub" }, "Model versions"),
     h("div", { className: "models" + (team || askMode === "auto" ? "" : " chain") }, ...PROVIDERS.map(providerPanel), team || askMode === "auto" ? waivPanel() : null),
-    askMode === "team" ? h("label", { className: "check" }, cross, h("span", {}, `Admin review: ${adminNames()} read the team's answers and give the final word`, me!.plan.crossReview ? "" : " (Pro)")) : null,
+    askMode === "team" ? h("label", { className: "check" }, cross, h("span", {}, `Admin review by ${adminNames()}. Select at least two models, including a reviewer. GPT answers only.`, me!.plan.crossReview ? "" : " (Pro)")) : null,
     usage].filter(Boolean) as Node[]));
 }
 
@@ -944,7 +951,7 @@ function workspace() {
     if (runner && providers.some((p) => !p.model)) { modelSheet(); return toast("Runner mode needs Claude and GPT connected, each with a model version picked.", true); }
     const waivOnly = !providers.length && askMode === "team" && waivActive();
     if ((!providers.length && !waivOnly) || providers.some((p) => !p.model)) { modelSheet(); return toast(providers.length ? (chain ? "Add a key and pick a model version for each step." : "Choose a model for each AI you ticked.") : "Pick at least one model.", true); }
-    const sig = JSON.stringify([room, text, providers, chain, intent, pending.map((a) => [a.name, a.size])]);
+    const sig = JSON.stringify([room, text, providers, chain, intent, crossReview, adminIds, pending.map((a) => [a.name, a.size])]);
     if (!lastAsk || (lastAsk as any).sig !== sig) {
       lastAsk = { prompt: text, requestId: crypto.randomUUID(), providers, crossReview: askMode === "team" && crossReview && me!.plan.crossReview, attachments: [...pending], admins: [...adminIds], intent, waiv: !chain && !runner && waivActive(), ...(chain ? { mode: "chain" as const } : runner ? { mode: "runner" as const } : {}) };
       (lastAsk as any).sig = sig;
@@ -1150,8 +1157,8 @@ async function answersSaved(a: NonNullable<typeof lastAsk>, askRoom: string, sto
         const { posts } = await api<{ posts: any[] }>(`/api/posts?room=${encodeURIComponent(askRoom)}`);
         const got = posts.filter((p) => p.request_id === a.requestId && (p.kind === "answer" || p.kind === "pass")).length;
         const reviews = posts.filter((p) => p.request_id === a.requestId + ":review").length;
-        const admins = a.providers.filter((p) => a.admins?.includes(p.id));
-        const required = a.crossReview && a.providers.length > 1 ? admins.length || a.providers.length : 0;
+        const required = a.crossReview && a.providers.length > 1
+          ? teamReviewers(a.providers.map(p => p.id), a.admins).ids.length : 0;
         if (got >= a.providers.length && reviews >= required) return;
       } catch { /* offline for a moment: keep watching */ }
     }
@@ -1258,7 +1265,7 @@ async function loadFeed(failures: any[] = [], ask: typeof lastAsk = null) {
     const items = g.answers.map((a) => {
       const verdict = a.kind === "review" && isAdminLabel(a.author);
       const step = a.kind === "pass" ? passes.indexOf(a) + 1 : 0;
-      const label = step ? `${step}. ${a.author}${step === passes.length ? " ✓" : ""}` : a.kind === "review" ? (verdict ? `♊\uFE0E ${a.author} verdict` : `${a.author} review`) : a.author;
+      const label = step ? `${step}. ${a.author}${step === passes.length ? " ✓" : ""}` : a.kind === "review" ? (verdict ? `${a.author} verdict` : `${a.author} review`) : a.author;
       const color = LABEL_COLOR[a.author] ?? LABEL_COLOR[a.author.split(" · ")[0]] ?? "var(--ice)";
       labels.push({ label, color });
       const copy = h("button", { type: "button" }, "Copy");
