@@ -55,6 +55,10 @@ FrozenGPT is an installable web app: it has a manifest, icons, a service worker 
 | `STRIPE_PAYMENT_LINK`, `STRIPE_PAYMENT_LINK_ID` | vars | Pro buy.stripe.com URL and its matching plink_ identifier |
 | `STRIPE_PORTAL_LINK` | var | Stripe portal login URL for Payment Link customers |
 | `STRIPE_SECRET_KEY`, `STRIPE_PRICE_PRO` | secret and var | optional API checkout mode takes precedence when both are set |
+| `QOIN_CHAIN_URL` | var | https IceLynx `/api/chain` view; it must list each block's `payment` (`recipient`, `amount`). Qoin checkout is off until all `QOIN_*` settings are set |
+| `QOIN_NETWORK_ID`, `QOIN_PAY_TO` | vars | 64-hex mainnet network id and the Qoin id that receives payments. Payments on any other network are refused |
+| `QOIN_PRICE_LIGHT`, `QOIN_PRICE_PRO` | vars | monthly price in QOIN, e.g. `13.37013370`; a plan with no price isn't sold for Qoin |
+| `QOIN_CONFIRMATIONS` | var, optional | blocks needed before a payment counts (default 10) |
 | `PUBLIC_URL` | var | e.g. `https://frozengpt.finux.tech` |
 | `ANDROID_PACKAGE`, `ANDROID_CERT_SHA256` | vars, optional | turn on `/.well-known/assetlinks.json` for the Android app |
 | `ANDROID_COOKIE_CERT_SHA256` | var, optional | adds Cookie's Android app (`tech.finux.cookie`) to the same file |
