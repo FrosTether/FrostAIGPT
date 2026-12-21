@@ -1,4 +1,5 @@
 import {check,recommend} from "./waiv-route.ts";
+import { DOT_TEAM, dotInstructions, dotLabel } from "../../lib/dot.ts";
 import { GEMINI_REVIEWER, reviewAdmins, teamReviewers } from "../../lib/review.ts";
 import { cardSvg, cardPng, type Card } from "./member-card.ts";
 // Finux browser app. All sound-key cryptography runs here, on the device.
@@ -460,6 +461,7 @@ function renderSystems() {
   };
   const has = (id: ProviderId) => !!me && (me.keys.includes(id) || me.serverKeys.includes(id));
   $("system-list").replaceChildren(
+    ...(FROSTIT ? [row("DoT", "Delores project tree", false, "var(--ice)", () => { closeDrawer(); dotTree(); })] : []),
     row("FrostWAIV picks", "best AI for each question", askMode === "auto", "#7fd1ff", () => pick("auto")),
     ...PROVIDERS.map((p) => row(p.label, has(p.id) ? "on its own" : "no key yet", askMode === "solo" && soloId === p.id, p.color, () => pick("solo", p.id))),
     row("Team", "side by side", askMode === "team", "var(--ice)", () => pick("team")),
@@ -468,6 +470,85 @@ function renderSystems() {
     (() => { const b = h("button", { type: "button", className: "quiet sys-edit" }, "Edit team, chain and admins…"); b.onclick = () => { closeDrawer(); modelSheet(); }; return b; })(),
   );
 }
+
+// The tree never changes the regular model picker or uses the open chat's draft.
+// Keep completed and in-flight cards when the dialog is closed and reopened.
+let dotPanel: { element: HTMLElement; refresh: () => void } | null = null;
+function dotTree() {
+  if (dotPanel) { dotPanel.refresh(); return modal(dotPanel.element); }
+  const start = h("button", { type: "button", className: "primary" });
+  const keys = h("button", { type: "button", className: "ghost", onclick: settingsModal }, "Manage keys");
+  const reset = h("button", { type: "button", className: "ghost" }, "New round");
+  reset.onclick = () => { dotPanel = null; dotTree(); };
+  const cards = DOT_TEAM.map(role => {
+    const connected = () => !!me && (me.keys.includes(role.id) || me.serverKeys.includes(role.id));
+    const label = dotLabel(role);
+    const text = h("textarea", { rows: 3, maxLength: 19000, "aria-label": label, value: role.brief });
+    const copy = h("button", { type: "button", className: "ghost", "aria-label": "Copy " + role.project + " brief" }, "Copy");
+    copy.onclick = () => copyText(dotInstructions(role) + "\n\n" + text.value.trim());
+    const status = h("span", { className: "small muted", role: "status" });
+    const output = h("details", { hidden: true });
+    const retry = h("button", { hidden: true, type: "button", className: "accent" }, "Retry " + role.project);
+    const card = h("section", { className: "dot-job", style: `--c:var(--${role.id})` },
+      h("strong", {}, label), text, h("div", { className: "row" }, status, copy, retry), output);
+    const requestId = crypto.randomUUID(), chat = newChatId();
+    let busy = false, model = "";
+    const send = async (again: boolean) => {
+      if (busy) return;
+      if (!connected()) { status.textContent = "Connect this AI first."; return; }
+      busy = true;
+      text.readOnly = true;
+      retry.hidden = true;
+      status.className = "small muted";
+      status.textContent = "Choosing model…";
+      try {
+        model ||= await ensureModel(role.id);
+        if (!model) throw new Error("Choose a model in Settings and retry.");
+        status.textContent = "Waiting for " + role.name + "…";
+        const result = await api("/api/ask", { body: {
+          requestId, room: chat, mode: "dot", retry: again, governor,
+          prompt: role.project + " · " + text.value.trim(), providers: [{ id: role.id, model }],
+        } });
+        const answer = result.results[0];
+        if (!answer?.ok || answer.provider !== role.id) throw new Error(answer?.message || "Missing answer.");
+        status.className = "small ok";
+        status.textContent = "Answered · " + answer.model;
+        output.replaceChildren(h("summary", {}, "Read answer"), ...renderText(answer.text), copyBtn(answer.text));
+        output.hidden = false;
+      } catch (e: any) {
+        status.className = "small bad";
+        status.textContent = e.message;
+        retry.hidden = false;
+      } finally { busy = false; refresh(); }
+    };
+    retry.onclick = () => { void send(true); refresh(); };
+    text.oninput = () => refresh();
+    return { card, connected, status, text, send, busy: () => busy };
+  });
+  function refresh() {
+    const ready = cards.filter(c => c.connected());
+    for (const c of cards) if (!c.text.readOnly) c.status.textContent = c.connected() ? "Ready" : "No key · copy only";
+    keys.hidden = ready.length === cards.length;
+    start.textContent = ready.length ? `Send ${ready.length} brief${ready.length === 1 ? "" : "s"}` : "No models connected";
+    start.disabled = !ready.length || ready.some(c => !c.text.value.trim());
+    reset.disabled = cards.some(c => c.busy());
+  }
+  start.onclick = () => {
+    if (start.hidden || start.disabled) return;
+    start.hidden = true;
+    reset.hidden = false;
+    void Promise.allSettled(cards.filter(c => c.connected()).map(c => c.send(false)));
+    refresh();
+  };
+  reset.hidden = true;
+  refresh();
+  const element = h("div", { className: "dot-tree" }, h("h2", {}, "Delores · DoT"),
+    h("p", { className: "small muted" }, "Each connected AI gets its own brief in a separate private chat. Each reply uses your API plan. Files, chat history and tools stay out of the request. This generates proposals without compiling or deploying code."),
+    ...cards.map(c => c.card), h("div", { className: "row" }, start, reset, keys));
+  dotPanel = { element, refresh };
+  modal(element);
+}
+
 function closeDrawer() {
   if ($("drawer").hidden) return;
   $("view").inert = false;
@@ -1861,6 +1942,10 @@ async function boot() {
   room = newChatId();
   workspace();
   connectModal();
+  if (FROSTIT && location.hash === "#dot" && !$<HTMLDialogElement>("modal").open) {
+    history.replaceState(null, "", location.pathname + location.search);
+    dotTree();
+  }
   if(location.hash==="#waiv-pick" && !$<HTMLDialogElement>("modal").open) {
     history.replaceState(null,"",location.pathname+location.search);
     checkWAIV();

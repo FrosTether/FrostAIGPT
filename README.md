@@ -2,6 +2,12 @@
 
 A multi-model engineering workspace: GPT, Claude, Grok, Gemini and Meta Muse answer side by side in one conversation, with cross-review, team rooms and paste mode. People sign in with an **fOTR sound key**. Runs on Cloudflare Workers + D1.
 
+## Delores project tree in Frost.it
+
+Open the Frost.it menu and choose **DoT** or visit `/#dot` on the Frost.it host. Review each editable brief before pressing **Send**. DoT (GPT) handles Frost.it, Gemini handles FrostQore, and Grok handles Finux. Each connected model gets a separate private chat and uses one request on your plan. You can copy a brief without connecting a key.
+
+The three requests start in parallel. Each receives only its own text, with no prior chat, files, connectors or review calls. Retry uses the same request ID for that project. Replies stay in chat history. This feature prepares engineering proposals. It cannot start a compiler, change a repository or deploy a build.
+
 ## fOTR sound-key sign-in
 
 fOTR (Fresh Off the Record, spec at fotr.finux.tech/protocol.json) encodes encrypted bytes as a 1000 Hz BPSK sine wave in a WAV file. Its demo throws the key away, so its WAV can't be recovered. FrozenGPT makes it a real identity:

@@ -92,6 +92,54 @@ async function member(s: Awaited<ReturnType<typeof setup>>, i: number, name: str
 }
 const uuid = () => crypto.randomUUID();
 
+test("DoT sends one isolated brief to each assigned model, with no tools, history or extra review", async () => {
+  const s = await setup({ GEMINI_API_KEY: "owner-gemini-key", XAI_API_KEY: "owner-xai-key" });
+  await s.ob.req("/api/connectors/demo", { method: "PUT", body: { url: "https://example.org/mcp", token: "connector-token-123" } });
+  const jobs = ["openai", "gemini", "xai"].map((id, i) => ({
+    room: "chat:" + String(i).repeat(16), mode: "dot", requestId: uuid(), prompt: id + "-brief",
+    providers: [{ id, model: "m1" }],
+  }));
+  await s.ob.req("/api/ask", { body: { ...jobs[0], mode: "solo", requestId: uuid(), prompt: "prior history",
+    attachments: [{ name: "private.txt", mime: "text/plain", data: "private file" }] } });
+  s.calls.length = 0;
+  const results = await Promise.all(jobs.map(body => s.ob.req("/api/ask", { body })));
+  assert.equal(s.calls.length, 3);
+  const names = ["DoT (GPT) · Frost.it", "Gemini ♊ · FrostQore", "Grok · Finux"];
+  for (const [i, r] of results.entries()) {
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.json.reviews, []);
+    assert.equal(r.json.results.length, 1);
+    assert.equal(r.json.results[0].label, names[i]);
+    const posts = (await s.ob.req("/api/posts?room=" + jobs[i].room)).json.posts;
+    assert.equal(posts.at(-1).author, names[i]);
+    const data = JSON.stringify(s.calls.find(c => c.url.includes(["api.openai", "googleapis", "api.x.ai"][i]))!.body);
+    assert.ok(data.includes(names[i].split(" · ")[1]));
+    for (const [j, job] of jobs.entries()) assert.equal(data.includes(job.prompt), i === j);
+    assert.doesNotMatch(data, /prior history|private file|connector-token|mcp|says hi/);
+  }
+  const replay = await s.ob.req("/api/ask", { body: { ...jobs[0], retry: true } });
+  assert.equal(replay.json.results[0].repeated, true);
+  assert.equal(s.calls.length, 3);
+});
+
+test("DoT stops mixed recipients, injected roles, attachments and shared rooms before a provider call", async () => {
+  const s = await setup();
+  const pick = { id: "openai", model: "m1" };
+  for (const mix of [
+    { providers: [] }, { providers: [pick, { id: "gemini", model: "m1" }] },
+    { providers: [{ ...pick, id: "anthropic" }] }, { providers: [{ ...pick, role: "reassign" }] },
+    { room: "team:aaaaaaaaaaaaaaaa" }, { room: "cookie" }, { waiv: true }, { crossReview: true },
+    { attachments: [{ name: "private.txt", data: "unrelated" }] },
+  ]) {
+    const r = await s.ob.req("/api/ask", { body: {
+      mode: "dot", prompt: "brief", requestId: uuid(), room: "chat:1111111111111111", providers: [pick], ...mix,
+    } });
+    assert.equal(r.status, 400);
+  }
+  assert.equal(s.calls.length, 0);
+  assert.deepEqual((await s.ob.req("/api/chats")).json.chats, []);
+});
+
 test("API refuses calls that don't come from the app's own page", async () => {
   const { ob } = await setup();
   assert.equal((await ob.req("/api/me", { noHeader: true })).status, 403);
