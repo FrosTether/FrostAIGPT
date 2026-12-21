@@ -13,11 +13,15 @@ name: Cookie Android app
 on:
   workflow_dispatch:
     inputs:
+      save_to_branch:
+        description: Also save the APK to the apk-builds branch (so it can be fetched with git)
+        type: boolean
+        default: false
       version_name:
         description: Version shown to users (leave empty for 1.0.<run number>)
         default: ""
 permissions:
-  contents: read
+  contents: write # only used to save the APK to the apk-builds branch when asked
 concurrency:
   group: android-cookie
   cancel-in-progress: false
@@ -145,3 +149,13 @@ jobs:
           path: out/
           if-no-files-found: error
           retention-days: 30
+
+      - name: Save the APK to the apk-builds branch
+        if: ${{ inputs.save_to_branch }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/apk && cd /tmp/apk
+          git init -q && git checkout -q -b apk-builds
+          cp "$GITHUB_WORKSPACE"/out/*.apk "$GITHUB_WORKSPACE"/out/SHA256SUMS .
+          git add . && git -c user.name="github-actions" -c user.email="github-actions@users.noreply.github.com" commit -qm "Cookie APK $VERSION_NAME"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" apk-builds
