@@ -108,3 +108,7 @@ Amber Instant Messenger at /amber is a local draft and Signal handoff page. A Si
 Finux / FrozenGPT is free software under the GNU Affero General Public License v3.0 or later (see LICENSE).
 If you run a modified version as a network service, the AGPL requires you to offer your users its full source code.
 Copyright (C) 2026 Jacob T. Frost (FrosTether). The names Finux, FrozenGPT, Frost.it and FrostQoin are not licensed for use by others.
+
+
+### Gemini Apps (private, status-only)
+Gemini Apps can connect to the remote MCP endpoint without receiving access to Finux chat history, model spend, admin tools, or infrastructure. The path is off by default. The operator sets `GEMINI_MCP_REDIRECT_URI` to the **exact production callback** supplied by Gemini for this connection; only an owner account can approve it. Removing or changing the setting blocks access and refresh for the old callback, and Gemini can revoke its own active token through the advertised endpoint. This setting is not the Google sign-in callback, a Google API key, or a Cloudflare credential. Use the Gemini Apps Developer Mode to connect to `https://frozengpt.finux.tech/mcp/gemini` via OAuth DCR + PKCE and verify that only `frozengpt_status` appears.

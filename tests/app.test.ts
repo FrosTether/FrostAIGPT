@@ -647,3 +647,66 @@ test("governor changes actual provider output caps and preserves all chain hando
     assert.match(JSON.stringify(s.calls.at(-1)?.body.input), /claude says hi/);
   }
 });
+
+test("Gemini is off by default and its owner-only grant can only read connector status", async () => {
+  const s = await setup();
+  const b = await member(s, 1, "Alice");
+  const redirect = "https://oauth-redirect.googleusercontent.com/r/frozen-fixture";
+  const register = (...redirect_uris: string[]) => s.ob.req("/oauth/register", { body: { client_name: "ChatGPT", redirect_uris } });
+  assert.equal((await register(redirect)).status, 400);
+  assert.equal((await s.ob.req("/.well-known/oauth-protected-resource/mcp/gemini")).status, 404);
+  s.env.GEMINI_MCP_REDIRECT_URI = redirect;
+  const metadata = (await s.ob.req("/.well-known/oauth-protected-resource/mcp/gemini")).json;
+  assert.equal(metadata.resource, "https://" + HOST + "/mcp/gemini");
+  assert.deepEqual(metadata.scopes_supported, ["frozengpt.status"]);
+  assert.equal((await register(redirect + "/other")).status, 400);
+  assert.equal((await register(redirect + "?next=anything")).status, 400);
+  assert.equal((await register(redirect, "https://claude.ai/api/mcp/auth_callback")).status, 400);
+  const reg = (await register(redirect)).json;
+  assert.equal(reg.client_name, "Gemini");
+  const { pkceS256, GEMINI_STATUS_SCOPE } = await import("../lib/oauth.ts");
+  const code_verifier = "v".repeat(50);
+  const q = new URLSearchParams({ response_type: "code", client_id: reg.client_id,
+    redirect_uri: redirect, code_challenge_method: "S256", code_challenge: await pkceS256(code_verifier) });
+  const az = (scope: string) => s.ob.req("/oauth/authorize?" + new URLSearchParams({ ...Object.fromEntries(q), scope }));
+  assert.equal(new URL((await az("frozengpt")).res.headers.get("location")!).searchParams.get("error"), "invalid_scope");
+  const login = await az(GEMINI_STATUS_SCOPE);
+  const connect = new URL(login.res.headers.get("location")!, "https://" + HOST).searchParams.get("connect")!;
+  assert.equal((await b.req("/api/oauth/approve", { body: { connect } })).status, 403);
+  assert.deepEqual((await s.ob.req("/api/oauth/request", { body: { connect } })).json, {
+    app: "Gemini", host: "oauth-redirect.googleusercontent.com", statusOnly: true,
+  });
+  const approved = (await s.ob.req("/api/oauth/approve", { body: { connect } })).json;
+  const callback = new URL(approved.redirect);
+  assert.equal(callback.origin + callback.pathname, redirect);
+  const code = callback.searchParams.get("code");
+  const exchange = (body: Record<string,string | null>) => s.ob.req("/oauth/token", { headers: { "content-type": "application/json" }, body });
+  const grant = { grant_type: "authorization_code", code, code_verifier, redirect_uri: redirect, client_id: reg.client_id };
+  assert.equal((await exchange({ ...grant, scope: "frozengpt" })).status, 400);
+  const token = (await exchange(grant)).json;
+  assert.equal(token.scope, GEMINI_STATUS_SCOPE);
+  const rpc = (method: string, params: unknown = {}, bearer = token.access_token) => s.ob.req("/mcp/gemini", {
+    headers: { authorization: "Bearer " + bearer }, body: { id: 1, method, params },
+  });
+  assert.deepEqual((await rpc("tools/list")).json.result.tools.map((t: any) => t.name), ["frozengpt_status"]);
+  assert.match((await rpc("tools/call", { name: "frozengpt_status" })).json.result.content[0].text, /online/);
+  for (const name of ["ask_finux", "recent_finux_answers", "admin"]) {
+    assert.equal((await rpc("tools/call", { name })).json.error.code, -32602);
+  }
+  assert.equal(s.calls.length, 0);
+  assert.equal((await s.ob.req("/mcp", { headers: { authorization: "Bearer " + token.access_token }, body: { id: 1, method: "tools/list" } })).status, 401);
+  delete s.env.GEMINI_MCP_REDIRECT_URI;
+  assert.equal((await rpc("tools/list")).status, 404);
+  const refresh = { grant_type: "refresh_token", refresh_token: token.refresh_token };
+  assert.equal((await exchange(refresh)).status, 400);
+  s.env.GEMINI_MCP_REDIRECT_URI = redirect;
+  const next = (await exchange(refresh)).json;
+  assert.equal(next.scope, GEMINI_STATUS_SCOPE);
+  const revoked = await s.ob.req("/oauth/revoke", {
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    raw: new URLSearchParams({ token: next.refresh_token }).toString(),
+  });
+  assert.equal(revoked.status, 200);
+  assert.equal((await rpc("tools/list", {}, next.access_token)).status, 401);
+  assert.equal((await exchange({ ...refresh, refresh_token: next.refresh_token })).status, 400);
+});

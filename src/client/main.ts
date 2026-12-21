@@ -190,7 +190,7 @@ function authView() {
   $("view").replaceChildren(
     h("section", { className: "hero" },
       h("h1", {}, "Five AIs. ", h("span", {}, "One frozen chat.")),
-      h("p", { className: "muted" }, "Finux puts GPT, Claude, Grok, Gemini and Muse in one workspace. You sign in with an fOTR sound key: a small audio file that holds your identity, locked with your passphrase. There's no password on our server to steal, because the server only ever sees your public key."),
+      h("p", { className: "muted" }, "Finux puts GPT, Claude, Grok, Gemini and Muse in one workspace. You can sign in with an fOTR sound key: a small audio file that holds your identity, locked with your passphrase. There's no password on our server to steal, because the server only ever sees your public key."),
       h("div", { className: "card" }, h("div", { className: "tabs-auth", role: "tablist" }, tabIn, tabNew), pane),
       h("a", { className: "local-link", href: "/local" }, "Run Frost.it locally or connect Signal ↗"),
       h("p", { className: "small muted" }, "fOTR sound keys use your browser's built-in encryption (ECDSA P-256, AES-256-GCM, PBKDF2). The design hasn't had an independent security audit yet."),
@@ -228,6 +228,24 @@ function signInForm(): HTMLElement {
       go.disabled = false;
     }
   };
+  const google = h("button", { type: "button", hidden: true }, "Sign in with Google") as HTMLButtonElement;
+  form.append(google);
+  void api<{ enabled: boolean }>("/api/auth/google/status").then(({ enabled }) => { google.hidden = !enabled; }).catch(() => {});
+  google.onclick = async () => {
+    google.disabled = true;
+    try {
+      const { authorizationUrl } = await api<{ authorizationUrl: string }>("/api/auth/google/start", { body: {} });
+      const target = new URL(authorizationUrl);
+      if (target.origin !== "https://accounts.google.com" || target.pathname !== "/o/oauth2/v2/auth") throw new Error("Unexpected sign-in page");
+      location.assign(target.href);
+    } catch { toast("Couldn’t start Google sign-in. Your sound key still works.", true); google.disabled = false; }
+  };
+  const url = new URL(location.href);
+  if (url.searchParams.get("google") === "unavailable") {
+    url.searchParams.delete("google");
+    history.replaceState(null, "", url.href);
+    status.textContent = "Google sign-in couldn’t verify a linked account. Try again or use your sound key.";
+  }
   return form;
 }
 
@@ -249,7 +267,7 @@ function createForm(invite: string): HTMLElement {
     h("label", {}, "Passphrase (12 characters or more)"), pass,
     h("label", {}, "Passphrase again"), pass2,
     h("label", {}, "Invite code"), inv,
-    h("div", { className: "warn small" }, "Your sound key and passphrase are the only way into your account. Nobody, including the site owner, can recover them for you. Keep the file somewhere safe, like a password manager or a USB stick, and don't convert it to MP3."),
+    h("div", { className: "warn small" }, "Keep your sound key and passphrase even if your account also has Google sign-in. Nobody, including the site owner, can recover them for you. Keep the file somewhere safe, like a password manager or a USB stick, and don't convert it to MP3."),
     h("div", { style: "margin-top:16px" }, go), status);
   form.onsubmit = async (e) => {
     e.preventDefault();
@@ -1471,7 +1489,7 @@ async function connectModal() {
   const c = sessionStorage.getItem("fz_connect");
   if (!c) return;
   sessionStorage.removeItem("fz_connect");
-  let info: { app: string; host: string };
+  let info: { app: string; host: string; statusOnly?: boolean };
   try { info = await api("/api/oauth/request", { body: { connect: c } }); } catch (e: any) { return toast(e.message, true); }
   const allow = h("button", { className: "primary" }, `Allow ${info.app}`);
   const deny = h("button", {}, "Cancel");
@@ -1482,8 +1500,8 @@ async function connectModal() {
   };
   deny.onclick = () => ($("modal") as HTMLDialogElement).close();
   modal(h("h2", {}, `Connect ${info.app} to Finux?`),
-    h("p", {}, `${info.app} (${info.host}) will be able to ask your AIs in Finux and read your recent answers, as you.`),
-    h("p", { className: "small muted" }, "It uses your own API keys, and answers are saved in your Finux history. It never sees your keys or your sound key. To disconnect, remove Finux in that app's settings."),
+    h("p", {}, info.statusOnly ? `${info.app} (${info.host}) can check whether your FrozenGPT connector is online.` : `${info.app} (${info.host}) will be able to ask your AIs in Finux and read your recent answers, as you.`),
+    h("p", { className: "small muted" }, info.statusOnly ? "This does not grant access to your history, API keys, billing, or admin controls. Disconnect from Gemini’s Connected Apps settings." : "It uses your own API keys, and answers are saved in your Finux history. It never sees your keys or your sound key. To disconnect, remove Finux in that app's settings."),
     h("div", { className: "row", style: "margin-top:14px" }, allow, deny));
 }
 

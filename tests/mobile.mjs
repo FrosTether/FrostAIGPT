@@ -107,3 +107,39 @@ test("local assistant and Signal downloads are public, static and independent of
   assert.doesNotMatch(code, /FINUX_VAULT|STRIPE_SECRET|OPENAI_API_KEY/);
   assert.equal((await get("/.env")).status, 404);
 });
+
+test("mobile Google sign-in is opt-in and reaches only the Google authorization endpoint", async (t) => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || "/usr/bin/chromium" });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 568 }, isMobile: true, hasTouch: true, serviceWorkers: "block" });
+  page.setDefaultTimeout(5000);
+  const origin = "https://test.invalid";
+  const env = { DB: database().db };
+  let authorized = null;
+  await page.route("**/*", async (route) => {
+    const req = route.request(), url = new URL(req.url());
+    if (url.origin === "https://accounts.google.com" && url.pathname === "/o/oauth2/v2/auth") {
+      authorized = url;
+      return route.fulfill({ status: 200, contentType: "text/plain", body: "Google authorization (intercepted)" });
+    }
+    if (url.origin !== origin) return route.abort();
+    const res = await worker.fetch(new Request(url, { method: req.method(), headers: await req.allHeaders(), body: req.postDataBuffer() }), env);
+    await route.fulfill({ status: res.status, headers: Object.fromEntries(res.headers), body: Buffer.from(await res.arrayBuffer()) });
+  });
+  await page.goto(origin);
+  const button = page.getByRole("button", { name: "Sign in with Google" });
+  await page.getByText("Unlock and sign in").waitFor();
+  assert.equal(await button.count(), 0);
+  Object.assign(env, {
+    GOOGLE_SIGNIN_CLIENT_ID: "fixture.apps.googleusercontent.com",
+    GOOGLE_SIGNIN_CLIENT_SECRET: "local-fixture",
+    GOOGLE_SIGNIN_CALLBACK: origin + "/auth/google/callback",
+  });
+  await page.reload();
+  await button.waitFor();
+  await button.click();
+  await page.getByText("Google authorization (intercepted)").waitFor();
+  assert.equal(authorized?.searchParams.get("scope"), "openid");
+  assert.equal(authorized?.searchParams.get("code_challenge_method"), "S256");
+  assert.equal(authorized?.searchParams.get("redirect_uri"), origin + "/auth/google/callback");
+});

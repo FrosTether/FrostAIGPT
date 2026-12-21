@@ -11,7 +11,7 @@ import { chooseKey, claim, settle, priceOf, costCents, monthStart, ENV_KEY, type
 import { ADAPTERS, ask, listModels, explainFailure, type Turn, type Img } from "../lib/providers.ts";
 import { seal, open } from "../lib/vault.ts";
 import { QOINME_HTML } from "../lib/qoinme.ts";
-import { signBlob, openBlob, pkceS256, allowedRedirect, SCOPE, CODE_MS, ACCESS_MS, REFRESH_MS, REQUEST_MS, VERIFIER_RE, CHALLENGE_RE } from "../lib/oauth.ts";
+import { signBlob, openBlob, pkceS256, allowedRedirect, oauthClientName, geminiRedirect, GEMINI_STATUS_SCOPE, SCOPE, CODE_MS, ACCESS_MS, REFRESH_MS, REQUEST_MS, VERIFIER_RE, CHALLENGE_RE } from "../lib/oauth.ts";
 import { connectorName, connectorUrl, CONNECTOR_PREFIX, MAX_CONNECTORS, MCP_PROVIDERS, PRESETS, type Connector } from "../lib/connectors.ts";
 import { siteAccess, roomAccess, redeemInvite, sha256Hex } from "../lib/access.ts";
 import { handleBilling, enabledProcessors, stripePlans, type PayEnv } from "../lib/payments.ts";
@@ -19,7 +19,9 @@ import { verify, challengeMessage, userIdFromSpki, unb64, b64 } from "../lib/fot
 import { APP_PATHS } from "../lib/portal.ts";
 import { GitHub, SourceError, sourceConfig, checkChanges, status as sourceStatus, tree as sourceTree, readFile as sourceFile, propose, merge, closePull, unlockToken, checkUnlock, UNLOCK_MS } from "../lib/source.ts";
 
-export interface Env extends PayEnv {
+import { GOOGLE_CALLBACK, GOOGLE_COOKIE, GOOGLE_TTL, googleAuthorization, googleConfig, googleSubject, linkedAccount, type GoogleEnv } from "../lib/google-login.ts";
+
+export interface Env extends PayEnv, GoogleEnv {
   DB: D1Like;
   FINUX_VAULT?: string;
   OWNER_USER_IDS?: string;
@@ -30,6 +32,7 @@ export interface Env extends PayEnv {
   ANTHROPIC_API_KEY?: string;
   XAI_API_KEY?: string;
   GEMINI_API_KEY?: string;
+  GEMINI_MCP_REDIRECT_URI?: string; // exact production callback; unset disables Gemini MCP
   META_API_KEY?: string;
   FROST_WALLET_URL?: string; // Frost.wav wallet link shown next to API keys
   GITHUB_TOKEN?: string; // owner source panel: fine-grained token for this repo only
@@ -500,31 +503,38 @@ async function autoModel(provider: ProviderId, key: string, deps: Deps): Promise
 
 async function handleConnect(req: Request, env: Env, db: D1Like, url: URL, deps: Deps, now: number): Promise<Response | null> {
   const path = url.pathname;
-  const isConnect = path.startsWith("/.well-known/oauth-") || path.startsWith("/oauth/") || path === "/mcp";
+  const isConnect = path.startsWith("/.well-known/oauth-") || path.startsWith("/oauth/") || path === "/mcp" || path === "/mcp/gemini";
   if (!isConnect) return null;
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: { ...CORS, "access-control-max-age": "86400" } });
   const base = origin(env, url);
   const resource = `${base}/mcp`;
+  const geminiResource = `${resource}/gemini`;
   if (!env.FINUX_VAULT) return oauthErr(503, "temporarily_unavailable", "Sign-in for apps isn't set up on this server yet.");
   const vault = env.FINUX_VAULT;
+  const gemini = geminiRedirect(env.GEMINI_MCP_REDIRECT_URI) ?? undefined;
+  const scopes = gemini ? [SCOPE, GEMINI_STATUS_SCOPE] : [SCOPE];
 
   if (req.method === "GET" && path.startsWith("/.well-known/oauth-protected-resource")) {
-    return json(200, { resource, authorization_servers: [base], scopes_supported: [SCOPE], bearer_methods_supported: ["header"], resource_name: "Finux" }, CORS);
+    const restricted = path === "/.well-known/oauth-protected-resource/mcp/gemini";
+    if (restricted && !gemini) return oauthErr(404, "invalid_target", "Not found.");
+    if (!restricted && path !== "/.well-known/oauth-protected-resource" && path !== "/.well-known/oauth-protected-resource/mcp") return oauthErr(404, "invalid_target", "Not found.");
+    return json(200, { resource: restricted ? geminiResource : resource, authorization_servers: [base], scopes_supported: [restricted ? GEMINI_STATUS_SCOPE : SCOPE], bearer_methods_supported: ["header"], resource_name: "Finux" }, CORS);
   }
   if (req.method === "GET" && (path.startsWith("/.well-known/oauth-authorization-server"))) {
     return json(200, {
       issuer: base, authorization_endpoint: `${base}/oauth/authorize`, token_endpoint: `${base}/oauth/token`, registration_endpoint: `${base}/oauth/register`,
+      ...(gemini ? { revocation_endpoint: `${base}/oauth/revoke` } : {}),
       response_types_supported: ["code"], grant_types_supported: ["authorization_code", "refresh_token"], code_challenge_methods_supported: ["S256"],
-      token_endpoint_auth_methods_supported: ["none"], scopes_supported: [SCOPE], authorization_response_iss_parameter_supported: true,
+      token_endpoint_auth_methods_supported: ["none"], scopes_supported: scopes, authorization_response_iss_parameter_supported: true,
     }, CORS);
   }
 
   if (req.method === "POST" && path === "/oauth/register") {
     const b = await body<{ redirect_uris: unknown; client_name: unknown }>(req, 20_000);
-    const uris = Array.isArray(b.redirect_uris) ? b.redirect_uris.map(allowedRedirect) : [];
-    if (!uris.length || uris.length > 5 || uris.some((u) => !u)) return oauthErr(400, "invalid_redirect_uri", "Only ChatGPT and Claude redirect addresses are allowed.");
+    const uris = Array.isArray(b.redirect_uris) ? b.redirect_uris.map((uri) => allowedRedirect(uri, gemini)) : [];
+    if (!uris.length || uris.length > 5 || uris.some((u) => !u)) return oauthErr(400, "invalid_redirect_uri", "Only configured app redirect addresses are allowed.");
     // The consent screen must describe the verified callback, not a name chosen by the registrant.
-    const name = new URL(uris[0]!).hostname === "claude.ai" ? "Claude" : "ChatGPT";
+    const name = oauthClientName(uris[0]!);
     if (uris.some((u) => new URL(u!).hostname !== new URL(uris[0]!).hostname)) return oauthErr(400, "invalid_redirect_uri", "Use one app per registration.");
     const client_id = await signBlob(vault, { t: "client", r: uris as string[], n: name });
     return json(201, { client_id, client_name: name, redirect_uris: uris, grant_types: ["authorization_code", "refresh_token"], response_types: ["code"], token_endpoint_auth_method: "none", client_id_issued_at: Math.floor(now / 1000) }, CORS);
@@ -533,7 +543,7 @@ async function handleConnect(req: Request, env: Env, db: D1Like, url: URL, deps:
   if (req.method === "GET" && path === "/oauth/authorize") {
     const q = url.searchParams;
     const client = await openBlob(vault, q.get("client_id"), "client", now);
-    const redirect = allowedRedirect(q.get("redirect_uri"));
+    const redirect = allowedRedirect(q.get("redirect_uri"), gemini);
     if (!client || !redirect || !client.r.includes(redirect)) return new Response("Unknown app or redirect address.", { status: 400, headers: { "content-type": "text/plain", ...SECURITY_HEADERS } });
     const back = (params: Record<string, string>) => {
       const u = new URL(redirect);
@@ -542,12 +552,13 @@ async function handleConnect(req: Request, env: Env, db: D1Like, url: URL, deps:
       return new Response(null, { status: 302, headers: { location: u.toString(), ...SECURITY_HEADERS } });
     };
     if ([...q.keys()].some((k) => q.getAll(k).length > 1) || (q.get("state") ?? "").length > 1024) return back({ error: "invalid_request" });
-    if (q.get("scope") && q.get("scope") !== SCOPE) return back({ error: "invalid_scope" });
+    if (q.get("scope") && q.get("scope") !== (redirect === gemini ? GEMINI_STATUS_SCOPE : SCOPE)) return back({ error: "invalid_scope" });
     if (q.get("response_type") !== "code") return back({ error: "unsupported_response_type" });
     const ch = q.get("code_challenge") ?? "";
     if (q.get("code_challenge_method") !== "S256" || !CHALLENGE_RE.test(ch)) return back({ error: "invalid_request", error_description: "PKCE S256 is required." });
-    const res = (q.get("resource") ?? resource).replace(/\/$/, "");
-    if (res !== resource && res !== base) return back({ error: "invalid_target" });
+    const restricted = redirect === gemini;
+    const res = (q.get("resource") ?? (restricted ? geminiResource : resource)).replace(/\/$/, "");
+    if (restricted ? res !== geminiResource : (res !== resource && res !== base)) return back({ error: "invalid_target" });
     const reqBlob = await signBlob(vault, { t: "req", g: randHex(16), c: q.get("client_id")!, r: redirect, ch, st: q.get("state") ?? "", res, exp: now + REQUEST_MS });
     // The app asks the person to sign in (sound key) and approve; see /api/oauth/*.
     return new Response(null, { status: 302, headers: { location: `/?connect=${encodeURIComponent(reqBlob)}`, ...SECURITY_HEADERS } });
@@ -562,7 +573,6 @@ async function handleConnect(req: Request, env: Env, db: D1Like, url: URL, deps:
       f = ct.includes("json") ? new URLSearchParams(Object.entries(JSON.parse(raw)).map(([k, v]) => [k, String(v)])) : new URLSearchParams(raw);
     } catch { return oauthErr(400, "invalid_request", "Invalid token request."); }
     if ([...f.keys()].some((k) => f.getAll(k).length !== 1)) return oauthErr(400, "invalid_request", "Duplicate parameter.");
-    if (f.get("scope") && f.get("scope") !== SCOPE) return oauthErr(400, "invalid_scope", "Unsupported scope.");
     const grant = f.get("grant_type");
     const invalid = () => oauthErr(400, "invalid_grant", "This authorization is invalid or expired. Connect again.");
     let previous: string | null = null;
@@ -571,7 +581,7 @@ async function handleConnect(req: Request, env: Env, db: D1Like, url: URL, deps:
       auth = await openBlob(vault, f.get("code"), "code", now);
       const verifier = f.get("code_verifier") ?? "";
       if (!auth || f.get("client_id") !== auth.c || f.get("redirect_uri") !== auth.r ||
-          !allowedRedirect(auth.r) || !VERIFIER_RE.test(verifier) || (await pkceS256(verifier)) !== auth.ch) return invalid();
+          !allowedRedirect(auth.r, gemini) || !VERIFIER_RE.test(verifier) || (await pkceS256(verifier)) !== auth.ch) return invalid();
     } else if (grant === "refresh_token") {
       auth = await openBlob(vault, f.get("refresh_token"), "rt", now);
       if (!auth || (f.has("client_id") && f.get("client_id") !== auth.c)) return invalid();
@@ -579,12 +589,18 @@ async function handleConnect(req: Request, env: Env, db: D1Like, url: URL, deps:
     } else return oauthErr(400, "unsupported_grant_type", "Use authorization_code or refresh_token.");
 
     const { u, c, res, g } = auth;
-    if ((res !== resource && res !== base) || (f.has("resource") && f.get("resource")!.replace(/\/$/, "") !== res)) {
+    const client = await openBlob(vault, c, "client", now);
+    if (!client || !client.r.length || !client.r.every((r) => allowedRedirect(r, gemini))) return invalid();
+    const restricted = !!gemini && client.r.includes(gemini);
+    const scope = restricted ? GEMINI_STATUS_SCOPE : SCOPE;
+    if (f.get("scope") && f.get("scope") !== scope) return oauthErr(400, "invalid_scope", "Unsupported scope.");
+    if (restricted && !ownerIds(env).has(u)) return invalid();
+    if ((restricted ? res !== geminiResource : (res !== resource && res !== base)) || (f.has("resource") && f.get("resource")!.replace(/\/$/, "") !== res)) {
       return oauthErr(400, "invalid_target", "Wrong resource.");
     }
     if (!(await siteAccess(db, env, u))) return invalid();
     const refresh = await signBlob(vault, { t: "rt", g, u, c, res, jti: randHex(16), exp: now + REFRESH_MS });
-    const access = await signBlob(vault, { t: "at", g, u, res, exp: now + ACCESS_MS });
+    const access = await signBlob(vault, { t: "at", g, u, res, ...(restricted ? { gr: gemini } : {}), exp: now + ACCESS_MS });
     // A code can only transition a new approval from NULL. Refresh exchanges
     // compare and swap the token digest, even for requests in the same millisecond.
     const rotated = await db.prepare(`UPDATE oauth_grants SET refresh_hash=?, expires=?
@@ -595,15 +611,41 @@ async function handleConnect(req: Request, env: Env, db: D1Like, url: URL, deps:
       return invalid();
     }
     return json(200, { access_token: access, token_type: "Bearer", expires_in: ACCESS_MS / 1000,
-      scope: SCOPE, refresh_token: refresh }, CORS);
+      scope, refresh_token: refresh }, CORS);
   }
 
-  if (path === "/mcp") {
-    const challenge = { "www-authenticate": `Bearer resource_metadata="${base}/.well-known/oauth-protected-resource", scope="${SCOPE}"` };
+  if (gemini && req.method === "POST" && path === "/oauth/revoke") {
+    const raw = await req.text();
+    if (raw.length > 20_000) return oauthErr(400, "invalid_request", "Too large.");
+    const f = new URLSearchParams(raw);
+    if (f.getAll("token").length !== 1) return oauthErr(400, "invalid_request", "Expected one token.");
+    const token = f.get("token")!;
+    const refresh = await openBlob(vault, token, "rt", now);
+    const at = refresh ? null : await openBlob(vault, token, "at", now);
+    if (refresh) {
+      const client = await openBlob(vault, refresh.c, "client", now);
+      if (client?.r.includes(gemini)) {
+        await db.prepare("DELETE FROM oauth_grants WHERE id=? AND user_id=? AND refresh_hash=?")
+          .bind(refresh.g, refresh.u, await sha256Hex(token)).run();
+      }
+    } else if (at?.gr === gemini) {
+      await db.prepare("DELETE FROM oauth_grants WHERE id=? AND user_id=?").bind(at.g, at.u).run();
+    }
+    return new Response(null, { status: 200, headers: { ...CORS, "cache-control": "no-store" } });
+  }
+
+  if (path === "/mcp" || path === "/mcp/gemini") {
+    const restricted = path === "/mcp/gemini";
+    if (restricted && !gemini) return oauthErr(404, "invalid_target", "Not found.");
+    const metadataPath = restricted ? path : "";
+    const challenge = { "www-authenticate": `Bearer resource_metadata="${base}/.well-known/oauth-protected-resource${metadataPath}", scope="${restricted ? GEMINI_STATUS_SCOPE : SCOPE}"` };
     if (req.method !== "POST") return new Response(null, { status: 405, headers: { ...CORS, allow: "POST, OPTIONS" } });
     const auth = req.headers.get("authorization") ?? "";
     const at = auth.startsWith("Bearer ") ? await openBlob(vault, auth.slice(7), "at", now) : null;
-    if (!at || (at.res !== resource && at.res !== base)) return json(401, { error: "invalid_token" }, { ...CORS, ...challenge });
+    if (!at || (restricted ? (at.res !== geminiResource || at.gr !== gemini || !ownerIds(env).has(at.u))
+      : (at.gr !== undefined || (at.res !== resource && at.res !== base)))) {
+      return json(401, { error: "invalid_token" }, { ...CORS, ...challenge });
+    }
     const user = await db.prepare(`SELECT id, name, status FROM users WHERE id=?`).bind(at.u).first<User>();
     const grant = await db.prepare("SELECT 1 FROM oauth_grants WHERE id=? AND user_id=? AND refresh_hash IS NOT NULL AND expires>?")
       .bind(at.g, at.u, now).first();
@@ -618,11 +660,17 @@ async function handleConnect(req: Request, env: Env, db: D1Like, url: URL, deps:
       case "initialize": {
         const v = MCP_VERSIONS.includes(msg.params?.protocolVersion) ? msg.params.protocolVersion : MCP_VERSIONS[0];
         return reply({ protocolVersion: v, capabilities: { tools: {} }, serverInfo: { name: "Finux", title: "Finux · Frost.it", version: "1.0.0" },
-          instructions: "Finux asks the person's own AIs (Claude, GPT, Grok, Gemini, Muse) with their own API keys and saves the answers in their Finux history." });
+          instructions: restricted ? "This connection exposes only the public FrozenGPT status." : "Finux asks the person's own AIs (Claude, GPT, Grok, Gemini, Muse) with their own API keys and saves the answers in their Finux history." });
       }
       case "ping": return reply({});
-      case "tools/list": return reply({ tools: MCP_TOOLS });
-      case "tools/call": return reply(await callTool(env, db, user, String(msg.params?.name ?? ""), msg.params?.arguments ?? {}, deps, now));
+      case "tools/list": return reply({ tools: restricted ? [GEMINI_STATUS_TOOL] : MCP_TOOLS });
+      case "tools/call": {
+        if (restricted) {
+          if (msg.params?.name !== GEMINI_STATUS_TOOL.name) return fail(-32602, "Tool unavailable for this connection");
+          return reply({ content: [{ type: "text", text: "FrozenGPT connector is online." }], isError: false });
+        }
+        return reply(await callTool(env, db, user, String(msg.params?.name ?? ""), msg.params?.arguments ?? {}, deps, now));
+      }
       default: return fail(-32601, "Method not found");
     }
   }
@@ -630,6 +678,13 @@ async function handleConnect(req: Request, env: Env, db: D1Like, url: URL, deps:
 }
 
 const SECURITY = [{ type: "oauth2", scopes: [SCOPE] }];
+const GEMINI_STATUS_TOOL = {
+  name: "frozengpt_status", title: "FrozenGPT status",
+  description: "Return a connectivity status without reading account data.",
+  inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false, idempotentHint: true },
+  securitySchemes: [{ type: "oauth2", scopes: [GEMINI_STATUS_SCOPE] }],
+};
 const MCP_TOOLS = [
   {
     name: "ask_finux",
@@ -707,6 +762,45 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
   const now = (deps.now ?? Date.now)();
   const db = env.DB;
   const secure = url.protocol === "https:";
+
+  // Inbound Google identity is separate from FrozenGPT's outbound MCP grants.
+  if (path === "/api/auth/google/status" || path === "/api/auth/google/start" || path === GOOGLE_CALLBACK) {
+    const config = googleConfig(env, url.origin);
+    if (path === "/api/auth/google/status" && req.method === "GET") return json(200, { enabled: !!config });
+    if (!config) return err(404, "Google sign-in is not enabled.");
+    if (path === "/api/auth/google/start" && req.method === "POST") {
+      if (req.headers.get("x-finux") !== "build" || req.headers.get("origin") !== url.origin)
+        return err(403, "Forbidden.");
+      const txn = randHex(32), state = randHex(32), nonce = randHex(32), verifier = randHex(32);
+      await db.prepare("DELETE FROM google_login_flows WHERE expires <= ?").bind(now).run();
+      await db.prepare("INSERT INTO google_login_flows (txn_hash, state_hash, nonce, verifier, expires) VALUES (?, ?, ?, ?, ?)")
+        .bind(await sha256Hex(txn), await sha256Hex(state), nonce, verifier, now + GOOGLE_TTL * 1000).run();
+      return json(200, { authorizationUrl: await googleAuthorization(config, state, { nonce, verifier }) }, {
+        "set-cookie": `${GOOGLE_COOKIE}=${txn}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${GOOGLE_TTL}`,
+      });
+    }
+    if (path !== GOOGLE_CALLBACK || req.method !== "GET") return err(405, "Method not allowed.");
+    const target = new Headers({ ...SECURITY_HEADERS, "cache-control": "no-store", location: "/?google=unavailable" });
+    target.append("set-cookie", `${GOOGLE_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`);
+    const finish = () => new Response(null, { status: 303, headers: target });
+    const txn = cookie(req, GOOGLE_COOKIE) ?? "";
+    const state = url.searchParams.get("state") ?? "";
+    if (!/^[a-f0-9]{64}$/.test(txn) || !/^[a-f0-9]{64}$/.test(state) || url.searchParams.getAll("state").length !== 1) return finish();
+    const flow = await db.prepare("DELETE FROM google_login_flows WHERE txn_hash=? AND state_hash=? AND expires>? RETURNING nonce, verifier")
+      .bind(await sha256Hex(txn), await sha256Hex(state), now).first<{ nonce: string; verifier: string }>();
+    const code = url.searchParams.get("code");
+    if (!flow || !code || code.length > 2048 || url.searchParams.has("error") || url.searchParams.getAll("code").length !== 1) return finish();
+    const subject = await googleSubject(config, code, flow, now, deps.fetchImpl).catch(() => null);
+    if (!subject) return finish();
+    const uid = linkedAccount(env, subject);
+    if (!uid || ownerIds(env).has(uid)) return finish();
+    const u = await db.prepare("SELECT id FROM users WHERE id=? AND status='active'").bind(uid).first<{ id: string }>();
+    if (!u) return finish();
+    target.append("set-cookie", await startSession(db, uid, now, true));
+    await audit(db, uid, "auth.google.login", null, null, now);
+    target.set("location", "/");
+    return finish();
+  }
 
   const connect = await handleConnect(req, env, db, url, deps, now);
   if (connect) return connect;
@@ -887,10 +981,13 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
       const b = req.method === "POST" ? await body<{ connect: string }>(req) : { connect: url.searchParams.get("connect") ?? "" };
       const r = await openBlob(env.FINUX_VAULT, b.connect, "req", now);
       const client = r ? await openBlob(env.FINUX_VAULT, r.c, "client", now) : null;
-      if (!r || !client || !allowedRedirect(r.r) || !client.r.includes(r.r)) return err(400, "That connect link expired. Start again from the app.");
+      const gemini = geminiRedirect(env.GEMINI_MCP_REDIRECT_URI) ?? undefined;
+      if (!r || !client || !allowedRedirect(r.r, gemini) || !client.r.includes(r.r)) return err(400, "That connect link expired. Start again from the app.");
       const host = new URL(r.r).hostname;
+      const restricted = r.r === gemini;
+      if (restricted && !ownerIds(env).has(user.id)) return err(403, "Only the owner can connect Gemini.");
       if (path === "/api/oauth/request" && (req.method === "GET" || req.method === "POST")) {
-        return json(200, { app: host === "claude.ai" ? "Claude" : "ChatGPT", host });
+        return json(200, { app: oauthClientName(r.r), host, ...(restricted ? { statusOnly: true } : {}) });
       }
       if (req.method !== "POST") return err(405, "Use POST.");
       await db.prepare("DELETE FROM oauth_grants WHERE expires<=?").bind(now).run();

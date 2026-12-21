@@ -8,14 +8,27 @@ const b64u = (u: Uint8Array) => btoa(String.fromCharCode(...u)).replace(/\+/g, "
 const unb64u = (s: string) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4)), (c) => c.charCodeAt(0));
 
 export const SCOPE = "frozengpt";
+export const GEMINI_STATUS_SCOPE = "frozengpt.status";
+
+/** Production Gemini callback must be pinned to the exact URI supplied by Google. */
+export function geminiRedirect(v: unknown): string | null {
+  return typeof v === "string" && /^https:\/\/oauth-redirect\.googleusercontent\.com\/[ar]\/[A-Za-z0-9_/-]{1,500}$/.test(v)
+    && !v.endsWith("/") && !v.includes("//", 8) ? v : null;
+}
+
+export function oauthClientName(redirect: string): string {
+  if (geminiRedirect(redirect)) return "Gemini";
+  return new URL(redirect).hostname === "claude.ai" ? "Claude" : "ChatGPT";
+}
 export const CODE_MS = 120_000;
 export const ACCESS_MS = 3_600_000;
 export const REFRESH_MS = 30 * 86_400_000;
 export const REQUEST_MS = 15 * 60_000;
 
 /** Where an OAuth client may send people back to. Only ChatGPT and Claude, over https. */
-export function allowedRedirect(v: unknown): string | null {
+export function allowedRedirect(v: unknown, pinnedGemini?: string): string | null {
   if (typeof v !== "string") return null;
+  if (v === pinnedGemini && geminiRedirect(v)) return v;
   if (v === "https://claude.ai/api/mcp/auth_callback" ||
       v === "https://chatgpt.com/connector_platform_oauth_redirect" ||
       /^https:\/\/chatgpt\.com\/connector\/oauth\/[A-Za-z0-9_-]{1,160}$/.test(v)) return v;
@@ -32,7 +45,7 @@ export type Blob =
   | { t: "client"; r: string[]; n: string }
   | { t: "req"; g: string; c: string; r: string; ch: string; st: string; res: string; exp: number }
   | { t: "code"; g: string; u: string; c: string; r: string; ch: string; res: string; exp: number }
-  | { t: "at"; g: string; u: string; res: string; exp: number }
+  | { t: "at"; g: string; u: string; res: string; gr?: string; exp: number }
   | { t: "rt"; g: string; jti: string; u: string; c: string; res: string; exp: number };
 
 export async function signBlob(vaultHex: string, b: Blob): Promise<string> {
