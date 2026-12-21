@@ -19,10 +19,13 @@ import { handleBilling, enabledProcessors, stripePlans, type PayEnv } from "../l
 import { cleanKey, detectProvider, explainKeyCheck, KEY_GUIDE } from "../lib/keyhelp.ts";
 import { verify, challengeMessage, userIdFromSpki, unb64, b64 } from "../lib/fotr.ts";
 import { APP_PATHS, isFrostItHost, frostItManifest } from "../lib/portal.ts";
+import { googleReady, safeNext, randomToken, s256, authUrl, checkIdToken, GOOGLE_TOKEN, STATE_MS, STATE_COOKIE } from "../lib/google.ts";
 import { isCookieHost, COOKIE_PATHS, COOKIE_KINDS, COOKIE_ORDER, MAX_ITEMS, cleanBody, cleanDue, cleanZone, cookiePrompt, cookieManifest, parseActions, type CookieItem, type CookieKind } from "../lib/cookie.ts";
 import { GitHub, SourceError, sourceConfig, checkChanges, status as sourceStatus, tree as sourceTree, readFile as sourceFile, propose, merge, closePull, unlockToken, checkUnlock, UNLOCK_MS } from "../lib/source.ts";
 
 export interface Env extends PayEnv {
+  GOOGLE_CLIENT_ID?: string; // Sign in with Google: OAuth client ID (Web application)
+  GOOGLE_CLIENT_SECRET?: string; // its client secret (a Worker secret)
   DB: D1Like;
   FINUX_VAULT?: string;
   OWNER_USER_IDS?: string;
@@ -949,6 +952,7 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
     return new Response(JSON.stringify(links),
       { headers: { "content-type": "application/json", "cache-control": "public, max-age=3600", ...SECURITY_HEADERS } });
   }
+  if (req.method === "GET" && (path === "/auth/google/start" || path === "/auth/google/callback")) return handleGoogle(req, env, db, url, deps, now, secure);
   if (!path.startsWith("/api/")) return new Response("Not found", { status: 404 });
 
   // Payment webhooks authenticate by signature, not by session or header.
@@ -1048,6 +1052,8 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
         stripePlans: enabledProcessors(env).includes("stripe") ? stripePlans(env) : [],
         wallet: walletUrl(env),
         plans: { free: PLANS.free, light: PLANS.light, pro: PLANS.pro },
+        google: { ready: googleReady(env), email: (await db.prepare(`SELECT email FROM google_links WHERE user_id=?`).bind(user.id).first<{ email: string | null }>().catch(() => null))?.email ?? null,
+          linked: !!(await db.prepare(`SELECT 1 AS x FROM google_links WHERE user_id=?`).bind(user.id).first().catch(() => null)) },
       });
     }
 
@@ -1095,6 +1101,18 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
     if (!(await siteAccess(db, env, user.id))) return err(403, "Your access request is waiting for the owner's approval.", { code: "pending" });
 
     if (req.method === "POST" && path === "/api/ask") return handleAsk(req, env, db, user, deps, now);
+    if (req.method === "POST" && path === "/api/google/link") {
+      // Linking adds a way into this account, so only the signed-in person can start it, from the app.
+      if (!googleReady(env)) return err(503, "Google sign-in isn't set up on this site yet.");
+      const b = await body<{ next: string }>(req);
+      const start = await googleStart(db, env, url, "link", user.id, safeNext(b.next), now, secure);
+      return json(200, { url: start.location }, { "set-cookie": start.cookie });
+    }
+    if (req.method === "POST" && path === "/api/google/unlink") {
+      await db.prepare(`DELETE FROM google_links WHERE user_id=?`).bind(user.id).run();
+      await audit(db, user.id, "google.unlink", null, null, now);
+      return json(200, { ok: true });
+    }
     if (path.startsWith("/api/cookie/")) return handleCookie(req, env, db, user, url, deps, now);
     if (req.method === "POST" && path === "/api/images") return handleImage(req, env, db, user, deps, now);
 
@@ -1671,4 +1689,69 @@ async function chainView(env: Env, deps: Deps, now: number): Promise<unknown> {
   }
   chainCache = { at: now, body };
   return body;
+}
+
+// ---------- Sign in with Google ----------
+async function googleStart(db: D1Like, env: Env, url: URL, mode: "login" | "link", userId: string | null, next: string, now: number, secure: boolean) {
+  const state = randomToken(), verifier = randomToken(48), nonce = randomToken(), browser = randomToken();
+  await db.prepare(`DELETE FROM google_states WHERE expires<?`).bind(now).run();
+  await db.prepare(`INSERT INTO google_states (state, verifier, nonce, mode, user_id, next, browser_hash, expires) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+    .bind(state, verifier, nonce, mode, userId, next, await sha256Hex(browser), now + STATE_MS).run();
+  const location = authUrl({ clientId: env.GOOGLE_CLIENT_ID!.trim(), redirectUri: `${url.origin}/auth/google/callback`, state, nonce, challenge: await s256(verifier) });
+  // Lax so it comes back on Google's redirect; it ties the answer to the browser that asked.
+  const cookie = `${STATE_COOKIE}=${browser}; Path=/auth/google; HttpOnly; SameSite=Lax; Max-Age=${STATE_MS / 1000}${secure ? "; Secure" : ""}`;
+  return { location, cookie };
+}
+
+async function handleGoogle(req: Request, env: Env, db: D1Like, url: URL, deps: Deps, now: number, secure: boolean): Promise<Response> {
+  const back = (next: string, result: string, extra: Record<string, string> = {}) =>
+    new Response(null, { status: 302, headers: { location: `${next}?google=${result}`, "cache-control": "no-store", ...SECURITY_HEADERS, ...extra } });
+  const clearState = `${STATE_COOKIE}=; Path=/auth/google; HttpOnly; SameSite=Lax; Max-Age=0${secure ? "; Secure" : ""}`;
+  if (url.pathname === "/auth/google/start") {
+    const next = safeNext(url.searchParams.get("next"));
+    if (!googleReady(env)) return back(next, "off");
+    const start = await googleStart(db, env, url, "login", null, next, now, secure);
+    return new Response(null, { status: 302, headers: { location: start.location, "set-cookie": start.cookie, "cache-control": "no-store", ...SECURITY_HEADERS } });
+  }
+  // Callback: the state must be ours, fresh, unused, and from this browser.
+  const state = url.searchParams.get("state") ?? "";
+  const row = /^[\w-]{20,80}$/.test(state)
+    ? await db.prepare(`SELECT state, verifier, nonce, mode, user_id, next, browser_hash, expires FROM google_states WHERE state=?`).bind(state)
+        .first<{ state: string; verifier: string; nonce: string; mode: "login" | "link"; user_id: string | null; next: string; browser_hash: string; expires: number }>()
+    : null;
+  if (row) await db.prepare(`DELETE FROM google_states WHERE state=?`).bind(state).run();
+  const next = safeNext(row?.next);
+  const browser = cookie(req, STATE_COOKIE) ?? "";
+  if (!row || row.expires < now || !browser || (await sha256Hex(browser)) !== row.browser_hash) return back(next, "expired", { "set-cookie": clearState });
+  if (url.searchParams.get("error") || !url.searchParams.get("code")) return back(next, "cancelled", { "set-cookie": clearState });
+  if (!googleReady(env)) return back(next, "off", { "set-cookie": clearState });
+  let claims: ReturnType<typeof checkIdToken> = null;
+  try {
+    const r = await (deps.fetchImpl ?? fetch)(GOOGLE_TOKEN, {
+      method: "POST", redirect: "manual", signal: AbortSignal.timeout(10_000),
+      headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
+      body: new URLSearchParams({
+        code: url.searchParams.get("code")!.slice(0, 2000), client_id: env.GOOGLE_CLIENT_ID!.trim(), client_secret: env.GOOGLE_CLIENT_SECRET!.trim(),
+        redirect_uri: `${url.origin}/auth/google/callback`, grant_type: "authorization_code", code_verifier: row.verifier,
+      }).toString(),
+    });
+    const j: any = r.ok ? await r.json() : null;
+    claims = checkIdToken(j?.id_token, { clientId: env.GOOGLE_CLIENT_ID!.trim(), nonce: row.nonce, now });
+  } catch { /* treated as failed below */ }
+  if (!claims) return back(next, "failed", { "set-cookie": clearState });
+  if (row.mode === "link") {
+    const taken = await db.prepare(`SELECT user_id FROM google_links WHERE sub=?`).bind(claims.sub).first<{ user_id: string }>();
+    if (taken && taken.user_id !== row.user_id) return back(next, "taken", { "set-cookie": clearState });
+    await db.prepare(`DELETE FROM google_links WHERE user_id=?`).bind(row.user_id).run();
+    await db.prepare(`INSERT OR REPLACE INTO google_links (sub, user_id, email, created) VALUES (?, ?, ?, ?)`).bind(claims.sub, row.user_id, claims.email, now).run();
+    await audit(db, row.user_id!, "google.link", null, { email: claims.email }, now);
+    return back(next, "linked", { "set-cookie": clearState });
+  }
+  const link = await db.prepare(`SELECT g.user_id AS id FROM google_links g JOIN users u ON u.id=g.user_id WHERE g.sub=?`).bind(claims.sub).first<{ id: string }>();
+  if (!link) return back(next, "unlinked", { "set-cookie": clearState });
+  await audit(db, link.id, "auth.login.google", null, null, now);
+  const h = new Headers({ location: `${next}?google=ok`, "cache-control": "no-store", ...SECURITY_HEADERS });
+  h.append("set-cookie", clearState);
+  h.append("set-cookie", await startSession(db, link.id, now, secure));
+  return new Response(null, { status: 302, headers: h });
 }
