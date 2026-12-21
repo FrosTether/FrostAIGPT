@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "finux": {
+      "type": "http",
+      "url": "https://frozengpt.finux.tech/mcp"
+    }
+  }
+}
