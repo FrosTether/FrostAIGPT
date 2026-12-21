@@ -2,7 +2,7 @@
 import { stripActions, reminderIcs, type CookieItem, type CookieKind } from "../../lib/cookie.ts";
 import { Wave } from "./cookie-wave.ts";
 
-type Me = { user: { id: string; name: string }; member: boolean; owner: boolean };
+type Me = { user: { id: string; name: string }; member: boolean; owner: boolean; google?: { ready: boolean; linked: boolean; email: string | null } };
 type Post = { id: number; author: string; body: string; kind: string; request_id: string | null; sent: number };
 type Tab = "today" | "chat" | "lists";
 
@@ -354,8 +354,50 @@ function listsView() {
   $("view").replaceChildren(
     h("section", { className: "card" }, h("h2", {}, "Save something"), quickAdd(rerender)),
     group("Reminders", "reminder"), group("To-dos", "todo"), group("Notes", "note"),
+    googleCard(),
     h("p", { className: "small muted center" }, "Reminders ring while Cookie is open. Tap Add to calendar on one and your phone's calendar alerts you even when Cookie is closed."),
   );
+}
+
+function googleCard() {
+  const g = me?.google;
+  if (!g?.ready) return "";
+  if (g.linked) {
+    const un = h("button", { type: "button", className: "ghost small" }, "Unlink");
+    un.onclick = async () => {
+      try { await api("/api/google/unlink", { body: {} }); me!.google!.linked = false; me!.google!.email = null; toast("Google is unlinked. Sign in with your sound key from now on."); listsView(); }
+      catch (e: any) { toast(e.message, true); }
+    };
+    return h("section", { className: "card" }, h("h2", {}, "Google sign-in"),
+      h("p", {}, `On${g.email ? ` for ${g.email}` : ""}. You can sign in to Cookie with Google.`), h("p", {}, un));
+  }
+  const link = h("button", { type: "button" }, "Link Google");
+  link.onclick = async () => {
+    link.disabled = true;
+    try { location.href = (await api<{ url: string }>("/api/google/link", { body: { next: "/cookie" } })).url; }
+    catch (e: any) { toast(e.message, true); link.disabled = false; }
+  };
+  return h("section", { className: "card" }, h("h2", {}, "Google sign-in"),
+    h("p", {}, "Link your Google account, then sign in to Cookie with Google instead of your sound key."), h("p", {}, link));
+}
+
+const GOOGLE_NOTES: Record<string, [string, boolean]> = {
+  ok: ["Signed in with Google.", false],
+  linked: ["Google is linked. Next time, tap Sign in with Google.", false],
+  unlinked: ["That Google account isn't linked to Cookie yet. Sign in with your sound key, then link Google under Lists.", true],
+  taken: ["That Google account is already linked to another account.", true],
+  cancelled: ["Google sign-in was cancelled.", true],
+  expired: ["That Google sign-in took too long. Try again.", true],
+  failed: ["Google didn't confirm the sign-in. Try again.", true],
+  off: ["Google sign-in isn't set up on this site yet.", true],
+};
+function googleNote() {
+  const r = params.get("google");
+  if (!r) return;
+  params.delete("google");
+  history.replaceState(null, "", location.pathname + (params.toString() ? `?${params}` : ""));
+  const n = GOOGLE_NOTES[r];
+  if (n) toast(n[0], n[1]);
 }
 
 function signInView(pending = false) {
@@ -364,11 +406,14 @@ function signInView(pending = false) {
     h("img", { src: "/cookie-512.png", alt: "", className: "hero", width: 120, height: 120 }),
     h("h1", {}, "Cookie"),
     h("p", {}, pending ? "Your account is waiting for the owner's approval. Cookie opens once you're in." : "Your personal assistant. Sign in with your LibreTY sound key, and Cookie uses the same account and AIs."),
-    pending ? null : h("p", {}, h("a", { className: "button big", href: "/?next=cookie" }, "Sign in with your sound key"))));
+    pending ? null : h("p", {}, h("a", { className: "button big", href: "/?next=cookie" }, "Sign in with your sound key")),
+    pending ? null : h("p", {}, h("a", { className: "button big alt", href: "/auth/google/start?next=/cookie" }, "Sign in with Google")),
+    pending ? null : h("p", { className: "small muted" }, "Google works once you've linked it in Cookie after signing in with your sound key.")));
 }
 
 async function boot() {
   speakButton();
+  googleNote();
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
   try { me = await api<Me>("/api/me"); }
   catch (e: any) { if (e.status === 401) return signInView(); $("view").replaceChildren(h("p", { className: "bad" }, e.message)); return; }
