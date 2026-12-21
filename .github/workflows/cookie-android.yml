@@ -2,7 +2,7 @@ name: Cookie Android app
 # Builds Cookie's Android app (a Trusted Web Activity around
 # https://libregpt.finux.tech/cookie) with Google's Bubblewrap, set up so you can
 # pick Cookie under Settings > Apps > Default apps > Digital assistant app.
-# Cookie has to be live first, because Bubblewrap downloads its icons and manifest.
+# The app opens libregpt.finux.tech/cookie, so it works once Cookie is live there.
 # Run it from the Actions tab on your phone; download the APK from the run's artifacts.
 #
 # Signing: add these repository secrets for a permanent key (needed for Play):
@@ -88,6 +88,16 @@ jobs:
           name="${VERSION_NAME:-1.0.$RUN}"
           jq --arg n "$name" --argjson c "$RUN" '.appVersion = $n | .appVersionCode = $c' twa-manifest.json > m.json && mv m.json twa-manifest.json
           echo "VERSION_NAME=$name" >> "$GITHUB_ENV"
+
+      - name: Serve Cookie's icons from this checkout
+        # Bubblewrap downloads the icons while it generates the project. Serving them from the
+        # repo lets the app be built before Cookie is live (the app still needs Cookie live to work).
+        run: |
+          set -euo pipefail
+          (cd src/client/icons && python3 -m http.server 8765 --bind 127.0.0.1 > /tmp/icons.log 2>&1 &)
+          for i in $(seq 1 20); do curl -fsS http://127.0.0.1:8765/cookie-512.png -o /dev/null && break; sleep 0.5; done
+          cd android/cookie
+          jq '.iconUrl = "http://127.0.0.1:8765/cookie-512.png" | .maskableIconUrl = "http://127.0.0.1:8765/cookie-maskable-512.png"' twa-manifest.json > m.json && mv m.json twa-manifest.json
 
       - name: Generate the Android project
         working-directory: android/cookie
