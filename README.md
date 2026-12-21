@@ -46,7 +46,7 @@ FrozenGPT is an installable web app: it has a manifest, icons, a service worker 
 
 | Name | Kind | Notes |
 |---|---|---|
-| `DB` | D1 binding | migrations in `db/` (0001–0006, applied in order) |
+| `DB` | D1 binding | migrations in `db/` (0001–0010, applied in order) |
 | `FINUX_VAULT` | secret | 32-byte hex; encrypts saved API keys. Never regenerate it. |
 | `OWNER_USER_IDS` | var | comma-separated `fk_…` account IDs |
 | `MODEL_PRICES` | var | JSON, cents per million tokens: `{"openai:<model>":[in,out]}` |
@@ -57,10 +57,21 @@ FrozenGPT is an installable web app: it has a manifest, icons, a service worker 
 | `STRIPE_SECRET_KEY`, `STRIPE_PRICE_PRO` | secret and var | optional API checkout mode takes precedence when both are set |
 | `PUBLIC_URL` | var | e.g. `https://frozengpt.finux.tech` |
 | `ANDROID_PACKAGE`, `ANDROID_CERT_SHA256` | vars, optional | turn on `/.well-known/assetlinks.json` for the Android app |
+| `ANDROID_COOKIE_CERT_SHA256` | var, optional | adds Cookie's Android app (`tech.finux.cookie`) to the same file |
 | `GITHUB_TOKEN` | secret, optional | owner source panel: fine-grained token for this repo only (Contents and Pull requests read/write, Checks read) |
 | `SOURCE_REPO`, `SOURCE_BRANCH` | vars, optional | default `FrosTether/FrostAIGPT` and `main` |
 
 Send `checkout.session.completed`, `checkout.session.async_payment_succeeded` and `customer.subscription.*` events to `POST /api/billing/webhook/stripe`. Use the same Stripe mode for all settings. The Payment Link flow requires a paid USD 12.99 subscription with the account reference and a signed subscription period. Coupons and free trials are unsupported in this flow. Configure the customer portal before collecting payments. Apply migration 0006 before releasing the Worker.
+
+## Cookie, the personal assistant
+
+Cookie is a personal assistant on the same accounts, sound keys and AI keys: `/cookie` on every address, and `/` on `cookie.finux.tech` once that address points at this Worker (`lib/cookie.ts`, `COOKIE_HOSTS`).
+
+- **Today:** what's due, what's coming up, to-dos, and **My day**, a short summary from your AIs.
+- **Talk:** type or speak (Chrome on Android). Cookie asks the first AI you have a key for, Gemini first, and keeps its own chat history (room `cookie`, not in LibreTY's chat list). Saying "remind me…", "note…" or "that's done" saves or finishes items: the AI ends its reply with `[[remind|time|text]]`-style lines, which the server reads (`parseActions`), saves to your own list only, and the page hides.
+- **Lists:** reminders, to-dos and notes in D1 (`cookie_items`, migration 0010). Reminders ring while Cookie is open; **Add to calendar** gives a calendar file so the phone alerts when it's closed.
+- **Android:** `android/cookie` and the **Cookie Android app** workflow build `tech.finux.cookie`, with an extra entry for Android's assist action, so Cookie can be picked under Settings > Apps > Default apps > Digital assistant app. Holding the home button then opens Cookie listening. Run it after Cookie is live (Bubblewrap downloads its icons), and set `ANDROID_COOKIE_CERT_SHA256` to hide Chrome's address bar.
+- Apply migration 0010 before releasing a Worker with Cookie.
 
 ## User portal and owner admin panel
 

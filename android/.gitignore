@@ -2,4 +2,7 @@
 *
 !.gitignore
 !twa-manifest.json
+# Cookie's app: its settings and the step that makes it a phone assistant.
+!cookie/
+!cookie/make-assistant.py
 !frostit/
