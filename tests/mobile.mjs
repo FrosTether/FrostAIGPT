@@ -29,6 +29,7 @@ test("mobile registration, room isolation, drawer, settings and sign-out", async
     const overflow = await page.locator(selector).evaluate((el) => el.scrollWidth - el.clientWidth);
     assert.ok(overflow <= 1, selector + " overflows horizontally by " + overflow);
   };
+  await page.addInitScript(() => localStorage.setItem("fz_admins", '["openai","anthropic"]'));
   await page.goto("https://test.invalid/?upgrade=1#invite=" + invite);
   await page.getByPlaceholder("What should people see?").fill("Phone");
   const pass = crypto.randomUUID();
@@ -53,6 +54,12 @@ test("mobile registration, room isolation, drawer, settings and sign-out", async
   await page.locator(".plus").click();
   await page.locator(".menu").waitFor();
   await page.locator("#model-pill").click();
+  await page.getByText("Side by side", { exact: true }).last().click();
+  assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem("fz_admins"))), ["anthropic", "gemini"]);
+  await page.getByText(/Admin review by Claude and Gemini · Feminine Goddess ♊/).waitFor();
+  assert.equal(await page.locator(".prov header").filter({ hasText: "GPT" }).locator(".admin-toggle").count(), 0);
+  assert.equal(await page.locator(".prov header").filter({ hasText: "Gemini" }).locator(".admin-toggle.on").count(), 1);
+  await fits("dialog");
   await page.getByText("Pass-off chain", { exact: true }).last().click();
   await fits("dialog");
   await page.locator(".close").click();
