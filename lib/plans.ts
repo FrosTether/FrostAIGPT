@@ -29,6 +29,15 @@ export interface Plan {
   images: boolean;
 }
 
+// Prices follow a UBI formula (Jacob, Dec 20): each paid plan costs a fixed
+// share of a reference monthly universal basic income. Change the UBI amount
+// or a share here, then remake the matching Stripe Payment Link at the new price.
+export const UBI_MONTHLY_CENTS = 100_000; // $1,000 a month
+export const UBI_SHARE: Record<PaidPlanId, number> = { light: 0.005, pro: 0.013 };
+export function ubiPriceCents(plan: PaidPlanId, ubiCents = UBI_MONTHLY_CENTS): number {
+  return Math.round(ubiCents * UBI_SHARE[plan]);
+}
+
 export const PLANS: Record<PlanId, Plan> = {
   free: {
     id: "free",
@@ -49,7 +58,7 @@ export const PLANS: Record<PlanId, Plan> = {
   light: {
     id: "light",
     label: "Light",
-    priceCents: 499,
+    priceCents: ubiPriceCents("light"), // $5.00: 0.5% of the UBI
     sponsoredCentsPerMonth: 0,
     maxProvidersPerAsk: 3,
     crossReview: true,
@@ -64,7 +73,7 @@ export const PLANS: Record<PlanId, Plan> = {
   pro: {
     id: "pro",
     label: "Pro",
-    priceCents: 1299, // matches the Stripe Payment Link (Jacob, Dec 19)
+    priceCents: ubiPriceCents("pro"), // $13.00: 1.3% of the UBI; must match the Stripe Payment Link
     // Bring your own keys: the owner's server keys are never spent on customers (Jacob, Dec 19).
     sponsoredCentsPerMonth: 0,
     maxProvidersPerAsk: 5,
