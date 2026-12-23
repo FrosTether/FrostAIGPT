@@ -2,7 +2,7 @@
 // opens instantly and shows a friendly page offline. It never caches /api/,
 // so conversations, keys and files always come fresh from the server.
 const CACHE = "frozengpt-__BUILD__";
-const SHELL = ["/", "/app.js", "/app.css", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png"];
+const SHELL = ["/", "/app.js", "/app.css", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/cookie", "/cookie.js", "/cookie.css", "/cookie-192.png"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -32,7 +32,7 @@ self.addEventListener("fetch", (e) => {
   if (e.request.method !== "GET" || url.origin !== location.origin || url.pathname.startsWith("/api/")) return;
   if (e.request.mode === "navigate") {
     // Network first for the page, so updates show up right away; cached copy when offline.
-    e.respondWith(fetch(e.request).catch(() => caches.match("/")));
+    e.respondWith(fetch(e.request).catch(() => caches.match(url.pathname.startsWith("/cookie") ? "/cookie" : "/")));
     return;
   }
   if (SHELL.includes(url.pathname)) {

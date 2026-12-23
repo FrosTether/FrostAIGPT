@@ -1,0 +1,13 @@
+{
+  "name": "finux",
+  "owner": { "name": "FrosTether" },
+  "metadata": { "description": "Finux plugins for Claude Code" },
+  "plugins": [
+    {
+      "name": "finux",
+      "source": "./plugins/finux",
+      "description": "Ask your own AIs in Finux (Frost.it) from Claude, signed in with your fOTR sound key.",
+      "category": "productivity"
+    }
+  ]
+}

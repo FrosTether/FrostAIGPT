@@ -1,4 +1,7 @@
 import { govern } from "../lib/governor.ts";
+import { GEMINI_REVIEWER, teamReviewers } from "../lib/review.ts";
+export { ADMIN_PROVIDERS } from "../lib/review.ts";
+import { fit as waivFit, parse as waivParse } from "./client/waiv-fit.mjs";
 // Finux request handling.
 // Sign-in is by fOTR sound key: the browser signs a one-time server challenge
 // with the key unlocked from the user's WAV + passphrase. The server keeps
@@ -18,6 +21,7 @@ import { handleBilling, enabledProcessors, stripePlans, type PayEnv } from "../l
 import { cleanKey, detectProvider, explainKeyCheck, KEY_GUIDE } from "../lib/keyhelp.ts";
 import { verify, challengeMessage, userIdFromSpki, unb64, b64 } from "../lib/fotr.ts";
 import { APP_PATHS, isFrostItHost, frostItManifest } from "../lib/portal.ts";
+import { isCookieHost, COOKIE_PATHS, COOKIE_KINDS, COOKIE_ORDER, MAX_ITEMS, cleanBody, cleanDue, cleanZone, cookiePrompt, cookieManifest, parseActions, type CookieItem, type CookieKind } from "../lib/cookie.ts";
 import { GitHub, SourceError, sourceConfig, checkChanges, status as sourceStatus, tree as sourceTree, readFile as sourceFile, propose, merge, closePull, unlockToken, checkUnlock, UNLOCK_MS } from "../lib/source.ts";
 
 export interface Env extends PayEnv {
@@ -27,6 +31,7 @@ export interface Env extends PayEnv {
   MODEL_PRICES?: string;
   ANDROID_PACKAGE?: string; // e.g. tech.finux.frozengpt
   ANDROID_CERT_SHA256?: string; // signing certificate fingerprint(s), comma-separated
+  ANDROID_COOKIE_CERT_SHA256?: string; // Cookie's Android app (tech.finux.cookie): its signing fingerprint(s)
   OPENAI_API_KEY?: string;
   ANTHROPIC_API_KEY?: string;
   XAI_API_KEY?: string;
@@ -36,15 +41,14 @@ export interface Env extends PayEnv {
   GITHUB_TOKEN?: string; // owner source panel: fine-grained token for this repo only
   SOURCE_REPO?: string; // default FrosTether/FrostAIGPT
   SOURCE_BRANCH?: string; // default main
+  CHAIN_URL?: string; // Frost.it chain explorer JSON, default https://see.finux.tech/api/chain
   [k: string]: unknown;
 }
 
-export interface Assets { local?: Record<string, string>; html: string; js: string; css: string; sw?: string; manifest?: string; icons?: Record<string, string> }
+export interface Assets { local?: Record<string, string>; html: string; js: string; css: string; sw?: string; manifest?: string; icons?: Record<string, string>; cookie?: { html: string; js: string; css: string } }
 export interface Deps { fetchImpl?: typeof fetch; now?: () => number }
 
 const PROVIDERS: ProviderId[] = ["openai", "anthropic", "xai", "gemini", "meta"];
-/** Default admins (Jacob, Dec 19): they give the final word in admin review. People can pick any of the five. */
-export const ADMIN_PROVIDERS: ProviderId[] = ["anthropic", "openai"];
 const SESSION_DAYS = 30;
 const CHALLENGE_MS = 120_000;
 const MAX_PENDING = 200;
@@ -105,6 +109,7 @@ async function body<T>(req: Request, max = 200_000): Promise<Partial<T>> {
     return {};
   }
 }
+const APP_CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src https://wav.finux.tech/; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 const str = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
 function cookie(req: Request, name: string): string | null {
   for (const part of (req.headers.get("cookie") ?? "").split(";")) {
@@ -143,7 +148,7 @@ async function loadPlan(db: D1Like, env: Env, userId: string, now: number): Prom
 
 async function asksLastHour(db: D1Like, userId: string, now: number): Promise<number> {
   const r = await db.prepare(
-    `SELECT COUNT(DISTINCT replace(request_id, ':review', '')) AS n FROM usage_ledger WHERE user_id=? AND created>=?`,
+    `SELECT COUNT(DISTINCT substr(request_id, 1, 36)) AS n FROM usage_ledger WHERE user_id=? AND created>=?`,
   ).bind(userId, now - 3_600_000).first<{ n: number }>();
   return r?.n ?? 0;
 }
@@ -193,7 +198,7 @@ async function userKey(db: D1Like, env: Env, userId: string, provider: ProviderI
  */
 function normRoom(v: unknown): string | null {
   const r = typeof v === "string" ? v : "private";
-  if (r === "private") return r;
+  if (r === "private" || r === "cookie") return r;
   return /^(team|chat):[0-9a-f]{16}$/.test(r) ? r : null;
 }
 const isTeam = (room: string) => room.startsWith("team:");
@@ -210,18 +215,57 @@ async function roomPosts(db: D1Like, userId: string, room: string, plan: Plan, n
 }
 
 // ---------- the ask pipeline ----------
+const MAX_MODELS_PER_AI = 3;
+/** When an AI answers with more than one of its models, each answer is named by its model and
+ * the second and third get their own ledger rows (the first keeps the plain request ID). */
+function modelSlot(picks: ProviderPick[], i: number, requestId: string): { label?: string; ledgerId?: string } {
+  const p = picks[i];
+  const same = picks.filter((x) => x.id === p.id);
+  if (same.length < 2) return {};
+  const n = picks.slice(0, i).filter((x) => x.id === p.id).length;
+  return { label: `${ADAPTERS[p.id].label} · ${p.model}`.slice(0, 80), ...(n ? { ledgerId: `${requestId}:m${n + 1}` } : {}) };
+}
 interface ProviderPick { id: ProviderId; model: string }
+/** FrostWAIV is Jacob's own model: it answers from the owner's lesson pack, free and keyless. */
+const WAIV = { id: "frostwaiv", label: "FrostWAIV" } as const;
+const WAIV_MAX_TEXT = 900_000;
+let waivCache: { hash: string; count: number; model: ReturnType<typeof waivFit> } | null = null;
+async function waivModel(db: D1Like) {
+  const row = await db.prepare(`SELECT lessons, count, hash FROM waiv_pack WHERE id=1`).bind().first<{ lessons: string; count: number; hash: string }>();
+  if (!row) return null;
+  if (waivCache?.hash !== row.hash) waivCache = { hash: row.hash, count: row.count, model: waivFit(JSON.parse(row.lessons)) };
+  return waivCache;
+}
+/** FrostWAIV's answer, saved like any other. No lesson means no answer, unless the team asked to see it. */
+async function runWaiv(db: D1Like, user: User, room: string, requestId: string, prompt: string, showMiss: boolean, now: number) {
+  const m = await waivModel(db);
+  if (!m) return showMiss ? { provider: WAIV.id, model: "no-lessons", ok: false as const, code: "no_lessons", message: "FrostWAIV has no lessons yet. The site owner can add a lesson pack in Admin." } : null;
+  const hit = m.model.predict(prompt);
+  if (!hit && !showMiss) return null;
+  const text = hit ? hit.row.a : "I don't have a lesson for that yet.";
+  const model = `lessons-${m.count}`;
+  await db.prepare(`INSERT OR IGNORE INTO posts (owner, repo, room, author, body, sent, request_id, kind, provider, model) VALUES (?, NULL, ?, ?, ?, ?, ?, 'answer', ?, ?)`)
+    .bind(user.id, room, WAIV.label, text, now, requestId, WAIV.id, model).run();
+  const saved = await db.prepare(`SELECT id, body FROM posts WHERE owner=? AND room=? AND request_id=? AND kind='answer' AND author=?`)
+    .bind(user.id, room, requestId, WAIV.label).first<{ id: number; body: string }>();
+  return { provider: WAIV.id, model, ok: true as const, postId: saved?.id ?? 0, text: saved?.body ?? text, sponsored: false, costCents: 0 };
+}
+
 type ProviderOutcome =
-  | { provider: ProviderId; model: string; ok: true; postId: number; text: string; sponsored: boolean; costCents: number; repeated?: boolean }
-  | { provider: ProviderId; model: string; ok: false; code: string; message: string };
+  | { provider: ProviderId; model: string; label?: string; ok: true; postId: number; text: string; sponsored: boolean; costCents: number; repeated?: boolean }
+  | { provider: ProviderId; model: string; label?: string; ok: false; code: string; message: string };
 
 async function runProvider(args: {
   db: D1Like; env: Env; plan: Plan; user: User; room: string; requestId: string; kind: "answer" | "review" | "pass";
   pick: ProviderPick; output: number; history: Turn[]; promptChars: number; deps: Deps; now: number; retryFailed?: boolean; system?: string;
+  /** When one AI answers with two or more of its models: the post's name, and its own ledger row. */
+  label?: string; ledgerId?: string;
 }): Promise<ProviderOutcome> {
-  const { db, env, plan, user, room, requestId, kind, pick, deps, now } = args;
-  const base = { provider: pick.id, model: pick.model };
-  const label = ADAPTERS[pick.id].label;
+  const { db, env, plan, user, room, kind, pick, deps, now } = args;
+  const requestId = args.ledgerId ?? args.requestId;
+  const postRequestId = args.requestId;
+  const label = args.label ?? ADAPTERS[pick.id].label;
+  const base = { provider: pick.id, model: pick.model, ...(args.label ? { label } : {}) };
   // open → chooseKey
   const own = await userKey(db, env, user.id, pick.id);
   const choice = await chooseKey({
@@ -273,9 +317,9 @@ async function runProvider(args: {
     const text = r.text.replace(LABEL_PREFIX, "").trim() || "(empty answer)";
     await db.prepare(
       `INSERT OR IGNORE INTO posts (owner, repo, room, author, body, sent, request_id, kind, provider, model) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).bind(user.id, room, label, text, now, requestId, kind, pick.id, r.model).run();
+    ).bind(user.id, room, label, text, now, postRequestId, kind, pick.id, r.model).run();
     const saved = await db.prepare(`SELECT id FROM posts WHERE owner=? AND room=? AND request_id=? AND kind=? AND author=?`)
-      .bind(user.id, room, requestId, kind, label).first<{ id: number }>();
+      .bind(user.id, room, postRequestId, kind, label).first<{ id: number }>();
     const price = priceOf(env as Record<string, string | undefined>, pick.id, pick.model);
     const cost = choice.sponsored && price
       ? costCents(price, r.inputTokens ?? Math.ceil(args.promptChars / 3), r.outputTokens ?? args.output)
@@ -401,8 +445,9 @@ async function handleImage(req: Request, env: Env, db: D1Like, user: User, deps:
   return err(400, last);
 }
 
-async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: Deps, now: number): Promise<Response> {
-  const b = await body<{ room: string; prompt: string; requestId: string; providers: (ProviderPick & { role?: string })[]; crossReview: boolean; retry: boolean; attachments: InAtt[]; mode?: string; admins?: unknown; governor?: unknown; intent?: string }>(req, MAX_ASK_BODY);
+/** opts.system is for the server's own callers (Cookie); the browser can never set it. */
+async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: Deps, now: number, opts: { system?: string } = {}): Promise<Response> {
+  const b = await body<{ room: string; prompt: string; requestId: string; providers: (ProviderPick & { role?: string })[]; crossReview: boolean; retry: boolean; attachments: InAtt[]; mode?: string; waiv?: boolean; admins?: unknown; governor?: unknown; intent?: string }>(req, MAX_ASK_BODY);
   // Runner: Claude plans, ChatGPT does the work, Claude checks it and gives the final answer.
   const runner = b.mode === "runner";
   const chain = b.mode === "chain" || runner;
@@ -418,7 +463,11 @@ async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: D
   const roles: string[] = [];
   for (const p of Array.isArray(b.providers) ? b.providers : []) {
     if (!p || !PROVIDERS.includes(p.id as ProviderId) || typeof p.model !== "string" || !MODEL_RE.test(p.model)) return err(400, "Unknown model.");
-    if (picks.some((x) => x.id === p.id)) return err(400, "Pick each provider once.");
+    // Side by side can use up to three models from one AI; a chain takes each AI once.
+    const same = picks.filter((x) => x.id === p.id);
+    if (same.length && (chain || same.length >= MAX_MODELS_PER_AI || same.some((x) => x.model === p.model))) {
+      return err(400, chain ? "Pick each provider once." : `Pick up to ${MAX_MODELS_PER_AI} different models from each AI.`);
+    }
     picks.push({ id: p.id as ProviderId, model: p.model });
     roles.push(typeof p.role === "string" ? p.role.replace(/\s+/g, " ").trim().slice(0, MAX_ROLE) : "");
   }
@@ -433,7 +482,11 @@ async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: D
   const plan = await loadPlan(db, env, user.id, now);
   const already = await db.prepare(`SELECT 1 AS x FROM usage_ledger WHERE user_id=? AND request_id=? LIMIT 1`).bind(user.id, requestId).first();
   const recent = await asksLastHour(db, user.id, now);
-  const gate = checkAsk(plan, picks.map((p) => p.id), {
+  // FrostWAIV joins any mode but the chains, free, and doesn't count toward the model limit.
+  const waiv = b.waiv === true && !chain;
+  const gate = waiv && !picks.length
+    ? (already || recent < plan.asksPerHour ? { ok: true as const } : { ok: false as const, code: "limit_reached", message: "Hourly question limit reached. Try again later." })
+    : checkAsk(plan, picks.map((p) => p.id), {
     crossReview: !!b.crossReview && !chain,
     asksInLastHour: already ? 0 : recent, // a retry of the same question isn't a new ask
   });
@@ -461,7 +514,7 @@ async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: D
   });
   const output = stats.output;
   const askedNames = runner ? "Claude → GPT → Claude" : picks.map((p) => ADAPTERS[p.id].label).join(chain ? " → " : ", ");
-  const system = runner
+  const system = opts.system ? opts.system : runner
     ? `${SYSTEM_PROMPT} This is a FrostAIGPT runner: Claude plans, GPT carries out the plan, then Claude checks the work and gives the final answer.`
     : chain
     ? `${SYSTEM_PROMPT} This is a FrostAIGPT pass-off chain: ${askedNames}. Each model builds on the work before it and hands a better version to the next.`
@@ -478,22 +531,19 @@ async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: D
   }
   if (chain) return json(200, { requestId, governor: stats, results: await runChain({ db, env, plan, user, room, requestId, picks, roles, output, history, system: sys, deps, now, retry: !!b.retry }), reviews: [] });
 
-  const settled = await Promise.allSettled(picks.map((pick) =>
-    runProvider({ db, env, plan, user, room, requestId, kind: "answer", pick, output, history, promptChars, deps, now, retryFailed: !!b.retry, system: sys })));
+  const waivP = waiv ? runWaiv(db, user, room, requestId, prompt, b.mode === "team" || !picks.length, now).catch(() => null) : Promise.resolve(null);
+  const settled = await Promise.allSettled(picks.map((pick, i) =>
+    runProvider({ db, env, plan, user, room, requestId, kind: "answer", pick, output, history, promptChars, deps, now, retryFailed: !!b.retry, system: sys, ...modelSlot(picks, i, requestId) })));
   const results: ProviderOutcome[] = settled.map((s, i) =>
     s.status === "fulfilled" ? s.value : { provider: picks[i].id, model: picks[i].model, ok: false, code: "internal", message: "Something went wrong with this model." });
 
-  // Admin review (Pro/Owner): Claude and GPT are the team's admins. Whichever of them
-  // answered reads everyone's answers and gives the final word. If neither answered,
-  // every model that answered reviews the others, as before.
+  // Only models that answered can review. GPT contributes its answer to the team.
   let reviews: ProviderOutcome[] = [];
   const answered = results.filter((r): r is Extract<ProviderOutcome, { ok: true }> => r.ok);
   if (b.crossReview && answered.length >= 2) {
-    // The person picks the admins (any of the five); Claude and GPT if they didn't say.
-    const picked = Array.isArray(b.admins) ? PROVIDERS.filter((id) => (b.admins as unknown[]).includes(id)) : ADMIN_PROVIDERS;
-    const admins = answered.filter((a) => picked.includes(a.provider));
-    const reviewers = admins.length ? admins : answered;
-    const reviewPrompt = admins.length
+    const { ids, adminReview } = teamReviewers(answered.map(a => a.provider), b.admins);
+    const reviewers = ids.map(id => answered.find(a => a.provider === id)!);
+    const reviewPrompt = adminReview
       ? "You are an admin of this AI team. Read the team's answers above to the latest question, point out mistakes, risks and anything missing, then give the team's final answer briefly."
       : "Review the other models' answers above to the latest question. Point out mistakes, risks and anything missing, then give your corrected final answer briefly.";
     const reviewHistory: Turn[] = [
@@ -501,13 +551,21 @@ async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: D
       ...answered.map((a) => ({ role: "assistant" as const, text: a.text, author: ADAPTERS[a.provider].label })),
       { role: "user" as const, text: reviewPrompt, author: user.name },
     ];
-    const chars = reviewHistory.reduce((n, t) => n + t.text.length, SYSTEM_PROMPT.length);
-    const rs = await Promise.allSettled(reviewers.map((a) =>
-      runProvider({ db, env, plan, user, room, requestId: `${requestId}:review`, kind: "review", output, pick: { id: a.provider, model: a.model }, history: reviewHistory, promptChars: chars, deps, now, system: sys })));
+    const chars = reviewHistory.reduce((n, t) => n + t.text.length, 0);
+    const rs = await Promise.allSettled(reviewers.map((a) => {
+      const goddess = adminReview && a.provider === "gemini";
+      const system = goddess
+        ? `${sys} Your team review name is ${GEMINI_REVIEWER}. Use a warm, direct feminine voice. Check the evidence and flag uncertainty.`
+        : sys;
+      return runProvider({ db, env, plan, user, room, requestId: `${requestId}:review`, kind: "review", output,
+        pick: { id: a.provider, model: a.model }, history: reviewHistory, promptChars: chars + system.length,
+        deps, now, system, ...(goddess ? { label: GEMINI_REVIEWER } : {}) });
+    }));
     reviews = rs.map((s, i) =>
       s.status === "fulfilled" ? s.value : { provider: reviewers[i].provider, model: reviewers[i].model, ok: false, code: "internal", message: "Review failed." });
   }
-  return json(200, { requestId, governor: stats, results, reviews });
+  const mine = await waivP;
+  return json(200, { requestId, governor: stats, results: mine ? [...results, mine] : results, reviews });
 }
 
 /**
@@ -813,14 +871,19 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
       "content-type": path === "/amber" ? "text/html; charset=utf-8" : "text/javascript; charset=utf-8",
       "content-security-policy": "default-src 'none'; style-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'" } });
   }
+  // Cookie, the personal assistant: /cookie everywhere, and / on Cookie's own address.
+  const cookiePage = assets.cookie && req.method === "GET" && (COOKIE_PATHS.includes(path) || (isCookieHost(url.hostname) && path === "/"));
+  if (cookiePage) return new Response(assets.cookie!.html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": APP_CSP, ...SECURITY_HEADERS } });
+  if (req.method === "GET" && assets.cookie && path === "/cookie.js") return new Response(assets.cookie.js, { headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-cache", ...SECURITY_HEADERS } });
+  if (req.method === "GET" && assets.cookie && path === "/cookie.css") return new Response(assets.cookie.css, { headers: { "content-type": "text/css; charset=utf-8", "cache-control": "no-cache", ...SECURITY_HEADERS } });
+  if (req.method === "GET" && path === "/cookie.webmanifest") return new Response(cookieManifest(isCookieHost(url.hostname)), { headers: { "content-type": "application/manifest+json", "cache-control": "no-cache", ...SECURITY_HEADERS } });
   // Static app
   if (req.method === "GET" && APP_PATHS.includes(path)) {
     return new Response(assets.html, {
       headers: {
         "content-type": "text/html; charset=utf-8",
         "cache-control": "no-store",
-        "content-security-policy":
-          "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src https://wav.finux.tech/; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+        "content-security-policy": APP_CSP,
         ...SECURITY_HEADERS,
       },
     });
@@ -831,6 +894,18 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
   // Shareable upgrade link: opens the app and, once signed in, the Pro plan.
   if (req.method === "GET" && path === "/light") return new Response(null, { status: 302, headers: { location: "/?upgrade=light", ...SECURITY_HEADERS } });
   if (req.method === "GET" && (path === "/pro" || path === "/upgrade")) return new Response(null, { status: 302, headers: { location: "/?upgrade=1", ...SECURITY_HEADERS } });
+
+  // Membership card check: anyone who scans a card's QR code sees whether it's valid.
+  const card = /^\/card\/([0-9a-f]{20})$/.exec(path);
+  if (req.method === "GET" && card) {
+    const u = await db.prepare(`SELECT id, name, created FROM users WHERE card_id=?`).bind(card[1]).first<{ id: string; name: string; created: number }>();
+    const valid = !!u && await siteAccess(db, env, u.id);
+    return new Response(cardPage(u ? { name: u.name, created: u.created } : null, valid), { status: u ? 200 : 404, headers: {
+      "content-type": "text/html; charset=utf-8", "cache-control": "no-store",
+      "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+      ...SECURITY_HEADERS,
+    } });
+  }
 
   // Qoin.me: the Frost.wav wallet home page (the wallet itself stays on the person's device).
   if (req.method === "GET" && (path === "/qoinme" || path === "/wallet")) {
@@ -867,10 +942,13 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
     return new Response(null, { status: 303, headers: { location: to.pathname + to.search, ...SECURITY_HEADERS } });
   }
   if (req.method === "GET" && path === "/.well-known/assetlinks.json") {
-    const pkg = env.ANDROID_PACKAGE?.trim();
-    const prints = (env.ANDROID_CERT_SHA256 ?? "").split(",").map((x) => x.trim().toUpperCase()).filter((x) => /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/.test(x));
-    if (!pkg || !/^[a-zA-Z][\w]*(\.[a-zA-Z][\w]*)+$/.test(pkg) || !prints.length) return new Response("Not found", { status: 404, headers: SECURITY_HEADERS });
-    return new Response(JSON.stringify([{ relation: ["delegate_permission/common.handle_all_urls"], target: { namespace: "android_app", package_name: pkg, sha256_cert_fingerprints: prints } }]),
+    // Each app installed from this site: LibreTY's, Frost.It's (tech.finux.frostit) and Cookie's (tech.finux.cookie).
+    const fps = (v?: string) => (v ?? "").split(",").map((x) => x.trim().toUpperCase()).filter((x) => /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/.test(x));
+    const apps: [string | undefined, string[]][] = [[env.ANDROID_PACKAGE?.trim(), fps(env.ANDROID_CERT_SHA256)], ["tech.finux.frostit", fps(env.ANDROID_FROSTIT_CERT_SHA256 as string | undefined)], ["tech.finux.cookie", fps(env.ANDROID_COOKIE_CERT_SHA256)]];
+    const links = apps.filter(([pkg, prints]) => pkg && /^[a-zA-Z][\w]*(\.[a-zA-Z][\w]*)+$/.test(pkg) && prints.length)
+      .map(([pkg, prints]) => ({ relation: ["delegate_permission/common.handle_all_urls"], target: { namespace: "android_app", package_name: pkg, sha256_cert_fingerprints: prints } }));
+    if (!links.length) return new Response("Not found", { status: 404, headers: SECURITY_HEADERS });
+    return new Response(JSON.stringify(links),
       { headers: { "content-type": "application/json", "cache-control": "public, max-age=3600", ...SECURITY_HEADERS } });
   }
   if (!path.startsWith("/api/")) return new Response("Not found", { status: 404 });
@@ -1019,6 +1097,7 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
     if (!(await siteAccess(db, env, user.id))) return err(403, "Your access request is waiting for the owner's approval.", { code: "pending" });
 
     if (req.method === "POST" && path === "/api/ask") return handleAsk(req, env, db, user, deps, now);
+    if (path.startsWith("/api/cookie/")) return handleCookie(req, env, db, user, url, deps, now);
     if (req.method === "POST" && path === "/api/images") return handleImage(req, env, db, user, deps, now);
 
     if (req.method === "GET" && path === "/api/posts") {
@@ -1149,6 +1228,29 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
       }
     }
 
+    if (req.method === "GET" && path === "/api/card") {
+      // The member's card: their name, when they joined, and a card number for the QR check.
+      if (!(await siteAccess(db, env, user.id))) return err(403, "Cards are for members.");
+      let row = await db.prepare(`SELECT name, created, card_id FROM users WHERE id=?`).bind(user.id).first<{ name: string; created: number; card_id: string | null }>();
+      if (row && !row.card_id) {
+        const id = [...crypto.getRandomValues(new Uint8Array(10))].map((b) => b.toString(16).padStart(2, "0")).join("");
+        await db.prepare(`UPDATE users SET card_id=? WHERE id=? AND card_id IS NULL`).bind(id, user.id).run();
+        row = await db.prepare(`SELECT name, created, card_id FROM users WHERE id=?`).bind(user.id).first();
+      }
+      const base = typeof env.PUBLIC_URL === "string" && /^https:\/\/[^/\s]+$/.test(env.PUBLIC_URL) ? env.PUBLIC_URL : url.origin;
+      return json(200, { name: row!.name, since: row!.created, cardId: row!.card_id, checkUrl: `${base}/card/${row!.card_id}` });
+    }
+
+    if (req.method === "GET" && path === "/api/chain") {
+      // The QoreChain view in Frost.it: the explorer's own replayed, verified chain, read-only.
+      return json(200, await chainView(env, deps, now));
+    }
+
+    if (req.method === "GET" && path === "/api/waiv") {
+      const r = await db.prepare(`SELECT count, updated FROM waiv_pack WHERE id=1`).bind().first<{ count: number; updated: number }>();
+      return json(200, { lessons: r?.count ?? 0, updated: r?.updated ?? null });
+    }
+
     // ----- private chats (like a chat app's history list) -----
     if (req.method === "GET" && path === "/api/usage") {
       // The AI cost page: this month by default, or ?month=YYYY-MM (UTC months).
@@ -1219,7 +1321,9 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
 
     // ----- invites -----
     if (req.method === "POST" && path === "/api/invites") {
-      const b = await body<{ roomId: string; role: string; days: number; email: string; uses: number }>(req);
+      const b = await body<{ roomId: string; role: string; days: number; email: string; uses: number; label: string }>(req);
+      // Who it's for, like "Amber" or "Track's End crew", so the invite list says whose link is whose.
+      const label = typeof b.label === "string" ? b.label.replace(/[\u0000-\u001f<>]/g, "").replace(/\s+/g, " ").trim().slice(0, 40) : "";
       const roomId = b.roomId ? str(b.roomId, 16) : null;
       if (roomId) {
         if (!/^[0-9a-f]{16}$/.test(roomId) || (await roomAccess(db, user.id, `team:${roomId}`)) !== "admin") return err(403, "Only the room owner can invite people to it.");
@@ -1228,21 +1332,21 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
       const days = Math.min(30, Math.max(1, Math.floor(Number(b.days) || 7)));
       const uses = Math.min(MAX_INVITE_USES, Math.max(1, Math.floor(Number(b.uses) || 1)));
       const token = randHex(24);
-      await db.prepare(`INSERT INTO invites (token_hash, email, room_id, role, created_by, expires, used_by, revoked, max_uses, uses, created) VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?, 0, ?)`)
-        .bind(await sha256Hex(token), str(b.email, 120) || null, roomId, role, user.id, now + days * 86_400_000, uses, now).run();
-      await audit(db, user.id, "invite.create", roomId ?? "site", { role, days, uses }, now);
-      return json(200, { token, expires: now + days * 86_400_000, uses });
+      await db.prepare(`INSERT INTO invites (token_hash, email, room_id, role, created_by, expires, used_by, revoked, max_uses, uses, created, label) VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?, 0, ?, ?)`)
+        .bind(await sha256Hex(token), str(b.email, 120) || null, roomId, role, user.id, now + days * 86_400_000, uses, now, label || null).run();
+      await audit(db, user.id, "invite.create", roomId ?? "site", { role, days, uses, ...(label ? { label } : {}) }, now);
+      return json(200, { token, expires: now + days * 86_400_000, uses, label });
     }
     // The invites this person made: how many seats each has used, and who joined with it.
     // Links can't be shown again, because only a hash of each link is stored.
     if (req.method === "GET" && path === "/api/invites") {
       const r = await db.prepare(
-        `SELECT i.token_hash AS h, i.room_id AS roomId, r.name AS roomName, i.role, i.expires, i.revoked, i.max_uses AS maxUses, i.uses, i.created,
+        `SELECT i.token_hash AS h, i.room_id AS roomId, r.name AS roomName, i.role, i.expires, i.revoked, i.max_uses AS maxUses, i.uses, i.created, i.label,
                 (SELECT group_concat(COALESCE(u.name, x.user_id), ', ') FROM invite_uses x LEFT JOIN users u ON u.id = x.user_id WHERE x.token_hash = i.token_hash) AS joined
            FROM invites i LEFT JOIN rooms r ON r.id = i.room_id WHERE i.created_by=? ORDER BY COALESCE(i.created, i.expires) DESC LIMIT 100`,
       ).bind(user.id).all<any>();
       return json(200, { invites: (r.results ?? []).map((x: any) => ({ id: String(x.h).slice(0, 16), roomId: x.roomId, roomName: x.roomName, role: x.role, expires: x.expires,
-        revoked: !!x.revoked, maxUses: x.maxUses, uses: x.uses, created: x.created, joined: x.joined ?? "" })) });
+        revoked: !!x.revoked, maxUses: x.maxUses, uses: x.uses, created: x.created, label: x.label ?? "", joined: x.joined ?? "" })) });
     }
     if (req.method === "POST" && path === "/api/invites/revoke") {
       const { id } = await body<{ id: string }>(req);
@@ -1279,6 +1383,20 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
         }
         await audit(db, user.id, path.endsWith("approve") ? "member.approve" : "member.revoke", id, null, now);
         return json(200, { ok: true });
+      }
+      if (req.method === "POST" && path === "/api/admin/waiv") {
+        // The owner's FrostWAIV lesson pack: frostwaiv/1 JSON, a list, or JSONL. It replaces the last one.
+        const { text } = await body<{ text: string }>(req, WAIV_MAX_TEXT + 1000);
+        if (typeof text !== "string" || !text.trim() || text.length > WAIV_MAX_TEXT) return err(400, "Choose a lesson file up to 900 KB.");
+        let lessons;
+        try { lessons = waivParse(text); } catch (e: any) { return err(400, String(e?.message ?? "That file has no lessons I can read.")); }
+        const stored = JSON.stringify(lessons);
+        const hash = await sha256Hex(stored);
+        await db.prepare(`INSERT INTO waiv_pack (id, lessons, count, hash, updated, updated_by) VALUES (1, ?, ?, ?, ?, ?)
+          ON CONFLICT(id) DO UPDATE SET lessons=excluded.lessons, count=excluded.count, hash=excluded.hash, updated=excluded.updated, updated_by=excluded.updated_by`)
+          .bind(stored, lessons.length, hash, now, user.id).run();
+        await audit(db, user.id, "waiv.lessons", null, `${lessons.length} lessons ${hash.slice(0, 16)}`, now);
+        return json(200, { ok: true, lessons: lessons.length });
       }
       if (req.method === "GET" && path === "/api/admin/audit") {
         const r = await db.prepare(`SELECT actor, action, target, detail, created FROM audit_events ORDER BY id DESC LIMIT 100`).bind().all();
@@ -1407,4 +1525,152 @@ export function githubRawUrl(input: string): string | null {
     return `https://raw.githubusercontent.com/${seg.slice(0, 3).join("/")}/${seg.slice(3).join("/")}`;
   }
   return null;
+}
+
+// ---------- Cookie: the personal assistant ----------
+const cookieModels = new Map<string, { model: string; at: number }>();
+async function cookieModel(p: ProviderId, key: string, deps: Deps, now: number): Promise<string | null> {
+  const k = `${p}:${await sha256Hex(key)}`;
+  const hit = cookieModels.get(k);
+  if (hit && now - hit.at < 3_600_000) return hit.model;
+  const model = await autoModel(p, key, deps);
+  if (model) cookieModels.set(k, { model, at: now });
+  return model;
+}
+async function cookieItems(db: D1Like, owner: string, now: number): Promise<CookieItem[]> {
+  const r = await db.prepare(`SELECT id, kind, body, due, done, created FROM cookie_items WHERE owner=? AND (done=0 OR created>=?)
+    ORDER BY done, CASE WHEN due IS NULL THEN 1 ELSE 0 END, due, id DESC LIMIT ?`).bind(owner, now - 7 * 86_400_000, MAX_ITEMS).all<CookieItem>();
+  return r.results;
+}
+async function addCookieItem(db: D1Like, owner: string, kind: CookieKind, body: string, due: number | null, now: number): Promise<CookieItem | string> {
+  const n = await db.prepare(`SELECT COUNT(*) AS n FROM cookie_items WHERE owner=?`).bind(owner).first<{ n: number }>();
+  if ((n?.n ?? 0) >= MAX_ITEMS) return `Cookie keeps up to ${MAX_ITEMS} items. Delete some finished ones first.`;
+  const row = await db.prepare(`INSERT INTO cookie_items (owner, kind, body, due, done, created) VALUES (?, ?, ?, ?, 0, ?) RETURNING id, kind, body, due, done, created`)
+    .bind(owner, kind, body, kind === "reminder" ? due : due ?? null, now).first<CookieItem>();
+  return row!;
+}
+
+async function handleCookie(req: Request, env: Env, db: D1Like, user: User, url: URL, deps: Deps, now: number): Promise<Response> {
+  const path = url.pathname;
+  if (req.method === "GET" && path === "/api/cookie/items") return json(200, { items: await cookieItems(db, user.id, now) });
+  if (req.method === "POST" && path === "/api/cookie/items") {
+    const b = await body<any>(req);
+    const kind = COOKIE_KINDS.find((k) => k === b.kind);
+    const text = cleanBody(b.body);
+    const due = cleanDue(b.due);
+    if (!kind) return err(400, "Pick reminder, to-do or note.");
+    if (!text) return err(400, "Write what to save.");
+    if (due === undefined) return err(400, "That time doesn't look right.");
+    if (kind === "reminder" && !due) return err(400, "Give the reminder a time.");
+    const item = await addCookieItem(db, user.id, kind, text, due, now);
+    return typeof item === "string" ? err(400, item) : json(200, { item });
+  }
+  const one = path.match(/^\/api\/cookie\/items\/(\d{1,12})$/);
+  if (one && (req.method === "PATCH" || req.method === "DELETE")) {
+    const id = Number(one[1]);
+    const cur = await db.prepare(`SELECT id, kind, body, due, done, created FROM cookie_items WHERE id=? AND owner=?`).bind(id, user.id).first<CookieItem>();
+    if (!cur) return err(404, "That item is gone.");
+    if (req.method === "DELETE") {
+      await db.prepare(`DELETE FROM cookie_items WHERE id=? AND owner=?`).bind(id, user.id).run();
+      return json(200, { ok: true });
+    }
+    const b = await body<any>(req);
+    const text = b.body === undefined ? cur.body : cleanBody(b.body);
+    const due = b.due === undefined ? cur.due : cleanDue(b.due);
+    const done = b.done === undefined ? cur.done : b.done ? 1 : 0;
+    if (!text) return err(400, "Write what to save.");
+    if (due === undefined) return err(400, "That time doesn't look right.");
+    if (cur.kind === "reminder" && !due) return err(400, "Give the reminder a time.");
+    const item = await db.prepare(`UPDATE cookie_items SET body=?, due=?, done=? WHERE id=? AND owner=? RETURNING id, kind, body, due, done, created`)
+      .bind(text, due, done, id, user.id).first<CookieItem>();
+    return json(200, { item });
+  }
+  if (req.method === "POST" && path === "/api/cookie/ask") {
+    const b = await body<any>(req);
+    const prompt = typeof b.prompt === "string" ? b.prompt.trim() : "";
+    const requestId = str(b.requestId, 40);
+    if (!prompt || prompt.length > MAX_PROMPT) return err(400, `Write a question up to ${MAX_PROMPT.toLocaleString()} characters.`);
+    if (!UUID_RE.test(requestId)) return err(400, "Missing request ID. Refresh the page.");
+    const zone = cleanZone(b.zone);
+    // FrostWAIV-style pick: the first AI you have a key for, Gemini first. The same AI answers a retry.
+    const isOwner = ownerIds(env).has(user.id);
+    const want = typeof b.ai === "string" && (COOKIE_ORDER as readonly string[]).includes(b.ai) ? [b.ai as ProviderId] : [...COOKIE_ORDER] as ProviderId[];
+    let pick: ProviderPick | null = null;
+    for (const p of want) {
+      const key = (await userKey(db, env, user.id, p)) ?? (isOwner ? ((env[ENV_KEY[p]] as string | undefined) ?? null) : null);
+      if (!key) continue;
+      try { const model = await cookieModel(p, key, deps, now); if (model) { pick = { id: p, model }; break; } } catch { /* try the next AI */ }
+    }
+    if (!pick) return err(400, "Connect an AI in LibreTY first (Settings, then Connect your AIs). Cookie uses the same keys.", { code: "no_keys" });
+    const items = await cookieItems(db, user.id, now);
+    const system = cookiePrompt({ name: user.name || "you", now, zone, items });
+    const r = await handleAsk(new Request("https://internal/api/ask", { method: "POST", body: JSON.stringify({ room: "cookie", prompt, requestId, providers: [pick], crossReview: false, retry: !!b.retry }) }),
+      env, db, user, deps, now, { system });
+    const j: any = await r.json();
+    if (!r.ok) return json(r.status, j);
+    // Save what the person asked Cookie to save. Only their own list is touched.
+    const saved: CookieItem[] = [];
+    const finished: number[] = [];
+    const answer = (j.results ?? []).find((x: any) => x.ok);
+    if (answer && !b.retry) {
+      for (const a of parseActions(String(answer.text ?? ""))) {
+        if (a.type === "done") {
+          const u = await db.prepare(`UPDATE cookie_items SET done=1 WHERE id=? AND owner=? AND done=0`).bind(a.id, user.id).run();
+          if ((u as any).meta?.changes ?? 1) finished.push(a.id);
+          continue;
+        }
+        const item = await addCookieItem(db, user.id, a.type === "remind" ? "reminder" : a.type, a.body, a.type === "remind" ? a.due : null, now);
+        if (typeof item !== "string") saved.push(item);
+      }
+    }
+    return json(200, { ...j, saved, finished });
+  }
+  return err(404, "Not found.");
+}
+
+function cardPage(u: { name: string; created: number } | null, valid: boolean): string {
+  const esc = (t: string) => t.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+  const since = u ? new Date(u.created).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric", timeZone: "UTC" }) : "";
+  const body = !u ? "<h1>No such card</h1><p>This card number isn't one wav.finux.tech issued.</p>"
+    : valid ? `<h1 class="ok">Valid member card</h1><p class="name">${esc(u.name)}</p><p>Member since ${since}</p>`
+    : `<h1 class="bad">Not a current member</h1><p class="name">${esc(u.name)}</p><p>This card is no longer valid.</p>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Member card check · wav.finux.tech</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;margin:0;background:#111;color:#eee;display:grid;place-items:center;min-height:100vh;text-align:center}main{padding:32px;max-width:420px}
+.band{background:#000;color:#fff;font-weight:900;font-size:40px;letter-spacing:2px;padding:6px 20px;border-radius:12px}.ok{color:#7ef0a4}.bad{color:#ff8a8a}.name{font-size:24px;font-weight:700}small{color:#999}</style>
+</head><body><main><div class="band">PRESS</div>${body}<small>Issued by wav.finux.tech, an independent media outlet. Checked just now.</small></main></body></html>`;
+}
+
+// ---------- QoreChain view (Frost.it explorer, read-only) ----------
+let chainCache: { at: number; body: unknown } | null = null;
+async function chainView(env: Env, deps: Deps, now: number): Promise<unknown> {
+  if (chainCache && now - chainCache.at < 15_000) return chainCache.body;
+  const src = typeof env.CHAIN_URL === "string" && /^https:\/\/[^\s]+$/.test(env.CHAIN_URL) ? env.CHAIN_URL : "https://see.finux.tech/api/chain";
+  let body: unknown;
+  try {
+    const r = await (deps.fetchImpl ?? fetch)(src, { redirect: "manual", signal: AbortSignal.timeout(8_000), headers: { accept: "application/json" } });
+    const text = r.ok ? await r.text() : "";
+    const j = text && text.length < 2_000_000 ? JSON.parse(text) : null;
+    const hex = (v: unknown) => (typeof v === "string" && /^[0-9a-f]{64}$/.test(v) ? v : "");
+    const amt = (v: unknown) => (typeof v === "string" && /^[0-9.]{1,32}$/.test(v) ? v : "");
+    if (!j || !Array.isArray(j.blocks)) throw new Error("bad");
+    body = {
+      ok: true,
+      network: typeof j.network === "string" ? j.network.replace(/[^\w-]/g, "").slice(0, 24) : "",
+      height: Number.isSafeInteger(j.height) ? j.height : 0,
+      issued: amt(j.issued),
+      tip: hex(j.tip),
+      verified: j.verified === true,
+      blocks: j.blocks.slice(-30).reverse().map((b: any) => ({
+        height: Number.isSafeInteger(b?.height) ? b.height : 0,
+        id: hex(b?.id),
+        time: Number.isSafeInteger(b?.time) ? b.time : 0,
+        miner: hex(b?.miner),
+        payout: amt(b?.payout),
+      })),
+    };
+  } catch {
+    body = { ok: false, message: "The QoreChain explorer isn't answering right now. Try again in a minute." };
+  }
+  chainCache = { at: now, body };
+  return body;
 }

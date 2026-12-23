@@ -22,6 +22,10 @@ function fakeFetch() {
     calls.push({ url, key, body: init.body ? JSON.parse(init.body) : null });
     if (key === "bad-key-000000") return new Response(JSON.stringify({ error: { message: "invalid key" } }), { status: 401 });
     if (url.endsWith("/models")) return Response.json({ data: [{ id: "m1" }, { id: "m2" }] });
+    if (url.startsWith("https://generativelanguage.googleapis.com/") && url.endsWith(":generateContent")) {
+      return Response.json({ candidates: [{ content: { parts: [{ text: "gemini says hi" }] } }],
+        usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 50 } });
+    }
     if (url.includes("api.openai.com/v1/responses")) {
       if (globalThis.__failOpenAI) return new Response("{}", { status: 400 });
       if (globalThis.__credits429) return new Response(JSON.stringify({ error: { message: "You have no credits remaining." } }), { status: 429 });
@@ -249,12 +253,34 @@ test("a failed model shows its error, keeps the others, and Retry runs it again 
   assert.equal(s.calls.filter((c) => c.url.includes("/messages")).length, 1);
 });
 
-test("owner admin review: Claude and GPT give the final word, other models only answer", async () => {
-  const s = await setup({ META_API_KEY: "owner-meta-key" } as any);
-  const r = await s.ob.req("/api/ask", { body: { room: "private", prompt: "q", requestId: uuid(), crossReview: true, providers: [{ id: "openai", model: "m1" }, { id: "anthropic", model: "m1" }, { id: "meta", model: "m1" }] } });
-  assert.equal(r.json.results.filter((x: any) => x.ok).length, 3);
-  assert.deepEqual(r.json.reviews.map((x: any) => x.provider).sort(), ["anthropic", "openai"]);
-  assert.ok(r.json.reviews.every((x: any) => x.ok));
+test("team review uses Claude and Gemini, including with the old saved admin pair", async () => {
+  for (const admins of [undefined, ["openai", "anthropic"]]) {
+    const s = await setup({ GEMINI_API_KEY: "owner-gemini-key" });
+    const requestId = uuid();
+    const r = await s.ob.req("/api/ask", { body: { room: "private", prompt: "q", requestId, crossReview: true, admins,
+      providers: [{ id: "openai", model: "m1" }, { id: "anthropic", model: "m1" }, { id: "gemini", model: "m1" }] } });
+    assert.equal(r.json.results.filter((x: any) => x.ok).length, 3);
+    assert.deepEqual(r.json.reviews.map((x: any) => x.provider).sort(), ["anthropic", "gemini"]);
+    assert.ok(r.json.reviews.every((x: any) => x.ok));
+    assert.equal(s.calls.filter(c => c.url.includes("api.openai.com")).length, 1);
+    const gemini = s.calls.filter(c => c.url.endsWith(":generateContent"));
+    assert.equal(gemini.length, 2);
+    assert.match(gemini[1].body.systemInstruction.parts[0].text, /Feminine Goddess ♊/);
+    assert.match(JSON.stringify(gemini[1].body.contents), /openai says hi/);
+    for (const c of s.calls.filter(c => c !== gemini[1])) assert.doesNotMatch(JSON.stringify(c.body), /Feminine Goddess/);
+    const posts = (await s.ob.req("/api/posts?room=private")).json.posts;
+    assert.ok(posts.some((p: any) => p.kind === "review" && p.author === "Gemini · Feminine Goddess ♊"));
+    assert.ok(posts.some((p: any) => p.kind === "answer" && p.author === "Gemini"));
+  }
+});
+
+test("GPT is answer-only in fallback review and Gemini is never summoned when unselected", async () => {
+  const s = await setup({ META_API_KEY: "owner-meta-key", GEMINI_API_KEY: "owner-gemini-key" });
+  const r = await s.ob.req("/api/ask", { body: { room: "private", prompt: "q", requestId: uuid(), crossReview: true,
+    admins: ["openai"], providers: [{ id: "openai", model: "m1" }, { id: "meta", model: "m1" }] } });
+  assert.deepEqual(r.json.reviews.map((x: any) => x.provider), ["meta"]);
+  assert.equal(s.calls.filter(c => c.url.includes("api.openai.com")).length, 1);
+  assert.equal(s.calls.filter(c => c.url.endsWith(":generateContent")).length, 0);
 });
 
 test("pass-off chain: models run in order, each sees the earlier steps, the last gives the final answer", async () => {
@@ -295,7 +321,7 @@ test("pass-off chain: a failed step is skipped and the chain carries on", async 
   } finally { globalThis.__failOpenAI = false; }
 });
 
-test("any model can be an admin: the person's pick gives the final word", async () => {
+test("a custom reviewer still gives the final word", async () => {
   const s = await setup({ META_API_KEY: "owner-meta-key" } as any);
   const r = await s.ob.req("/api/ask", { body: { room: "private", prompt: "q", requestId: uuid(), crossReview: true, admins: ["meta", "bogus"],
     providers: [{ id: "openai", model: "m1" }, { id: "anthropic", model: "m1" }, { id: "meta", model: "m1" }] } });
@@ -312,7 +338,7 @@ test("Build mode tells the models to produce complete runnable files; Chat mode 
   assert.ok(!chat.includes("Build mode"));
 });
 
-test("review falls back to every model when no admin answered", async () => {
+test("review falls back to eligible models when no admin answered", async () => {
   const s = await setup({ META_API_KEY: "owner-meta-key", XAI_API_KEY: "owner-xai-key" } as any);
   const r = await s.ob.req("/api/ask", { body: { room: "private", prompt: "q", requestId: uuid(), crossReview: true, providers: [{ id: "meta", model: "m1" }, { id: "xai", model: "m1" }] } });
   assert.deepEqual(r.json.reviews.map((x: any) => x.provider).sort(), ["meta", "xai"]);
@@ -440,6 +466,9 @@ test("installable app: manifest, service worker, icons; Android app link only wh
   assert.deepEqual(al.json[0].target.sha256_cert_fingerprints, [fp]);
   const bad = new Browser({ ...s.env, ANDROID_PACKAGE: "tech.finux.frozengpt", ANDROID_CERT_SHA256: "nope" }, s.deps);
   assert.equal((await bad.req("/.well-known/assetlinks.json", { noHeader: true })).status, 404);
+  // Frost.It's own Android app is listed beside LibreTY's once its key is set.
+  const both = new Browser({ ...s.env, ANDROID_PACKAGE: "tech.finux.frozengpt", ANDROID_CERT_SHA256: fp, ANDROID_FROSTIT_CERT_SHA256: fp }, s.deps);
+  assert.deepEqual((await both.req("/.well-known/assetlinks.json", { noHeader: true })).json.map((x: any) => x.target.package_name), ["tech.finux.frozengpt", "tech.finux.frostit"]);
 });
 
 test("private chats: separate conversations, listed newest first, private to their owner, deletable", async () => {
@@ -808,4 +837,122 @@ test("images: Pro and owner make an image that's saved in the chat; Free is aske
   const free = await alice.req("/api/images", { body: { room: "private", prompt: "x", requestId: uuid() } });
   assert.equal(free.status, 402);
   assert.equal(free.json.code, "upgrade_required");
+});
+
+test("FrostWAIV: the owner's lesson pack answers as a sixth AI, free, alongside the others", async () => {
+  const s = await setup();
+  const alice = await member(s, 2, "Alice");
+  // Before any lessons, the team sees that FrostWAIV has none.
+  const empty = await alice.req("/api/ask", { body: { room: "private", prompt: "hi", requestId: uuid(), providers: [], waiv: true, mode: "team" } });
+  assert.equal(empty.status, 200);
+  assert.equal(empty.json.results[0].code, "no_lessons");
+  // Only the owner uploads lessons.
+  const pack = JSON.stringify({ format: "frostwaiv/1", lessons: [
+    { q: "What is Finux?", a: "Finux is Jacob's open source ecosystem." },
+    { q: "Who made FrostWAIV?", a: "Jacob T. Frost made FrostWAIV." },
+  ] });
+  assert.equal((await alice.req("/api/admin/waiv", { body: { text: pack } })).status, 403);
+  assert.equal((await s.ob.req("/api/admin/waiv", { body: { text: "not lessons" } })).status, 400);
+  const up = await s.ob.req("/api/admin/waiv", { body: { text: pack } });
+  assert.deepEqual(up.json, { ok: true, lessons: 2 });
+  assert.equal((await alice.req("/api/waiv")).json.lessons, 2);
+  // Side by side: GPT answers on Alice's key and FrostWAIV answers from the lessons, for free.
+  await alice.req("/api/keys/openai", { method: "PUT", body: { key: "sk-alice-openai-123456" } });
+  const requestId = uuid();
+  const r = await alice.req("/api/ask", { body: { room: "private", prompt: "what is finux", requestId, providers: [{ id: "openai", model: "m1" }], waiv: true, mode: "team" } });
+  assert.deepEqual(r.json.results.map((x: any) => [x.provider, x.ok]), [["openai", true], ["frostwaiv", true]]);
+  const waiv = r.json.results[1];
+  assert.equal(waiv.text, "Finux is Jacob's open source ecosystem.");
+  assert.equal(waiv.costCents, 0);
+  const posts = (await alice.req("/api/posts?room=private")).json.posts;
+  assert.ok(posts.some((p: any) => p.request_id === requestId && p.author === "FrostWAIV" && p.provider === "frostwaiv"));
+  // It doesn't count toward Free's two-model limit.
+  const two = await alice.req("/api/ask", { body: { room: "private", prompt: "x", requestId: uuid(), providers: [{ id: "openai", model: "m1" }, { id: "anthropic", model: "m1" }], waiv: true } });
+  assert.notEqual(two.status, 402);
+  // Outside side by side, no lesson means FrostWAIV stays quiet.
+  const quiet = await alice.req("/api/ask", { body: { room: "private", prompt: "what's the weather", requestId: uuid(), providers: [{ id: "openai", model: "m1" }], waiv: true, mode: "solo" } });
+  assert.deepEqual(quiet.json.results.map((x: any) => x.provider), ["openai"]);
+  // Chains leave it out.
+  const chain = await alice.req("/api/ask", { body: { room: "private", prompt: "what is finux", requestId: uuid(), providers: [{ id: "openai", model: "m1" }], waiv: true, mode: "chain" } });
+  assert.ok(!chain.json.results.some((x: any) => x.provider === "frostwaiv"));
+});
+
+test("membership card: members get a card number, and its QR page says whether it's valid", async () => {
+  const s = await setup();
+  const alice = await member(s, 2, "Alice <b>");
+  const c = (await alice.req("/api/card")).json;
+  assert.match(c.cardId, /^[0-9a-f]{20}$/);
+  assert.equal(c.checkUrl.endsWith(`/card/${c.cardId}`), true);
+  assert.equal((await alice.req("/api/card")).json.cardId, c.cardId); // stays the same
+  const page = async () => handle(new Request(`https://${HOST}/card/${c.cardId}`), s.env, assets, s.deps);
+  let r = await page();
+  let html = await r.text();
+  assert.equal(r.status, 200);
+  assert.match(html, /Valid member card/);
+  assert.match(html, /Alice/);
+  assert.doesNotMatch(html, /<b>/); // no markup from names
+  const me = (await alice.req("/api/me")).json.user.id;
+  await s.ob.req("/api/admin/revoke", { body: { userId: me } });
+  html = await (await page()).text();
+  assert.match(html, /Not a current member/);
+  assert.equal((await handle(new Request(`https://${HOST}/card/${"0".repeat(20)}`), s.env, assets, s.deps)).status, 404);
+});
+
+test("side by side: one AI can answer with two or three of its models, each named and paid once", async () => {
+  const s = await setup();
+  const id = uuid();
+  const body = { room: "private", prompt: "compare", requestId: id, mode: "team", providers: [{ id: "openai", model: "m1" }, { id: "openai", model: "m2" }, { id: "anthropic", model: "m1" }] };
+  const r = await s.ob.req("/api/ask", { body });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.json.results.map((x: any) => [x.provider, x.model, x.ok, x.label ?? null]), [["openai", "m1", true, "GPT · m1"], ["openai", "m2", true, "GPT · m2"], ["anthropic", "m1", true, null]]);
+  const posts = (await s.ob.req("/api/posts?room=private")).json.posts.filter((p: any) => p.request_id === id && p.kind === "answer");
+  assert.deepEqual(posts.map((p: any) => p.author).sort(), ["Claude", "GPT · m1", "GPT · m2"]);
+  // Asking again doesn't call or charge again.
+  const calls = s.calls.length;
+  const again = await s.ob.req("/api/ask", { body });
+  assert.equal(s.calls.length, calls);
+  assert.ok(again.json.results.every((x: any) => x.repeated));
+  // Same model twice, four from one AI, or one AI twice in a chain are refused.
+  const ask = (providers: any[], mode = "team") => s.ob.req("/api/ask", { body: { room: "private", prompt: "x", requestId: uuid(), mode, providers } });
+  assert.equal((await ask([{ id: "openai", model: "m1" }, { id: "openai", model: "m1" }])).status, 400);
+  assert.equal((await ask(["m1", "m2", "m3", "m4"].map((model) => ({ id: "openai", model })))).status, 400);
+  assert.equal((await ask([{ id: "openai", model: "m1" }, { id: "openai", model: "m2" }], "chain")).status, 400);
+  // It's still one question toward the hourly limit.
+  assert.equal((await s.ob.req("/api/me")).json.usage.asksLastHour, 1);
+});
+
+test("Frost.it's QoreChain view reads the explorer, keeps only plain fields, and says when it's down", async () => {
+  const s = await setup({ CHAIN_URL: "https://chain.example/api/chain" });
+  const inner = s.deps.fetchImpl!;
+  const id = "ab".repeat(32);
+  let up = true;
+  s.ob.deps.fetchImpl = async (url: any, init: any) => {
+    if (String(url) === "https://chain.example/api/chain") {
+      if (!up) return new Response("down", { status: 503 });
+      return Response.json({ network: "OM-SHARED", height: 2, tip: id, issued: "26.74026740", verified: true, blocks: [
+        { height: 0, id, time: 1798761600, miner: id, payout: "13.37013370", seed: "x" },
+        { height: 1, id, time: 1798761900, miner: "<script>", payout: "13.37013370" },
+      ] });
+    }
+    return inner(url, init);
+  };
+  const r = (await s.ob.req("/api/chain")).json;
+  assert.equal(r.ok, true);
+  assert.deepEqual([r.network, r.height, r.issued, r.verified], ["OM-SHARED", 2, "26.74026740", true]);
+  assert.deepEqual(r.blocks.map((b: any) => b.height), [1, 0]); // newest first
+  assert.equal(r.blocks[0].miner, ""); // anything odd is dropped
+  assert.equal(r.blocks[1].seed, undefined);
+  up = false;
+  s.ob.deps.now = () => Date.now() + 60_000; // past the 15-second cache
+  const down = (await s.ob.req("/api/chain")).json;
+  assert.equal(down.ok, false);
+});
+
+test("invites carry the name of who they're for, shown in the invite list", async () => {
+  const s = await setup();
+  const made = (await s.ob.req("/api/invites", { body: { days: 7, uses: 3, label: "  Track's End\n crew <b> " } })).json;
+  assert.equal(made.label, "Track's End crew b");
+  await s.ob.req("/api/invites", { body: { days: 7 } });
+  const list = (await s.ob.req("/api/invites")).json.invites;
+  assert.deepEqual(list.map((i: any) => i.label).sort(), ["", "Track's End crew b"]);
 });

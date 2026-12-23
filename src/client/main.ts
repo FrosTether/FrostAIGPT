@@ -1,4 +1,6 @@
 import {check,recommend} from "./waiv-route.ts";
+import { GEMINI_REVIEWER, reviewAdmins, teamReviewers } from "../../lib/review.ts";
+import { cardSvg, cardPng, type Card } from "./member-card.ts";
 // Finux browser app. All sound-key cryptography runs here, on the device.
 import { cleanKey, detectProvider, KEY_GUIDE } from "../../lib/keyhelp.ts";
 import { createSoundKey, openSoundKey, challengeMessage, sign, b64, SoundKeyError, type Identity } from "../../lib/fotr.ts";
@@ -12,15 +14,26 @@ const PROVIDERS: { id: ProviderId; label: string; color: string }[] = [
   { id: "gemini", label: "Gemini", color: "var(--gemini)" },
   { id: "meta", label: "Muse", color: "var(--meta)" },
 ];
-const LABEL_COLOR: Record<string, string> = Object.fromEntries(PROVIDERS.map((p) => [p.label, p.color]));
-// Admins give the final word in admin review. Claude and GPT by default; any of the five can be picked.
+const LABEL_COLOR: Record<string, string> = { ...Object.fromEntries(PROVIDERS.map((p) => [p.label, p.color])), FrostWAIV: "var(--waiv)" };
+// FrostWAIV, Jacob's own model, is the sixth AI: it answers from the owner's lesson pack, free.
+let waivOn = localStorage.getItem("fz_waiv") !== "0";
+let waivLessons = 0;
+const waivActive = () => waivOn && waivLessons > 0;
+async function loadWaiv() { try { waivLessons = (await api<{ lessons: number }>("/api/waiv")).lessons; } catch { /* keep 0 */ } }
 let adminIds: ProviderId[] = (() => {
-  try { const v = JSON.parse(localStorage.getItem("fz_admins") ?? "null"); if (Array.isArray(v)) return v.filter((id) => PROVIDERS.some((p) => p.id === id)); } catch {}
-  return ["anthropic", "openai"];
+  try {
+    const saved = JSON.parse(localStorage.getItem("fz_admins") ?? "null");
+    const ids = reviewAdmins(saved);
+    if (Array.isArray(saved) && saved.includes("openai")) {
+      try { localStorage.setItem("fz_admins", JSON.stringify(ids)); } catch { /* keep in memory */ }
+    }
+    return ids;
+  } catch { return reviewAdmins(null); }
 })();
-const isAdminLabel = (label: string) => PROVIDERS.some((p) => p.label === label && adminIds.includes(p.id));
-const adminNames = () => PROVIDERS.filter((p) => adminIds.includes(p.id)).map((p) => p.label).join(" and ") || "every model";
+const isAdminLabel = (label: string) => PROVIDERS.some((p) => p.label === label.split(" · ")[0] && adminIds.includes(p.id));
+const adminNames = () => PROVIDERS.filter((p) => adminIds.includes(p.id)).map((p) => p.id === "gemini" ? GEMINI_REVIEWER : p.label).join(" and ") || "all eligible reviewers";
 function adminTag(p: { id: ProviderId }) {
+  if (p.id === "openai") return null;
   const on = adminIds.includes(p.id);
   const b = h("button", { type: "button", className: "admin-toggle" + (on ? " on" : ""), "aria-pressed": String(on), title: on ? "Admin: gives the final word. Tap to remove." : "Make this AI an admin" }, on ? "admin" : "+ admin");
   b.onclick = (e) => {
@@ -110,6 +123,7 @@ if (FROSTIT) {
   for (const el of document.querySelectorAll(".logo")) el.innerHTML = "Frost<b>.It</b>";
   document.querySelector('meta[name="apple-mobile-web-app-title"]')?.setAttribute("content", "Frost.It");
   document.getElementById("libre-link")?.removeAttribute("hidden");
+  document.getElementById("btn-chain")?.removeAttribute("hidden");
 }
 // FrostWAIV picks first: everyone starts on it once, then their own choice sticks.
 if (localStorage.getItem("fz_mode_v") !== "2") { localStorage.setItem("fz_mode", "auto"); localStorage.setItem("fz_mode_v", "2"); }
@@ -223,7 +237,7 @@ $("btn-governor").onclick = () => {
   closeDrawer();
   modal(h("h2", {}, "API governor"), h("p", {}, "Auto and Save may omit older messages from each API call. Build keeps the full reply limit. Your saved chat stays intact."), h("div", { className: "drawer-foot" }, ...choices));
 };
-let lastAsk: { prompt: string; requestId: string; providers: { id: ProviderId; model: string; role?: string }[]; crossReview: boolean; attachments: Att[]; mode?: "chain" | "runner"; admins?: ProviderId[]; intent?: "chat" | "build" } | null = null;
+let lastAsk: { prompt: string; requestId: string; providers: { id: ProviderId; model: string; role?: string }[]; crossReview: boolean; attachments: Att[]; waiv?: boolean; mode?: "chain" | "runner"; admins?: ProviderId[]; intent?: "chat" | "build" } | null = null;
 let pending: Att[] = [];
 
 // ---------- Android "Open with" ----------
@@ -507,8 +521,26 @@ async function loadRooms() {
   $("team-list").replaceChildren(...rooms.map((r: any) => item(`team:${r.id}`, `# ${r.name}`, false)));
 }
 
+/** The sixth AI: FrostWAIV answers from your lesson pack, with no key and no cost. */
+function waivPanel(): HTMLElement {
+  const box = h("input", { type: "checkbox", checked: waivOn, disabled: !waivLessons });
+  box.onchange = () => { waivOn = box.checked; localStorage.setItem("fz_waiv", waivOn ? "1" : "0"); $("model-names").textContent = modelSummary(); };
+  const head = h("header", {}, h("label", {}, box, h("span", { className: "swatch" }), "FrostWAIV"), h("small", { className: "ok" }, "free"));
+  const note = h("div", { className: "note" }, waivLessons
+    ? `Answers from ${waivLessons} lesson${waivLessons === 1 ? "" : "s"}. It speaks up when it has a lesson for your question${askMode === "team" ? ", and says so when it doesn't" : ""}.`
+    : me!.owner ? "No lessons yet. Add your lesson pack in Admin." : "No lessons yet.");
+  return h("div", { className: "prov", style: "--c:var(--waiv)" }, head, note);
+}
+
+// Side by side can ask up to three models from one AI. The first is its main pick; these are the rest.
+const MORE_MODELS = 2;
+const moreModels: Partial<Record<ProviderId, string[]>> = (() => { try { return JSON.parse(localStorage.getItem("fz_more") ?? "{}") ?? {}; } catch { return {}; } })();
+const saveMore = () => localStorage.setItem("fz_more", JSON.stringify(moreModels));
+const extraModels = (id: ProviderId) => [...new Set((moreModels[id] ?? []).filter((m) => m && m !== modelChoice[id]))].slice(0, MORE_MODELS);
+
 function providerPanel(p: (typeof PROVIDERS)[number]): HTMLElement {
   const hasKey = me!.keys.includes(p.id) || me!.serverKeys.includes(p.id);
+  const extras = h("div", { className: "more-models" });
   const box = h("input", { type: "checkbox", checked: !!enabled[p.id] });
   const sel = h("select", { "aria-label": `${p.label} model` });
   const note = h("div", { className: "note" });
@@ -520,6 +552,24 @@ function providerPanel(p: (typeof PROVIDERS)[number]): HTMLElement {
     sel.replaceChildren(...models.map((m) => h("option", { value: m }, m === best ? `${m} (recommended)` : m)));
     if (modelChoice[p.id] && models.includes(modelChoice[p.id]!)) sel.value = modelChoice[p.id]!;
     else if (best) { sel.value = best; modelChoice[p.id] = best; localStorage.setItem("fz_models", JSON.stringify(modelChoice)); }
+    // Side by side: add a second or third model from this AI. Each answers in its own tab.
+    const drawExtras = () => {
+      if (askMode !== "team") return extras.replaceChildren();
+      const list = (moreModels[p.id] = extraModels(p.id).filter((m) => models.includes(m)));
+      const rows = list.map((m, i) => {
+        const pick = h("select", { "aria-label": `${p.label} model ${i + 2}` }, ...models.map((x) => h("option", { value: x, selected: x === m }, x)));
+        pick.onchange = () => { list[i] = pick.value; saveMore(); drawExtras(); $("model-names").textContent = modelSummary(); };
+        const del = h("button", { type: "button", className: "tiny", "aria-label": `Remove ${m}` }, "✕");
+        del.onclick = () => { list.splice(i, 1); saveMore(); drawExtras(); $("model-names").textContent = modelSummary(); };
+        return h("div", { className: "row" }, pick, del);
+      });
+      const unused = models.filter((m) => m !== modelChoice[p.id] && !list.includes(m));
+      const add = h("button", { type: "button", className: "quiet small" }, "+ Add another model");
+      add.onclick = () => { list.push(best && unused.includes(best) ? best : unused[0]); saveMore(); drawExtras(); $("model-names").textContent = modelSummary(); };
+      extras.replaceChildren(...rows, ...(list.length < MORE_MODELS && unused.length ? [add] : []));
+    };
+    sel.addEventListener("change", drawExtras);
+    drawExtras();
   };
   const head = h("header", {}, h("label", {}, box, h("span", { className: "swatch" }), p.label, adminTag(p)), hasKey ? h("small", { className: "ok" }, "key ✓") : null);
   if (!hasKey) {
@@ -534,7 +584,7 @@ function providerPanel(p: (typeof PROVIDERS)[number]): HTMLElement {
       fill(modelCache[p.id]!);
     }).catch((e) => { sel.replaceChildren(h("option", {}, "Couldn't load")); note.textContent = e.message; });
   }
-  return h("div", { className: "prov", style: `--c:${p.color}` }, head, sel, note);
+  return h("div", { className: "prov", style: `--c:${p.color}` }, head, sel, extras, note);
 }
 
 let crossReview = false;
@@ -636,8 +686,8 @@ function modelSheet() {
     h("p", { className: "small muted" }, help),
     askMode === "chain" ? chainBuilder() : null,
     team || askMode === "auto" ? null : h("h3", { className: "sub" }, "Model versions"),
-    h("div", { className: "models" + (team || askMode === "auto" ? "" : " chain") }, ...PROVIDERS.map(providerPanel)),
-    askMode === "team" ? h("label", { className: "check" }, cross, h("span", {}, `Admin review: ${adminNames()} read the team's answers and give the final word`, me!.plan.crossReview ? "" : " (Pro)")) : null,
+    h("div", { className: "models" + (team || askMode === "auto" ? "" : " chain") }, ...PROVIDERS.map(providerPanel), team || askMode === "auto" ? waivPanel() : null),
+    askMode === "team" ? h("label", { className: "check" }, cross, h("span", {}, `Admin review by ${adminNames()}. Select at least two models, including a reviewer. GPT answers only.`, me!.plan.crossReview ? "" : " (Pro)")) : null,
     usage].filter(Boolean) as Node[]));
 }
 
@@ -811,7 +861,7 @@ function modelSummary(): string {
   if (askMode === "auto") return "FrostWAIV picks";
   if (askMode === "runner") return "Claude → GPT → Claude";
   if (askMode === "chain") return chainSteps.map((s) => PROVIDERS.find((p) => p.id === s.id)!.label).join(" → ") || "build a chain";
-  const on = PROVIDERS.filter((p) => enabled[p.id]).map((p) => p.label);
+  const on = [...PROVIDERS.filter((p) => enabled[p.id]).map((p) => p.label + (askMode === "team" && extraModels(p.id).length ? ` ×${extraModels(p.id).length + 1}` : "")), ...(waivActive() ? ["FrostWAIV"] : [])];
   return on.length ? on.join(" · ") : "pick models";
 }
 
@@ -886,7 +936,10 @@ function workspace() {
         ? (["anthropic", "openai"] as const).map((id) => ({ id, model: (modelChoice[id] ?? "").trim() }))
       : askMode === "solo"
         ? [{ id: soloId, model: (modelChoice[soloId] ?? "").trim() }]
-        : PROVIDERS.filter((p) => enabled[p.id]).map((p) => ({ id: p.id, model: (modelChoice[p.id] ?? "").trim() }));
+        : PROVIDERS.filter((p) => enabled[p.id]).flatMap((p) => [
+            { id: p.id, model: (modelChoice[p.id] ?? "").trim() },
+            ...(askMode === "team" ? extraModels(p.id).map((model) => ({ id: p.id, model })) : []),
+          ]);
     if (askMode === "auto") {
       const w = await waivPick(text);
       if (!w) { modelSheet(); return toast("Connect an AI first, then FrostWAIV can pick one for each question.", true); }
@@ -896,10 +949,11 @@ function workspace() {
     // Fill in any AI that has no model picked yet with its recommended one.
     for (const p of providers) if (!p.model) p.model = await ensureModel(p.id);
     if (runner && providers.some((p) => !p.model)) { modelSheet(); return toast("Runner mode needs Claude and GPT connected, each with a model version picked.", true); }
-    if (!providers.length || providers.some((p) => !p.model)) { modelSheet(); return toast(providers.length ? (chain ? "Add a key and pick a model version for each step." : "Choose a model for each AI you ticked.") : "Pick at least one model.", true); }
-    const sig = JSON.stringify([room, text, providers, chain, intent, pending.map((a) => [a.name, a.size])]);
+    const waivOnly = !providers.length && askMode === "team" && waivActive();
+    if ((!providers.length && !waivOnly) || providers.some((p) => !p.model)) { modelSheet(); return toast(providers.length ? (chain ? "Add a key and pick a model version for each step." : "Choose a model for each AI you ticked.") : "Pick at least one model.", true); }
+    const sig = JSON.stringify([room, text, providers, chain, intent, crossReview, adminIds, pending.map((a) => [a.name, a.size])]);
     if (!lastAsk || (lastAsk as any).sig !== sig) {
-      lastAsk = { prompt: text, requestId: crypto.randomUUID(), providers, crossReview: askMode === "team" && crossReview && me!.plan.crossReview, attachments: [...pending], admins: [...adminIds], intent, ...(chain ? { mode: "chain" as const } : runner ? { mode: "runner" as const } : {}) };
+      lastAsk = { prompt: text, requestId: crypto.randomUUID(), providers, crossReview: askMode === "team" && crossReview && me!.plan.crossReview, attachments: [...pending], admins: [...adminIds], intent, waiv: !chain && !runner && waivActive(), ...(chain ? { mode: "chain" as const } : runner ? { mode: "runner" as const } : {}) };
       (lastAsk as any).sig = sig;
     }
     await runAsk(lastAsk, send, () => { prompt.value = ""; grow(); pending = []; renderChips(); });
@@ -1103,8 +1157,8 @@ async function answersSaved(a: NonNullable<typeof lastAsk>, askRoom: string, sto
         const { posts } = await api<{ posts: any[] }>(`/api/posts?room=${encodeURIComponent(askRoom)}`);
         const got = posts.filter((p) => p.request_id === a.requestId && (p.kind === "answer" || p.kind === "pass")).length;
         const reviews = posts.filter((p) => p.request_id === a.requestId + ":review").length;
-        const admins = a.providers.filter((p) => a.admins?.includes(p.id));
-        const required = a.crossReview && a.providers.length > 1 ? admins.length || a.providers.length : 0;
+        const required = a.crossReview && a.providers.length > 1
+          ? teamReviewers(a.providers.map(p => p.id), a.admins).ids.length : 0;
         if (got >= a.providers.length && reviews >= required) return;
       } catch { /* offline for a moment: keep watching */ }
     }
@@ -1121,7 +1175,7 @@ async function runAsk(a: NonNullable<typeof lastAsk>, btn: HTMLButtonElement | n
   const stop = new AbortController();
   try {
     const askP = api<{ results: any[]; reviews: any[]; governor?: { omitted: number; level: string; output: number } }>("/api/ask", {
-      body: { room, governor, prompt: a.prompt, requestId: a.requestId, providers: a.providers, crossReview: a.crossReview, retry, mode: a.mode, admins: a.admins, intent: a.intent, attachments: a.attachments.map(({ name, mime, data }) => ({ name, mime, data })) },
+      body: { room, governor, prompt: a.prompt, requestId: a.requestId, providers: a.providers, crossReview: a.crossReview, retry, mode: a.mode ?? (askMode === "team" ? "team" : askMode), waiv: a.waiv, admins: a.admins, intent: a.intent, attachments: a.attachments.map(({ name, mime, data }) => ({ name, mime, data })) },
     });
     // Phones often drop a long request when the screen locks or the app is switched,
     // which used to leave "thinking…" forever even though the answers were saved.
@@ -1133,7 +1187,7 @@ async function runAsk(a: NonNullable<typeof lastAsk>, btn: HTMLButtonElement | n
     if (r) {
       if (r.governor?.omitted) toast(`API governor · ${r.governor.omitted} earlier messages omitted. Choose Full to include more history.`);
       await loadFeed(r.results.filter((x) => !x.ok), a);
-      emitAnswered(a, [...r.results, ...r.reviews].filter((x) => x.ok).map((x) => ({ label: PROVIDERS.find((p) => p.id === x.provider)?.label ?? x.provider, text: x.text, review: r.reviews.includes(x), final: a.mode === "chain" && x === r.results[r.results.length - 1] })));
+      emitAnswered(a, [...r.results, ...r.reviews].filter((x) => x.ok).map((x) => ({ label: x.label ?? (x.provider === "frostwaiv" ? "FrostWAIV" : PROVIDERS.find((p) => p.id === x.provider)?.label ?? x.provider), text: x.text, review: r.reviews.includes(x), final: a.mode === "chain" && x === r.results[r.results.length - 1] })));
     } else {
       if (room === askRoom) await loadFeed([], a);
       try {
@@ -1211,8 +1265,8 @@ async function loadFeed(failures: any[] = [], ask: typeof lastAsk = null) {
     const items = g.answers.map((a) => {
       const verdict = a.kind === "review" && isAdminLabel(a.author);
       const step = a.kind === "pass" ? passes.indexOf(a) + 1 : 0;
-      const label = step ? `${step}. ${a.author}${step === passes.length ? " ✓" : ""}` : a.kind === "review" ? (verdict ? `♊\uFE0E ${a.author} verdict` : `${a.author} review`) : a.author;
-      const color = LABEL_COLOR[a.author] ?? "var(--ice)";
+      const label = step ? `${step}. ${a.author}${step === passes.length ? " ✓" : ""}` : a.kind === "review" ? (verdict ? `${a.author} verdict` : `${a.author} review`) : a.author;
+      const color = LABEL_COLOR[a.author] ?? LABEL_COLOR[a.author.split(" · ")[0]] ?? "var(--ice)";
       labels.push({ label, color });
       const copy = h("button", { type: "button" }, "Copy");
       copy.onclick = () => copyText(a.body);
@@ -1224,8 +1278,8 @@ async function loadFeed(failures: any[] = [], ask: typeof lastAsk = null) {
       const pr = PROVIDERS.find((p) => p.id === f.provider);
       const retry = h("button", { className: "danger tiny", style: "margin-top:6px" }, "Retry");
       retry.onclick = () => runAsk(ask!.mode === "chain" || ask!.mode === "runner" ? ask! : { ...ask!, providers: ask!.providers.filter((p) => p.id === f.provider), crossReview: false }, retry, () => {}, true);
-      labels.push({ label: `${pr?.label ?? f.provider} ⚠`, color: "var(--red)" });
-      items.push(h("div", { className: "answer fail" }, h("div", { className: "who" }, `${pr?.label ?? f.provider} couldn't answer`), h("div", { className: "txt" }, h("p", {}, ...inline(f.message))), retry));
+      labels.push({ label: `${f.label ?? pr?.label ?? f.provider} ⚠`, color: "var(--red)" });
+      items.push(h("div", { className: "answer fail" }, h("div", { className: "who" }, `${f.label ?? pr?.label ?? f.provider} couldn't answer`), h("div", { className: "txt" }, h("p", {}, ...inline(f.message))), retry));
     }
     const files = g.q ? attachments.filter((f) => f.request_id === g.q.request_id && f.owner === g.q.owner) : [];
     return h("div", { style: "display:flex;flex-direction:column;gap:10px" },
@@ -1438,20 +1492,21 @@ function showInvite(token: string, uses = 1, back?: () => void) {
 /** Your invites: make a link for 1 to 100 people, see who joined with each, and revoke any. */
 async function invitesModal(roomId?: string, roomName?: string) {
   const uses = h("select", { "aria-label": "How many people" }, ...[1, 5, 10, 25, 50, 100].map((n) => h("option", { value: String(n) }, n === 1 ? "1 person" : `${n} people`)));
+  const who = h("input", { type: "text", placeholder: "Who it's for (name)", maxLength: 40, "aria-label": "Who the invite is for" });
   const make = h("button", { className: "primary" }, "Make invite link");
   make.onclick = async () => {
     try {
       const n = Number(uses.value);
-      const t = await api<{ token: string }>("/api/invites", { body: { days: 7, uses: n, ...(roomId ? { roomId, role: "member" } : {}) } });
+      const t = await api<{ token: string }>("/api/invites", { body: { days: 7, uses: n, label: who.value.trim(), ...(roomId ? { roomId, role: "member" } : {}) } });
       showInvite(t.token, n, () => invitesModal(roomId, roomName));
     } catch (e: any) { toast(e.message, true); }
   };
   const list = h("div", { className: "invite-list" }, h("p", { className: "muted" }, "Loading…"));
   modal(h("h2", {}, roomName ? `Invites to ${roomName}` : "Invites"),
     h("p", { className: "small muted" }, roomName ? "People who join with a link get into this team room." : `People who join with a link get access to ${APP}.`),
-    h("div", { className: "row" }, uses, make), h("h3", {}, "Your invite links"), list);
+    who, h("div", { className: "row" }, uses, make), h("h3", {}, "Your invite links"), list);
   try {
-    const { invites } = await api<{ invites: { id: string; roomId: string | null; roomName: string | null; expires: number; revoked: boolean; maxUses: number; uses: number; joined: string }[] }>("/api/invites");
+    const { invites } = await api<{ invites: { id: string; roomId: string | null; roomName: string | null; expires: number; revoked: boolean; maxUses: number; uses: number; label: string; joined: string }[] }>("/api/invites");
     const mine = invites.filter((i) => (roomId ? i.roomId === roomId : true));
     if (!mine.length) { list.replaceChildren(h("p", { className: "muted" }, "No invite links yet.")); return; }
     list.replaceChildren(...mine.map((i) => {
@@ -1459,7 +1514,7 @@ async function invitesModal(roomId?: string, roomName?: string) {
       const off = h("button", { className: "danger", hidden: i.revoked || i.uses >= i.maxUses || i.expires <= Date.now() }, "Revoke");
       off.onclick = async () => { try { await api("/api/invites/revoke", { body: { id: i.id } }); invitesModal(roomId, roomName); } catch (e: any) { toast(e.message, true); } };
       return h("div", { className: "invite-row" },
-        h("div", {}, h("strong", {}, `${i.uses} of ${i.maxUses} used`), " ", h("span", { className: "small muted" }, `${i.roomName ? i.roomName + " · " : ""}${state}`),
+        h("div", {}, i.label ? h("div", {}, h("strong", {}, i.label)) : null, h("strong", {}, `${i.uses} of ${i.maxUses} used`), " ", h("span", { className: "small muted" }, `${i.roomName ? i.roomName + " · " : ""}${state}`),
           i.joined ? h("div", { className: "small muted" }, `Joined: ${i.joined}`) : null),
         off);
     }));
@@ -1478,7 +1533,21 @@ async function adminModal() {
     return h("tr", {}, h("td", {}, u.name, h("div", { className: "mono small muted" }, u.id)), h("td", {}, active ? "member" : u.membership === "revoked" ? "revoked" : "waiting"), h("td", {}, btn));
   });
   const code = h("a", { className: "badge", href: "/admin" }, "Update code →");
-  modal(h("h2", {}, "Admin"), h("div", { className: "row" }, invite, code),
+  // FrostWAIV's lessons: a frostwaiv/1 pack, a list, or JSONL. No file filter, so Android can pick any file.
+  const lessonFile = h("input", { type: "file", hidden: true });
+  const lessons = h("button", {}, waivLessons ? `FrostWAIV lessons (${waivLessons})` : "Add FrostWAIV lessons");
+  lessons.onclick = () => lessonFile.click();
+  lessonFile.onchange = async () => {
+    const f = lessonFile.files?.[0];
+    if (!f) return;
+    try {
+      const r = await api<{ lessons: number }>("/api/admin/waiv", { body: { text: await f.text() } });
+      waivLessons = r.lessons;
+      toast(`FrostWAIV now answers from ${r.lessons} lessons.`);
+      adminModal();
+    } catch (e: any) { toast(e.message, true); }
+  };
+  modal(h("h2", {}, "Admin"), h("div", { className: "row" }, invite, lessons, lessonFile, code),
     h("h3", {}, "People"), h("table", {}, ...rows),
     h("h3", {}, "Recent activity"), h("table", {}, ...events.slice(0, 30).map((e) => h("tr", {}, h("td", { className: "small" }, new Date(e.created).toLocaleString()), h("td", {}, e.action), h("td", { className: "mono small" }, e.target ?? "")))));
 }
@@ -1769,6 +1838,8 @@ async function connectModal() {
 
 async function boot() {
   await launchReady;
+  // Cookie sends people here to sign in with their sound key, then takes them back.
+  if (new URLSearchParams(location.search).get("next") === "cookie") { sessionStorage.setItem("fz_next", "cookie"); history.replaceState(null, "", "/"); }
   try {
     me = await api<Me>("/api/me");
   } catch (e: any) {
@@ -1777,6 +1848,8 @@ async function boot() {
     return;
   }
   if (!me.member) return pendingView();
+  if (sessionStorage.getItem("fz_next") === "cookie") { sessionStorage.removeItem("fz_next"); location.replace("/cookie"); return; }
+  await loadWaiv();
   if (inviteFromHash()) {
     // A signed-in member opened a room invite.
     await api("/api/invites/redeem", { body: { token: inviteFromHash() } }).then(() => toast("Invite accepted.")).catch((e) => toast(e.message, true));
@@ -1872,9 +1945,11 @@ $("scrim").onclick = closeDrawer;
 $("btn-new").onclick = () => openRoom(newChatId());
 $("btn-new2").onclick = () => openRoom(newChatId());
 $("model-pill").onclick = modelSheet;
-for (const id of ["btn-settings", "btn-costs", "btn-easy", "btn-rooms", "btn-admin", "plan", "btn-upgrade", "btn-install"]) $(id).addEventListener("click", closeDrawer);
+for (const id of ["btn-settings", "btn-costs", "btn-card", "btn-easy", "btn-rooms", "btn-admin", "plan", "btn-upgrade", "btn-install"]) $(id).addEventListener("click", closeDrawer);
 $("btn-settings").onclick = settingsModal;
 $("btn-costs").onclick = () => costsModal();
+$("btn-card").onclick = () => cardModal();
+$("btn-chain").onclick = () => { closeDrawer(); chainModal(); };
 $("btn-easy").onclick = () => { setEasy(!easy); workspace(); };
 setEasy(easy);
 $("btn-upgrade").onclick = planModal;
@@ -1928,4 +2003,40 @@ async function costsModal(monthOffset = 0) {
     ...blocks,
     ...(untracked ? [h("p", { className: "small muted" }, `${untracked} earlier answer${untracked === 1 ? "" : "s"} came before token counting started, so they show no tokens.`)] : []),
     h("p", { className: "small muted" }, "Calls on your own keys are billed by each AI company. Failed answers cost nothing here."));
+}
+
+/** The member's PRESS card from wav.finux.tech, with their name, join date and a QR check. */
+async function cardModal() {
+  let c: Card;
+  try { c = await api<Card>("/api/card"); } catch (e: any) { return toast(e.message, true); }
+  const svg = cardSvg(c);
+  const pic = h("img", { className: "member-card", alt: `Membership card for ${c.name}`, src: URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" })) });
+  const save = h("button", { className: "primary" }, "Save card");
+  save.onclick = async () => {
+    try {
+      const png = await cardPng(svg);
+      const file = new File([png], "membership-card.png", { type: "image/png" });
+      if ((navigator as any).canShare?.({ files: [file] })) await navigator.share({ files: [file], title: "Membership card" });
+      else Object.assign(h("a", { href: URL.createObjectURL(png), download: "membership-card.png" }), {}).click();
+    } catch (e: any) { if (e?.name !== "AbortError") toast(e.message, true); }
+  };
+  modal(h("h2", {}, "Membership card"), pic, h("div", { className: "row" }, save), h("p", { className: "small muted" }, "Anyone who scans the code sees whether your card is valid."));
+}
+
+/** Frost.it's QoreChain view: the newest blocks from the Frost.it explorer, which replays and checks every block. */
+async function chainModal() {
+  type Chain = { ok: true; network: string; height: number; issued: string; tip: string; verified: boolean; blocks: { height: number; id: string; time: number; miner: string; payout: string }[] } | { ok: false; message: string };
+  let c: Chain;
+  try { c = await api<Chain>("/api/chain"); } catch (e: any) { return toast(e.message, true); }
+  if (!c.ok) return modal(h("h2", {}, "QoreChain"), h("p", {}, c.message));
+  const short = (x: string) => (x ? `${x.slice(0, 8)}…${x.slice(-4)}` : "");
+  const when = (t: number) => (t ? new Date(t * 1000).toLocaleString() : "");
+  modal(
+    h("h2", {}, "QoreChain"),
+    h("p", { className: "small muted" }, `${c.network} · ${c.height} blocks · ${c.issued} QOIN issued · ${c.verified ? "every block checked" : "not checked"}`),
+    h("table", { className: "chain" },
+      h("tr", {}, h("th", {}, "Block"), h("th", {}, "Time"), h("th", {}, "Miner"), h("th", {}, "Reward")),
+      ...c.blocks.map((b) => h("tr", {}, h("td", { className: "mono" }, `#${b.height}`), h("td", { className: "small" }, when(b.time)), h("td", { className: "mono small", title: b.miner }, short(b.miner)), h("td", {}, b.payout)))),
+    h("p", { className: "small muted" }, "From the Frost.it chain explorer. A new block comes about every 5 minutes."),
+  );
 }
