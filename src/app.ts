@@ -1590,7 +1590,7 @@ async function handleCookie(req: Request, env: Env, db: D1Like, user: User, url:
     if (!prompt || prompt.length > MAX_PROMPT) return err(400, `Write a question up to ${MAX_PROMPT.toLocaleString()} characters.`);
     if (!UUID_RE.test(requestId)) return err(400, "Missing request ID. Refresh the page.");
     const zone = cleanZone(b.zone);
-    // FrostWAIV-style pick: the first AI you have a key for, Gemini first. The same AI answers a retry.
+    // Amber-style pick: the first AI you have a key for, Gemini first. The same AI answers a retry.
     const isOwner = ownerIds(env).has(user.id);
     const want = typeof b.ai === "string" && (COOKIE_ORDER as readonly string[]).includes(b.ai) ? [b.ai as ProviderId] : [...COOKIE_ORDER] as ProviderId[];
     let pick: ProviderPick | null = null;

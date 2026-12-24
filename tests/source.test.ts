@@ -139,7 +139,7 @@ test("unlock tokens are bound to the session, the account and the time", async (
 
 test("portal and admin pages load the app; the portal host serves it at /", async () => {
   const { ob } = await setup();
-  for (const p of ["/portal", "/chat", "/admin"]) assert.equal((await ob.req(p)).text, "<html>app</html>", p);
+  for (const p of ["/portal", "/chat", "/admin", "/sudoaptgetupdate"]) assert.equal((await ob.req(p)).text, "<html>app</html>", p);
   assert.equal((await ob.req("/", { host: "menthol.finux.tech" })).text, "<html>app</html>");
 });
 
