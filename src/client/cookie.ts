@@ -1,5 +1,5 @@
 // Cookie: the personal assistant page. Same sign-in, keys and AIs as LibreTY.
-import { stripActions, reminderIcs, type CookieItem, type CookieKind } from "../../lib/cookie.ts";
+import { stripActions, reminderIcs, handoffLabel, handoffLink, type CookieItem, type CookieKind, type Handoff } from "../../lib/cookie.ts";
 import { Wave } from "./cookie-wave.ts";
 
 type Me = { user: { id: string; name: string }; member: boolean; owner: boolean };
@@ -37,6 +37,11 @@ async function api<T>(path: string, opts: { method?: string; body?: unknown } = 
 
 const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 const params = new URLSearchParams(location.search);
+// Opened from Cookie's Android app: it can set alarms and timers and hand off to Google Assistant.
+if (params.get("source") === "android" || params.get("assist") || document.referrer.startsWith("android-app://tech.finux.cookie")) {
+  try { localStorage.setItem("cookie_app", "1"); } catch { /* private mode */ }
+}
+const inApp = (() => { try { return localStorage.getItem("cookie_app") === "1"; } catch { return false; } })();
 let me: Me | null = null;
 let items: CookieItem[] = [];
 let tab: Tab = (["today", "chat", "lists"] as const).find((t) => t === params.get("view")) ?? "today";
@@ -135,7 +140,7 @@ function voiceSheet(after?: () => void) {
       const r = await askCookie(text);
       changed = true;
       wave.setMode("idle");
-      reply.replaceChildren(r.text, savedLine(r.saved, r.finished) ?? "");
+      reply.replaceChildren(r.text, savedLine(r.saved, r.finished) ?? "", handoffButtons(r.handoffs) ?? "");
       await say(r.text, wave);
     } catch (e: any) {
       wave.setMode("idle");
@@ -193,7 +198,7 @@ async function remove(i: CookieItem) {
 }
 
 // ---------- asking Cookie ----------
-async function askCookie(prompt: string): Promise<{ text: string; ai: string; saved: CookieItem[]; finished: number[] }> {
+async function askCookie(prompt: string): Promise<{ text: string; ai: string; saved: CookieItem[]; finished: number[]; handoffs: Handoff[] }> {
   const requestId = crypto.randomUUID();
   const send = (retry: boolean) => api<any>("/api/cookie/ask", { body: { prompt, requestId, zone, retry } });
   let r: any;
@@ -202,9 +207,21 @@ async function askCookie(prompt: string): Promise<{ text: string; ai: string; sa
   if (!ok) throw new Error((r.results ?? [])[0]?.message ?? "Cookie couldn't get an answer. Try again.");
   for (const s of r.saved ?? []) items.push(s);
   for (const id of r.finished ?? []) { const it = items.find((x) => x.id === id); if (it) it.done = 1; }
-  return { text: stripActions(String(ok.text ?? "")), ai: aiName(ok.provider), saved: r.saved ?? [], finished: r.finished ?? [] };
+  return { text: stripActions(String(ok.text ?? "")), ai: aiName(ok.provider), saved: r.saved ?? [], finished: r.finished ?? [], handoffs: r.handoffs ?? [] };
 }
 const aiName = (p: string) => ({ gemini: "Gemini", anthropic: "Claude", openai: "GPT", xai: "Grok", meta: "Muse" } as Record<string, string>)[p] ?? p;
+/** Buttons for what Cookie hands to the phone. Each one waits for your tap. */
+function handoffButtons(list: Handoff[]): HTMLElement | null {
+  if (!list.length) return null;
+  const box = h("div", { className: "handoffs" });
+  for (const ho of list) {
+    const link = handoffLink(ho, inApp);
+    if (link) box.append(h("a", { className: "button handoff", href: link, rel: "noopener" }, handoffLabel(ho)));
+    else box.append(h("p", { className: "small muted" }, `${handoffLabel(ho)}: open Cookie's Android app to do this on your phone.`));
+  }
+  return box;
+}
+
 function savedLine(saved: CookieItem[], finished: number[]) {
   const parts = saved.map((s) => s.kind === "reminder" ? `Reminder set for ${when(s.due!)}` : s.kind === "todo" ? "Added to your to-dos" : "Saved to your notes");
   if (finished.length) parts.push(`Marked ${finished.length === 1 ? "one item" : `${finished.length} items`} done`);
@@ -334,7 +351,8 @@ async function chatView() {
     feed.append(wait); scroll();
     try {
       const r = await askCookie(text);
-      wait.replaceWith(bubble("cookie", r.text, r.ai, savedLine(r.saved, r.finished)));
+      const extra = h("div", {}, savedLine(r.saved, r.finished) ?? "", handoffButtons(r.handoffs) ?? "");
+      wait.replaceWith(bubble("cookie", r.text, r.ai, extra));
       void say(r.text);
     } catch (e: any) {
       wait.replaceWith(h("div", { className: "msg cookie" }, h("p", { className: "bad" }, e.message)));

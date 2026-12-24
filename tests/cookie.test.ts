@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { database } from "./database.ts";
 import { handle, type Env } from "../src/app.ts";
 import { createSoundKey, challengeMessage, sign, b64, type Identity } from "../lib/fotr.ts";
-import { parseActions, stripActions, cookiePrompt, cleanZone, reminderIcs, cookieManifest } from "../lib/cookie.ts";
+import { parseActions, stripActions, cookiePrompt, cleanZone, reminderIcs, cookieManifest, parseHandoffs, handoffLink, handoffLabel } from "../lib/cookie.ts";
 
 const HOST = "libregpt.finux.tech";
 const VAULT = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
@@ -179,4 +179,29 @@ test("save lines: parsed carefully and hidden from the person", () => {
   const ics = reminderIcs({ id: 7, body: "Call, Cheryl; now", due: Date.parse("2026-12-21T20:00:00Z") }, HOST);
   assert.match(ics, /DTSTART:20261221T200000Z/);
   assert.match(ics, /SUMMARY:Call\\, Cheryl\\; now/);
+});
+
+test("phone hand-offs: parsed carefully, shown as buttons, never run by the server", async () => {
+  const text = "On it.\n[[phone|alarm|07:30|Work]]\n[[phone|timer|300|Pancakes]]\n[[phone|call|+1 (419) 555-0100]]\n[[phone|alarm|25:00|bad]]";
+  const h = parseHandoffs(text);
+  assert.deepEqual(h.map((x) => x.kind), ["alarm", "timer", "call"]);
+  assert.equal(stripActions(text), "On it.");
+  assert.equal(handoffLabel(h[0]), "Set an alarm for 7:30 AM (Work)");
+  assert.equal(handoffLabel(h[1]), "Start a 5 min timer (Pancakes)");
+  assert.equal(handoffLink(h[2], false), "tel:+14195550100");
+  assert.equal(handoffLink(h[0], false), null);
+  assert.match(handoffLink(h[0], true)!, /^intent:\/\/alarm\?h=7&m=30&label=Work#Intent;scheme=cookie-handoff;package=tech\.finux\.cookie;end$/);
+  assert.deepEqual(parseHandoffs("[[phone|call|call mom]] [[phone|text|5550100|on my way]] [[phone|timer|0|x]]").map((x) => x.kind), ["text"]);
+  const google = parseHandoffs("[[phone|google|turn on the living room lights]]")[0];
+  assert.match(handoffLink(google, true)!, /^intent:\/\/google\?q=turn\+on/);
+  assert.equal(handoffLink(google, false), "https://www.google.com/search?q=turn%20on%20the%20living%20room%20lights");
+  assert.equal(handoffLink(parseHandoffs("[[phone|navigate|Track's End, Milan OH]]")[0], false), "https://www.google.com/maps/dir/?api=1&destination=Track's%20End%2C%20Milan%20OH");
+  assert.equal(parseHandoffs("[[phone|alarm|07:00|a]]".repeat(5)).length, 3);
+
+  const { ob, state } = await setup();
+  state.answer = "Alarm's ready for you to confirm.\n[[phone|alarm|06:15|Shift]]";
+  const r = await ob.req("/api/cookie/ask", { body: { prompt: "wake me at 6:15 for my shift", requestId: uuid(), zone: "America/New_York" } });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.json.handoffs, [{ kind: "alarm", hour: 6, minute: 15, label: "Shift" }]);
+  assert.equal(r.json.saved.length, 0);
 });
