@@ -1,0 +1,34 @@
+/* Frosted look: black glass, gold pills, serif gold wordmark (matches Deacon's Frosted site). */
+html, body { background: #0a0a0a; margin: 0; }
+body.frosted {
+  background:
+    radial-gradient(circle at 0% 0%, rgba(120,105,60,.35), transparent 40%),
+    radial-gradient(circle at 100% 0%, rgba(140,115,30,.30), transparent 40%),
+    radial-gradient(circle at 70% 100%, rgba(110,100,60,.25), transparent 45%),
+    #0a0a0a;
+  font-family: Inter, Roboto, "Segoe UI", Helvetica, Arial, sans-serif;
+}
+.conversejs { font-family: Inter, Roboto, "Segoe UI", Helvetica, Arial, sans-serif; }
+/* The app's own header shows the Frosted wordmark. */
+.conversejs converse-brand-heading, .conversejs converse-brand-logo { display: none !important; }
+.conversejs .btn-primary, .conversejs .btn-success, .conversejs button[type=submit], .conversejs input[type=submit] {
+  background: linear-gradient(180deg, #ffe066 0%, #ffcc1a 45%, #e6a800 100%) !important;
+  color: #111 !important; border: none !important; border-radius: 999px !important;
+  font-weight: 700; box-shadow: 0 0 18px rgba(255, 204, 26, .35);
+}
+.conversejs .btn-secondary, .conversejs .btn-outline-secondary {
+  background: transparent !important; color: #ffd23f !important;
+  border: 1px solid rgba(255, 210, 63, .5) !important; border-radius: 999px !important;
+}
+.conversejs input.form-control, .conversejs textarea.form-control, .conversejs select.form-control, .conversejs .form-select {
+  background: #121212 !important; color: #f2f2f2 !important;
+  border: 1px solid #2a2a2a !important; border-radius: 22px !important;
+}
+.conversejs input.form-control:focus, .conversejs textarea.form-control:focus {
+  border-color: #ffcc1a !important; box-shadow: 0 0 0 2px rgba(255, 204, 26, .25) !important;
+}
+.conversejs .card, .conversejs .modal-content, .conversejs converse-controlbox, .conversejs .controlbox-pane {
+  background: rgba(18, 18, 18, .92) !important; border-color: #262626 !important;
+}
+.conversejs .modal-content, .conversejs .card { border-radius: 24px !important; }
+.conversejs a { color: #ffe27a; }

@@ -6,3 +6,6 @@
 !cookie/
 !cookie/make-assistant.py
 !frostit/
+# Frosted: a native app, kept in git whole (its own .gitignore drops build output).
+!frosted/
+!frosted/**
