@@ -109,6 +109,11 @@ async function body<T>(req: Request, max = 200_000): Promise<Partial<T>> {
     return {};
   }
 }
+const QOINWEAVER_TYPES: Record<string, string> = {
+  "/qoinweaver": "text/html; charset=utf-8", "/qoinweaver.css": "text/css; charset=utf-8",
+  "/qoinweaver.js": "text/javascript; charset=utf-8", "/qoinweaver/core.mjs": "text/javascript; charset=utf-8",
+  "/qoinweaver/worker.mjs": "text/javascript; charset=utf-8",
+};
 const APP_CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src https://wav.finux.tech/; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 const str = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
 function cookie(req: Request, name: string): string | null {
@@ -868,6 +873,11 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
     return new Response(assets.local[path], { headers: { ...SECURITY_HEADERS, "cache-control": "no-store",
       "content-type": path === "/amber" ? "text/html; charset=utf-8" : "text/javascript; charset=utf-8",
       "content-security-policy": "default-src 'none'; style-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'" } });
+  }
+  // QoinWeaver: FrostQoin's block-sound weaver, a page of its own. Runs only in the browser.
+  if (req.method === "GET" && QOINWEAVER_TYPES[path] && assets.local?.[path]) {
+    return new Response(assets.local[path], { headers: { ...SECURITY_HEADERS, "cache-control": "no-cache", "content-type": QOINWEAVER_TYPES[path],
+      "content-security-policy": "default-src 'none'; style-src 'self'; script-src 'self'; worker-src 'self'; media-src 'self' blob:; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'" } });
   }
   // Cookie, the personal assistant: /cookie everywhere, and / on Cookie's own address.
   const cookiePage = assets.cookie && req.method === "GET" && (COOKIE_PATHS.includes(path) || (isCookieHost(url.hostname) && path === "/"));

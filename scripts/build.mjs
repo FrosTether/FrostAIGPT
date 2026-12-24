@@ -16,6 +16,11 @@ const virtuals = {
   "virtual:local": JSON.stringify({
     "/amber": readFileSync(root + "src/client/amber.html", "utf8"),
     "/amber.js": readFileSync(root + "src/client/amber.js", "utf8"),
+    "/qoinweaver": readFileSync(root + "src/client/qoinweaver.html", "utf8"),
+    "/qoinweaver.css": readFileSync(root + "src/client/qoinweaver.css", "utf8"),
+    "/qoinweaver.js": readFileSync(root + "src/client/qoinweaver.js", "utf8"),
+    "/qoinweaver/core.mjs": readFileSync(root + "src/client/qoinweaver/core.mjs", "utf8"),
+    "/qoinweaver/worker.mjs": readFileSync(root + "src/client/qoinweaver/worker.mjs", "utf8"),
     "/local": nodeFile("index.html"),
     "/local/frostit.mjs": local.outputFiles[0].text,
     "/local/Modelfile": nodeFile("Modelfile"),
