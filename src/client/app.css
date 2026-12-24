@@ -336,7 +336,7 @@ body.amber{--ice:#ffc871;--ice2:#ffc871;background:radial-gradient(ellipse at to
 .code-edit{min-height:60vh;margin-top:8px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;line-height:1.45;white-space:pre;tab-size:2;resize:vertical}
 .src-staged:not(:empty){border-top:1px solid var(--line);margin-top:14px;padding-top:10px}
 
-/* On-device FrostWAIV, independent from the paid composer. */
+/* On-device Amber, independent from the paid composer. */
 .waiv-switch,.waiv-choice{border:1px solid #246664;background:#0b292b;color:#71f4e4;font-size:14px;font-weight:600;border-radius:10px;padding:9px 12px}
 .waiv-top{flex-shrink:0;white-space:nowrap}
 .waiv-switch:hover,.waiv-choice:hover{border-color:#54eee1}

@@ -22,7 +22,7 @@ import { cleanKey, detectProvider, explainKeyCheck, KEY_GUIDE } from "../lib/key
 import { verify, challengeMessage, userIdFromSpki, unb64, b64 } from "../lib/fotr.ts";
 import { APP_PATHS, isFrostItHost, frostItManifest } from "../lib/portal.ts";
 import { isCookieHost, COOKIE_PATHS, COOKIE_KINDS, COOKIE_ORDER, MAX_ITEMS, cleanBody, cleanDue, cleanZone, cookiePrompt, cookieManifest, parseActions, type CookieItem, type CookieKind } from "../lib/cookie.ts";
-import { GitHub, SourceError, sourceConfig, checkChanges, status as sourceStatus, tree as sourceTree, readFile as sourceFile, propose, merge, closePull, unlockToken, checkUnlock, UNLOCK_MS } from "../lib/source.ts";
+import { GitHub, SourceError, sourceConfig, checkChanges, status as sourceStatus, tree as sourceTree, readFile as sourceFile, propose, merge, closePull, listRepos, pickRepo, unlockToken, checkUnlock, UNLOCK_MS } from "../lib/source.ts";
 
 export interface Env extends PayEnv {
   DB: D1Like;
@@ -226,8 +226,8 @@ function modelSlot(picks: ProviderPick[], i: number, requestId: string): { label
   return { label: `${ADAPTERS[p.id].label} · ${p.model}`.slice(0, 80), ...(n ? { ledgerId: `${requestId}:m${n + 1}` } : {}) };
 }
 interface ProviderPick { id: ProviderId; model: string }
-/** FrostWAIV is Jacob's own model: it answers from the owner's lesson pack, free and keyless. */
-const WAIV = { id: "frostwaiv", label: "FrostWAIV" } as const;
+/** Amber is Jacob's own model: it answers from the owner's lesson pack, free and keyless. */
+const WAIV = { id: "frostwaiv", label: "Amber" } as const;
 const WAIV_MAX_TEXT = 900_000;
 let waivCache: { hash: string; count: number; model: ReturnType<typeof waivFit> } | null = null;
 async function waivModel(db: D1Like) {
@@ -236,10 +236,10 @@ async function waivModel(db: D1Like) {
   if (waivCache?.hash !== row.hash) waivCache = { hash: row.hash, count: row.count, model: waivFit(JSON.parse(row.lessons)) };
   return waivCache;
 }
-/** FrostWAIV's answer, saved like any other. No lesson means no answer, unless the team asked to see it. */
+/** Amber's answer, saved like any other. No lesson means no answer, unless the team asked to see it. */
 async function runWaiv(db: D1Like, user: User, room: string, requestId: string, prompt: string, showMiss: boolean, now: number) {
   const m = await waivModel(db);
-  if (!m) return showMiss ? { provider: WAIV.id, model: "no-lessons", ok: false as const, code: "no_lessons", message: "FrostWAIV has no lessons yet. The site owner can add a lesson pack in Admin." } : null;
+  if (!m) return showMiss ? { provider: WAIV.id, model: "no-lessons", ok: false as const, code: "no_lessons", message: "Amber has no lessons yet. The site owner can add a lesson pack in Admin." } : null;
   const hit = m.model.predict(prompt);
   if (!hit && !showMiss) return null;
   const text = hit ? hit.row.a : "I don't have a lesson for that yet.";
@@ -482,7 +482,7 @@ async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: D
   const plan = await loadPlan(db, env, user.id, now);
   const already = await db.prepare(`SELECT 1 AS x FROM usage_ledger WHERE user_id=? AND request_id=? LIMIT 1`).bind(user.id, requestId).first();
   const recent = await asksLastHour(db, user.id, now);
-  // FrostWAIV joins any mode but the chains, free, and doesn't count toward the model limit.
+  // Amber joins any mode but the chains, free, and doesn't count toward the model limit.
   const waiv = b.waiv === true && !chain;
   const gate = waiv && !picks.length
     ? (already || recent < plan.asksPerHour ? { ok: true as const } : { ok: false as const, code: "limit_reached", message: "Hourly question limit reached. Try again later." })
@@ -1322,7 +1322,7 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
     // ----- invites -----
     if (req.method === "POST" && path === "/api/invites") {
       const b = await body<{ roomId: string; role: string; days: number; email: string; uses: number; label: string }>(req);
-      // Who it's for, like "Amber" or "Track's End crew", so the invite list says whose link is whose.
+      // Who it's for, like "Mia" or "Track's End crew", so the invite list says whose link is whose.
       const label = typeof b.label === "string" ? b.label.replace(/[\u0000-\u001f<>]/g, "").replace(/\s+/g, " ").trim().slice(0, 40) : "";
       const roomId = b.roomId ? str(b.roomId, 16) : null;
       if (roomId) {
@@ -1385,7 +1385,7 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
         return json(200, { ok: true });
       }
       if (req.method === "POST" && path === "/api/admin/waiv") {
-        // The owner's FrostWAIV lesson pack: frostwaiv/1 JSON, a list, or JSONL. It replaces the last one.
+        // The owner's Amber lesson pack: frostwaiv/1 JSON, a list, or JSONL. It replaces the last one.
         const { text } = await body<{ text: string }>(req, WAIV_MAX_TEXT + 1000);
         if (typeof text !== "string" || !text.trim() || text.length > WAIV_MAX_TEXT) return err(400, "Choose a lesson file up to 900 KB.");
         let lessons;
@@ -1440,10 +1440,17 @@ async function handleSource(req: Request, env: Env, db: D1Like, url: URL, user: 
   let cfg: ReturnType<typeof sourceConfig>;
   try { cfg = sourceConfig(env); } catch (e) { return err(500, (e as Error).message); }
   if (!cfg.token) return json(200, { configured: false, repo: cfg.repo, branch: cfg.branch, unlockedUntil: unlocked });
-  const gh = new GitHub(cfg.repo, cfg.token, deps.fetchImpl ?? fetch);
   try {
+    // Which repo: the main one unless ?repo= names another that the token can push to.
+    const repos = url.searchParams.get("repo") ? await listRepos(cfg, deps.fetchImpl ?? fetch) : [{ repo: cfg.repo, branch: cfg.branch, primary: true, private: false }];
+    const pick = pickRepo(repos, url.searchParams.get("repo"));
+    cfg = { ...cfg, repo: pick.repo, branch: pick.branch };
+    const gh = new GitHub(cfg.repo, cfg.token!, deps.fetchImpl ?? fetch);
+    if (req.method === "GET" && path === "/api/admin/source/repos") {
+      return json(200, { repos: await listRepos({ ...sourceConfig(env) }, deps.fetchImpl ?? fetch) });
+    }
     if (req.method === "GET" && path === "/api/admin/source/status") {
-      return json(200, { configured: true, unlockedUntil: unlocked, ...(await sourceStatus(gh, cfg.repo, cfg.branch)) });
+      return json(200, { configured: true, unlockedUntil: unlocked, primary: pick.primary, ...(await sourceStatus(gh, cfg.repo, cfg.branch)) });
     }
     if (req.method === "GET" && path === "/api/admin/source/tree") {
       return json(200, await sourceTree(gh, cfg.branch));
@@ -1462,7 +1469,7 @@ async function handleSource(req: Request, env: Env, db: D1Like, url: URL, user: 
         if (!title) return err(400, "Say what the change does.");
         const changes = checkChanges(b.changes);
         const pr = await propose(gh, cfg.branch, changes, title, user.id, now);
-        await audit(db, user.id, "source.propose", `#${pr.number}`, { files: changes.map((c) => c.path), title }, now);
+        await audit(db, user.id, "source.propose", `${cfg.repo}#${pr.number}`, { files: changes.map((c) => c.path), title }, now);
         return json(200, pr);
       }
       if (path === "/api/admin/source/merge") {
@@ -1470,15 +1477,15 @@ async function handleSource(req: Request, env: Env, db: D1Like, url: URL, user: 
         const n = Number(b.number);
         const sha = str(b.headSha, 40);
         if (!Number.isInteger(n) || n < 1 || !/^[0-9a-f]{40}$/.test(sha)) return err(400, "Bad pull request.");
-        const m = await merge(gh, cfg.repo, cfg.branch, n, sha);
-        await audit(db, user.id, "source.merge", `#${n}`, { sha: m.sha }, now);
+        const m = await merge(gh, cfg.repo, cfg.branch, n, sha, !pick.primary);
+        await audit(db, user.id, "source.merge", `${cfg.repo}#${n}`, { sha: m.sha }, now);
         return json(200, m);
       }
       if (path === "/api/admin/source/close") {
         const n = Number((await body<{ number: number }>(req)).number);
         if (!Number.isInteger(n) || n < 1) return err(400, "Bad pull request.");
         const r = await closePull(gh, cfg.repo, n);
-        await audit(db, user.id, "source.close", `#${n}`, null, now);
+        await audit(db, user.id, "source.close", `${cfg.repo}#${n}`, null, now);
         return json(200, r);
       }
     }
@@ -1592,7 +1599,7 @@ async function handleCookie(req: Request, env: Env, db: D1Like, user: User, url:
     if (!prompt || prompt.length > MAX_PROMPT) return err(400, `Write a question up to ${MAX_PROMPT.toLocaleString()} characters.`);
     if (!UUID_RE.test(requestId)) return err(400, "Missing request ID. Refresh the page.");
     const zone = cleanZone(b.zone);
-    // FrostWAIV-style pick: the first AI you have a key for, Gemini first. The same AI answers a retry.
+    // Amber-style pick: the first AI you have a key for, Gemini first. The same AI answers a retry.
     const isOwner = ownerIds(env).has(user.id);
     const want = typeof b.ai === "string" && (COOKIE_ORDER as readonly string[]).includes(b.ai) ? [b.ai as ProviderId] : [...COOKIE_ORDER] as ProviderId[];
     let pick: ProviderPick | null = null;

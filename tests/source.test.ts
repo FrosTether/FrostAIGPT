@@ -139,7 +139,7 @@ test("unlock tokens are bound to the session, the account and the time", async (
 
 test("portal and admin pages load the app; the portal host serves it at /", async () => {
   const { ob } = await setup();
-  for (const p of ["/portal", "/chat", "/admin"]) assert.equal((await ob.req(p)).text, "<html>app</html>", p);
+  for (const p of ["/portal", "/chat", "/admin", "/sudoaptgetupdate"]) assert.equal((await ob.req(p)).text, "<html>app</html>", p);
   assert.equal((await ob.req("/", { host: "menthol.finux.tech" })).text, "<html>app</html>");
 });
 
@@ -274,4 +274,53 @@ test("merge refuses forks; close removes the panel's branch", async () => {
   assert.equal((await ob.req("/api/admin/source/close", { body: { number: 1 } })).status, 200);
   assert.equal(pr.state, "closed");
   assert.equal(gh.state.deleted[0], pr.head.ref);
+});
+
+test("the panel works on the owner's other repos that the token can push to", async () => {
+  const QORE = "FrosTether/frost-qore";
+  const { ob, gh, deps } = await setup();
+  const hits: string[] = [];
+  const inner = gh.f;
+  deps.fetchImpl = (async (url: string, init: any = {}) => {
+    const u = new URL(url);
+    if (u.pathname === "/user/repos") {
+      return new Response(JSON.stringify([
+        { full_name: REPO, private: false, default_branch: "main", permissions: { push: true } },
+        { full_name: QORE, private: false, default_branch: "main", permissions: { push: true } },
+        { full_name: "FrosTether/read-only", private: true, default_branch: "main", permissions: { push: false } },
+        { full_name: "someone/else", private: false, default_branch: "main", permissions: { push: true } },
+      ]), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (!u.pathname.startsWith(`/repos/${QORE}`)) return inner(url, init);
+    hits.push(`${init.method ?? "GET"} ${u.pathname.slice(`/repos/${QORE}`.length)}`);
+    const res = await inner(url.replace(`/repos/${QORE}`, `/repos/${REPO}`), init);
+    const text = (await res.text()).replaceAll(`"full_name":"${REPO}"`, `"full_name":"${QORE}"`);
+    return new Response(text, { status: res.status, headers: { "content-type": "application/json" } });
+  }) as unknown as typeof fetch;
+
+  const list = (await ob.req("/api/admin/source/repos")).json.repos;
+  assert.deepEqual(list.map((r: any) => [r.repo, r.primary]), [[REPO, true], [QORE, false]]);
+  assert.ok(!JSON.stringify(list).includes(TOKEN));
+
+  const q = `?repo=${encodeURIComponent(QORE)}`;
+  const st = (await ob.req(`/api/admin/source/status${q}`)).json;
+  assert.equal(st.repo, QORE);
+  assert.equal(st.primary, false);
+  assert.equal((await ob.req(`/api/admin/source/status?repo=someone%2Felse`)).status, 404);
+  assert.equal((await ob.req(`/api/admin/source/status?repo=FrosTether%2Fread-only`)).status, 404);
+
+  // Writes still need the sound-key unlock.
+  assert.equal((await ob.req(`/api/admin/source/propose${q}`, { body: { title: "t", changes: [{ path: "src/app.ts", content: "2", baseSha: sha(1) }] } })).status, 403);
+  await ob.unlock(await key(0));
+  const pr = (await ob.req(`/api/admin/source/propose${q}`, { body: { title: "Qore fix", changes: [{ path: "src/app.ts", content: "2", baseSha: sha(1) }] } }));
+  assert.equal(pr.status, 200, pr.text);
+  assert.ok(hits.includes("POST /pulls"));
+  // A repo with no CI can merge with no checks; failing or running checks still block it.
+  const head = gh.state.pulls[0].head.sha;
+  gh.state.checks.set(head, [{ status: "completed", conclusion: "failure" }]);
+  assert.equal((await ob.req(`/api/admin/source/merge${q}`, { body: { number: pr.json.number, headSha: head } })).status, 409);
+  gh.state.checks.delete(head);
+  const ok = await ob.req(`/api/admin/source/merge${q}`, { body: { number: pr.json.number, headSha: head } });
+  assert.equal(ok.status, 200, ok.text);
+  assert.ok(hits.some((h) => h.startsWith("PUT /pulls/1/merge")));
 });
