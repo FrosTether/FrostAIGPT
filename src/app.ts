@@ -219,6 +219,19 @@ async function roomPosts(db: D1Like, userId: string, room: string, plan: Plan, n
   return r.results.reverse();
 }
 
+/** Each chat keeps only its newest messages, like a long chat clearing old context (Jacob, Dec 23: 50).
+ * Older messages, and files whose question is gone, are deleted for good. */
+export const KEEP_POSTS = 50;
+async function trimRoom(db: D1Like, userId: string, room: string) {
+  const team = isTeam(room);
+  const who = team ? "" : "owner=? AND ";
+  const args = team ? [room] : [userId, room];
+  await db.prepare(`DELETE FROM posts WHERE ${who}room=? AND id < (SELECT id FROM posts WHERE ${who}room=? ORDER BY id DESC LIMIT 1 OFFSET ${KEEP_POSTS - 1})`)
+    .bind(...args, ...args).run();
+  await db.prepare(`DELETE FROM attachments WHERE ${who}room=? AND request_id NOT IN (SELECT request_id FROM posts WHERE ${who}room=? AND request_id IS NOT NULL)`)
+    .bind(...args, ...args).run();
+}
+
 // ---------- the ask pipeline ----------
 const MAX_MODELS_PER_AI = 3;
 /** When an AI answers with more than one of its models, each answer is named by its model and
@@ -505,6 +518,7 @@ async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: D
   await db.prepare(
     `INSERT OR IGNORE INTO posts (owner, repo, room, author, body, sent, request_id, kind) VALUES (?, NULL, ?, ?, ?, ?, ?, 'question')`,
   ).bind(user.id, room, user.name, prompt, now, requestId).run();
+  await trimRoom(db, user.id, room);
 
   const posts = await roomPosts(db, user.id, room, plan, now, HISTORY_POSTS);
   const names = await nameMap(db, posts.map((p) => p.owner));
@@ -1151,6 +1165,7 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
       if (!text) return err(400, "Paste some text first.");
       const source = (str(b.source, 40).replace(/[<>]/g, "") || "Pasted") + " (pasted)";
       await db.prepare(`INSERT INTO posts (owner, repo, room, author, body, sent, kind) VALUES (?, NULL, ?, ?, ?, ?, 'paste')`).bind(user.id, room, source, text, now).run();
+      await trimRoom(db, user.id, room);
       return json(200, { ok: true });
     }
 

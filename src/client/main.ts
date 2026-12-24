@@ -987,6 +987,11 @@ function workspace() {
   renderChips();
   grow();
   loadFeed();
+  // New here with no AI connected: go straight to key setup, once per visit.
+  if (me && !me.keys.length && !me.serverKeys.length && !sessionStorage.getItem("fz_keys_prompted")) {
+    sessionStorage.setItem("fz_keys_prompted", "1");
+    setTimeout(settingsModal, 300);
+  }
 }
 
 function emptyState(): HTMLElement {
@@ -1345,6 +1350,23 @@ function settingsModal() {
         Object.assign(h("button", { type: "button", className: "primary" }, "Open Frost.wav ↗"), { onclick: () => window.open(me!.wallet!, "_blank", "noopener") }))
     : null;
   const conn = h("div", { id: "connectors" }, h("p", { className: "small muted" }, "Loading connectors…"));
+  const first = !me!.keys.length && !me!.serverKeys.length;
+  if (first) {
+    // First visit: one clear path. Gemini first, since it has a free tier; the rest wait under "Other AIs".
+    const g = KEY_GUIDE.gemini;
+    modal(h("h2", {}, "Set up your AI in a minute"),
+      h("p", { className: "muted" }, `${APP} answers with your own AI key. You only need one, and you can add more later.`),
+      h("div", { className: "prov", style: "--c:var(--cyan);margin-bottom:14px" },
+        h("header", {}, "Start here"),
+        h("ol", { className: "onboard-steps" },
+          h("li", {}, Object.assign(h("a", { href: g.url, target: "_blank", rel: "noopener", className: "badge" }, "Get a free Gemini key ↗"), {}), h("div", { className: "small muted" }, "Sign in with Google and press Create API key. Gemini has a free tier.")),
+          h("li", {}, "Copy the key, come back here and paste it:"),
+        ),
+        quick, hint, h("div", { style: "margin-top:8px" }, quickSave)),
+      h("details", {}, h("summary", {}, "Use Claude, GPT, Grok or Meta instead"), ...rows),
+      h("p", { className: "small muted" }, `Each AI bills you directly, never ${APP}. Keys are checked with the AI, then locked on the server and never shown again.`));
+    return;
+  }
   modal(h("h2", {}, "Connect your AIs"),
     h("p", { className: "small muted" }, `You only need one key to start. Each AI bills you directly, never ${APP}. Keys are checked with the AI, then locked on the server (AES-256-GCM) and never shown again.`),
     h("div", { className: "prov", style: "--c:var(--cyan);margin-bottom:14px" }, h("header", {}, "Quick connect"), quick, hint, h("div", { style: "margin-top:8px" }, quickSave)),

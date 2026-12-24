@@ -371,3 +371,7 @@ body.amber{--ice:#ffc871;--ice2:#ffc871;background:radial-gradient(ellipse at to
 .more-models .row{gap:6px;margin-top:6px}.more-models select{flex:1}
 
 .chain{width:100%;border-collapse:collapse}.chain th,.chain td{padding:6px 4px;border-bottom:1px solid var(--line,#333);text-align:left}
+/* First-visit key setup: two big plain steps. */
+.onboard-steps { margin: 6px 0 10px; padding-left: 20px; }
+.onboard-steps li { margin: 0 0 10px; }
+.onboard-steps .badge { display: inline-block; text-decoration: none; font-size: 1rem; padding: 8px 12px; }

@@ -342,6 +342,19 @@ test("paste mode adds an outside answer to the conversation", async () => {
   assert.equal(posts[0].author, "ChatGPT (pasted)");
 });
 
+test("each chat keeps only its newest 50 messages; older ones are deleted for good", async () => {
+  const s = await setup();
+  for (let i = 1; i <= 55; i++) assert.equal((await s.ob.req("/api/paste", { body: { room: "private", source: "ChatGPT", text: `note ${i}` } })).status, 200);
+  const rows = (await s.env.DB.prepare("SELECT body FROM posts WHERE room='private' ORDER BY id").bind().all<{ body: string }>()).results;
+  assert.equal(rows.length, 50);
+  assert.equal(rows[0].body, "note 6");
+  assert.equal(rows[49].body, "note 55");
+  // Another member's private chat isn't touched.
+  const alice = await member(s, 2, "Alice");
+  assert.equal((await alice.req("/api/paste", { body: { room: "private", source: "ChatGPT", text: "mine" } })).status, 200);
+  assert.equal((await s.env.DB.prepare("SELECT COUNT(*) n FROM posts WHERE room='private'").bind().first<{ n: number }>())!.n, 51);
+});
+
 // ---------- uploads, GitHub import, clearer failures ----------
 const PNG_1PX = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 
