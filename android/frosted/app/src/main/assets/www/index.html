@@ -11,7 +11,8 @@
 <link rel="stylesheet" href="frosted.css">
 </head>
 <body class="frosted">
-<script src="converse/converse.min.js"></script>
-<script src="frosted.js"></script>
+<!-- converse.min.js is an ES module that sets window.converse; module scripts run in order. -->
+<script type="module" src="converse/converse.min.js"></script>
+<script type="module" src="frosted.js"></script>
 </body>
 </html>

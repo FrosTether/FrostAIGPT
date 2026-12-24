@@ -1,5 +1,6 @@
 // Frosted: private messenger on XMPP with OMEMO (Signal Protocol) encryption.
 (function () {
+  const converse = window.converse;
   const bridge = window.FrostedBridge;
 
   converse.plugins.add('frosted-bridge', {
