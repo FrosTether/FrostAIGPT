@@ -1609,6 +1609,9 @@ function portalView() {
 // Writes need a fresh sound-key unlock, good for 15 minutes.
 interface SrcFile { path: string; size: number; sha: string; editable: boolean }
 interface Staged { path: string; content?: string; delete?: boolean; baseSha: string | null }
+// Which of the owner's repos the panel works on. Empty means LibreTY's own repo.
+let srcRepo = localStorage.getItem("fz_src_repo") ?? "";
+const srcUrl = (p: string) => srcRepo ? `${p}${p.includes("?") ? "&" : "?"}repo=${encodeURIComponent(srcRepo)}` : p;
 const src = { files: [] as SrcFile[], staged: new Map<string, Staged>(), open: null as null | { path: string; sha: string | null; content: string }, filter: "" };
 
 async function unlockAdmin(): Promise<boolean> {
@@ -1662,9 +1665,23 @@ async function sourceView() {
   const view = $("view");
   view.replaceChildren(h("section", { className: "src" }, h("p", { className: "muted" }, "Loading your code from GitHub…")));
   let st: any;
-  try { st = await api("/api/admin/source/status"); } catch (e: any) { view.replaceChildren(h("section", { className: "src" }, h("p", { className: "bad" }, e.message))); return; }
+  try { st = await api(srcUrl("/api/admin/source/status")); }
+  catch (e: any) {
+    if (srcRepo) { srcRepo = ""; localStorage.removeItem("fz_src_repo"); toast(e.message, true); return sourceView(); }
+    view.replaceChildren(h("section", { className: "src" }, h("p", { className: "bad" }, e.message))); return;
+  }
+  // The owner's other repos that the token can push to, like frost-qore.
+  const picker = h("select", { className: "src-repo", title: "Which repo to work on" }, h("option", { value: "" }, st.repo ?? "LibreTY"));
+  if (st.configured) api<{ repos: { repo: string; primary: boolean }[] }>("/api/admin/source/repos").then((r) => {
+    picker.replaceChildren(...r.repos.map((x) => h("option", { value: x.primary ? "" : x.repo, selected: (x.primary ? "" : x.repo) === srcRepo }, x.repo.split("/")[1])));
+  }).catch(() => {});
+  picker.onchange = () => {
+    if (src.staged.size && !confirm("Switching repos drops the edits you haven't proposed yet.")) { picker.value = srcRepo; return; }
+    srcRepo = picker.value; srcRepo ? localStorage.setItem("fz_src_repo", srcRepo) : localStorage.removeItem("fz_src_repo");
+    src.files = []; src.staged.clear(); src.open = null; sourceView();
+  };
   const top = h("div", { className: "row src-top" },
-    h("h1", {}, "Update Finux's code"), h("span", { className: "spacer" }),
+    h("h1", {}, "Update Finux's code"), picker, h("span", { className: "spacer" }),
     st.unlockedUntil ? h("span", { className: "src-state success" }, `unlocked until ${new Date(st.unlockedUntil).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`) : h("span", { className: "src-state none" }, "locked"),
     (() => { const b = h("button", { type: "button", className: "quiet" }, st.unlockedUntil ? "Lock" : "Unlock"); b.onclick = async () => { if (st.unlockedUntil) await api("/api/admin/source/lock", { body: {} }); else await unlockAdmin(); sourceView(); }; return b; })(),
     h("a", { className: "badge", href: isPortalHost(location.host) ? "/" : "/portal" }, "Account"),
@@ -1674,7 +1691,7 @@ async function sourceView() {
     view.replaceChildren(h("section", { className: "src" }, top, h("div", { className: "card" },
       h("h3", {}, "Connect GitHub first"),
       h("p", {}, `The panel needs a GitHub token for ${st.repo}. Add it in Cloudflare as a secret named GITHUB_TOKEN on the frozengpt Worker.`),
-      h("p", { className: "small muted" }, "Make it a fine-grained token for that one repository, with Contents and Pull requests set to read and write, and Checks set to read."))));
+      h("p", { className: "small muted" }, "Make it a fine-grained token for that repository, with Contents and Pull requests set to read and write, and Checks set to read. Add your other repos to the same token to change them here too."))));
     return;
   }
   const live = h("div", { className: "card" },
@@ -1683,14 +1700,14 @@ async function sourceView() {
     st.runs.length ? h("table", {}, ...st.runs.map((r: any) => h("tr", {},
       h("td", {}, h("a", { href: r.url, target: "_blank", rel: "noopener" }, r.name)), h("td", {}, runBadge(r)),
       h("td", { className: "small muted" }, `${r.sha.slice(0, 7)} · ${new Date(r.created).toLocaleString()}`)))) : h("p", { className: "small muted" }, "No deploy runs yet."),
-    h("p", { className: "small muted" }, `Every merge into ${st.branch} runs FAM, which tests, builds and deploys the site.`));
+    h("p", { className: "small muted" }, st.primary === false ? `Merges go into ${st.repo}'s ${st.branch} branch.` : `Every merge into ${st.branch} runs FAM, which tests, builds and deploys the site.`));
 
   const pulls = h("div", { className: "card" }, h("h3", {}, "Proposed changes"),
     st.pulls.length ? h("table", {}, ...st.pulls.map((p: any) => {
-      const mergeBtn = h("button", { type: "button", className: "primary tiny", disabled: p.checks !== "success" || p.draft || p.fromFork }, "Merge");
-      mergeBtn.onclick = () => confirmMerge(p);
+      const mergeBtn = h("button", { type: "button", className: "primary tiny", disabled: !(p.checks === "success" || (!st.primary && p.checks === "none")) || p.draft || p.fromFork }, "Merge");
+      mergeBtn.onclick = () => confirmMerge(p, st);
       const closeBtn = h("button", { type: "button", className: "quiet tiny", disabled: p.fromFork }, "Close");
-      closeBtn.onclick = async () => { closeBtn.disabled = true; try { await adminWrite("/api/admin/source/close", { number: p.number }); toast(`Closed #${p.number}.`); sourceView(); } catch (e: any) { toast(e.message, true); closeBtn.disabled = false; } };
+      closeBtn.onclick = async () => { closeBtn.disabled = true; try { await adminWrite(srcUrl("/api/admin/source/close"), { number: p.number }); toast(`Closed #${p.number}.`); sourceView(); } catch (e: any) { toast(e.message, true); closeBtn.disabled = false; } };
       return h("tr", {}, h("td", {}, h("a", { href: p.url, target: "_blank", rel: "noopener" }, `#${p.number} ${p.title}`), p.draft ? h("span", { className: "small muted" }, " · draft") : null),
         h("td", {}, checksBadge(p.checks)), h("td", { className: "row" }, mergeBtn, closeBtn));
     })) : h("p", { className: "small muted" }, "Nothing waiting."));
@@ -1699,20 +1716,20 @@ async function sourceView() {
   if (!src.files.length) loadTree();
 }
 
-function confirmMerge(p: any) {
+function confirmMerge(p: any, st: any = {}) {
   const go = h("button", { className: "primary" }, `Merge #${p.number}`);
   go.onclick = async () => {
     go.disabled = true;
-    try { await adminWrite("/api/admin/source/merge", { number: p.number, headSha: p.headSha }); closeModal(); toast(`Merged #${p.number}. FAM is deploying it now.`); src.files = []; sourceView(); }
+    try { await adminWrite(srcUrl("/api/admin/source/merge"), { number: p.number, headSha: p.headSha }); closeModal(); toast(st.primary === false ? `Merged #${p.number} into ${st.repo}.` : `Merged #${p.number}. FAM is deploying it now.`); src.files = []; sourceView(); }
     catch (e: any) { toast(e.message, true); go.disabled = false; }
   };
   modal(h("h2", {}, `Put #${p.number} live?`), h("p", {}, p.title),
-    h("p", {}, "Merging puts this change on frozengpt.finux.tech in a few minutes, for everyone. You can undo it later by proposing a change that reverts it."),
+    h("p", {}, st.primary === false ? `Merging puts this change into ${st.repo}'s ${st.branch} branch. You can undo it later by proposing a change that reverts it.` : "Merging puts this change on frozengpt.finux.tech in a few minutes, for everyone. You can undo it later by proposing a change that reverts it."),
     h("div", { className: "row portal-actions" }, go));
 }
 
 async function loadTree() {
-  try { src.files = (await api<{ files: SrcFile[] }>("/api/admin/source/tree")).files; renderFileList(); }
+  try { src.files = (await api<{ files: SrcFile[] }>(srcUrl("/api/admin/source/tree"))).files; renderFileList(); }
   catch (e: any) { toast(e.message, true); }
 }
 function renderFileList() {
@@ -1730,7 +1747,7 @@ async function openSource(path: string) {
   const staged = src.staged.get(path);
   try {
     if (staged && !staged.delete) src.open = { path, sha: staged.baseSha, content: staged.content ?? "" };
-    else { const f = await api<{ path: string; sha: string; content: string }>(`/api/admin/source/file?path=${encodeURIComponent(path)}`); src.open = { path: f.path, sha: f.sha, content: f.content }; }
+    else { const f = await api<{ path: string; sha: string; content: string }>(srcUrl(`/api/admin/source/file?path=${encodeURIComponent(path)}`)); src.open = { path: f.path, sha: f.sha, content: f.content }; }
     renderEditor(); renderFileList();
   } catch (e: any) { toast(e.message, true); }
 }
@@ -1786,7 +1803,7 @@ function renderStaged() {
     if (!title.value.trim()) return toast("Say what the change does.", true);
     send.disabled = true;
     try {
-      const r = await adminWrite<{ number: number; url: string }>("/api/admin/source/propose", { title: title.value.trim(), changes: [...src.staged.values()] });
+      const r = await adminWrite<{ number: number; url: string }>(srcUrl("/api/admin/source/propose"), { title: title.value.trim(), changes: [...src.staged.values()] });
       src.staged.clear(); src.open = null; src.files = [];
       toast(`Opened #${r.number}. FAM is testing it; merge it here once checks pass.`);
       sourceView();

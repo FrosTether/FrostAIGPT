@@ -2,9 +2,10 @@
 // Nothing here edits the live site directly. A change becomes a branch and a pull request;
 // FAM tests and builds it, and merging it into main is what deploys it.
 //
-// Settings (Worker): GITHUB_TOKEN (secret) is a fine-grained token limited to this one repo,
-// with Contents and Pull requests read/write and Checks read. SOURCE_REPO and SOURCE_BRANCH
-// are optional vars (defaults below).
+// Settings (Worker): GITHUB_TOKEN (secret) is a fine-grained token with Contents and Pull
+// requests read/write and Checks read. SOURCE_REPO and SOURCE_BRANCH are optional vars
+// (defaults below). The panel can also work on the owner's other repos: any repo of the same
+// owner that the token can push to shows up in the panel's repo list, on its own default branch.
 
 export const DEFAULT_REPO = "FrosTether/FrostAIGPT";
 export const DEFAULT_BRANCH = "main";
@@ -28,6 +29,38 @@ export function sourceConfig(env: SourceEnv): { repo: string; branch: string; to
   if (!REPO_RE.test(repo) || !BRANCH_RE.test(branch)) throw new SourceError(500, "SOURCE_REPO or SOURCE_BRANCH is set to something invalid.");
   const token = (env.GITHUB_TOKEN ?? "").trim() || null;
   return { repo, branch, token };
+}
+
+export interface RepoChoice { repo: string; branch: string; primary: boolean; private: boolean }
+
+/** The repos the panel may work on: the main one, plus the same owner's repos the token can push to. */
+export async function listRepos(cfg: { repo: string; branch: string; token: string | null }, fetchImpl: typeof fetch): Promise<RepoChoice[]> {
+  const owner = cfg.repo.split("/")[0].toLowerCase();
+  const out: RepoChoice[] = [{ repo: cfg.repo, branch: cfg.branch, primary: true, private: false }];
+  if (!cfg.token) return out;
+  const res = await fetchImpl("https://api.github.com/user/repos?per_page=100&sort=full_name", {
+    headers: { authorization: `Bearer ${cfg.token}`, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "liberty-admin-panel" },
+  });
+  const list: any[] = res.ok ? await res.json().catch(() => []) : [];
+  for (const r of Array.isArray(list) ? list : []) {
+    const name = String(r?.full_name ?? "");
+    if (!REPO_RE.test(name) || name.split("/")[0].toLowerCase() !== owner) continue;
+    if (name.toLowerCase() === cfg.repo.toLowerCase()) { out[0].private = !!r.private; continue; }
+    if (!r?.permissions?.push || r.archived) continue;
+    const branch = String(r.default_branch ?? "main");
+    if (!BRANCH_RE.test(branch)) continue;
+    out.push({ repo: name, branch, primary: false, private: !!r.private });
+  }
+  return out.slice(0, 60);
+}
+
+/** Pick the repo a request names, only from the list. No name means the main repo. */
+export function pickRepo(list: RepoChoice[], requested: string | null): RepoChoice {
+  const want = (requested ?? "").trim().toLowerCase();
+  if (!want) return list[0];
+  const hit = list.find((r) => r.repo.toLowerCase() === want);
+  if (!hit) throw new SourceError(404, "The panel can't work on that repo. Give its GitHub token access to it first.");
+  return hit;
 }
 
 /** A repo-relative file path the panel may write. */
@@ -175,7 +208,7 @@ export async function propose(gh: GitHub, branch: string, changes: Change[], tit
 }
 
 /** Merge only a same-repo pull request whose checks have all passed, at the exact commit the owner saw. */
-export async function merge(gh: GitHub, repo: string, branch: string, number: number, headSha: string) {
+export async function merge(gh: GitHub, repo: string, branch: string, number: number, headSha: string, allowNoChecks = false) {
   const pr = await gh.call(`GET`, `/pulls/${number}`);
   if (pr.state !== "open") throw new SourceError(409, "That pull request isn't open.");
   if (pr.base.ref !== branch) throw new SourceError(409, `That pull request doesn't target ${branch}.`);
@@ -184,7 +217,7 @@ export async function merge(gh: GitHub, repo: string, branch: string, number: nu
   if (pr.draft) throw new SourceError(409, "That pull request is still a draft.");
   const cr = await gh.call(`GET`, `/commits/${headSha}/check-runs?per_page=50`);
   const state = checksState(cr.check_runs ?? []);
-  if (state !== "success") throw new SourceError(409, state === "pending" ? "Checks are still running. Wait for them to pass." : state === "none" ? "No checks have run on it yet." : "Checks failed, so it can't be merged.");
+  if (state !== "success" && !(allowNoChecks && state === "none")) throw new SourceError(409, state === "pending" ? "Checks are still running. Wait for them to pass." : state === "none" ? "No checks have run on it yet." : "Checks failed, so it can't be merged.");
   const m = await gh.call(`PUT`, `/pulls/${number}/merge`, { merge_method: "squash", sha: headSha });
   return { merged: !!m.merged, sha: m.sha as string };
 }

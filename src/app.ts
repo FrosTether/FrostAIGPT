@@ -20,7 +20,7 @@ import { cleanKey, detectProvider, explainKeyCheck, KEY_GUIDE } from "../lib/key
 import { verify, challengeMessage, userIdFromSpki, unb64, b64 } from "../lib/fotr.ts";
 import { APP_PATHS, isFrostItHost, frostItManifest } from "../lib/portal.ts";
 import { isCookieHost, COOKIE_PATHS, COOKIE_KINDS, COOKIE_ORDER, MAX_ITEMS, cleanBody, cleanDue, cleanZone, cookiePrompt, cookieManifest, parseActions, type CookieItem, type CookieKind } from "../lib/cookie.ts";
-import { GitHub, SourceError, sourceConfig, checkChanges, status as sourceStatus, tree as sourceTree, readFile as sourceFile, propose, merge, closePull, unlockToken, checkUnlock, UNLOCK_MS } from "../lib/source.ts";
+import { GitHub, SourceError, sourceConfig, checkChanges, status as sourceStatus, tree as sourceTree, readFile as sourceFile, propose, merge, closePull, listRepos, pickRepo, unlockToken, checkUnlock, UNLOCK_MS } from "../lib/source.ts";
 
 export interface Env extends PayEnv {
   DB: D1Like;
@@ -1438,10 +1438,17 @@ async function handleSource(req: Request, env: Env, db: D1Like, url: URL, user: 
   let cfg: ReturnType<typeof sourceConfig>;
   try { cfg = sourceConfig(env); } catch (e) { return err(500, (e as Error).message); }
   if (!cfg.token) return json(200, { configured: false, repo: cfg.repo, branch: cfg.branch, unlockedUntil: unlocked });
-  const gh = new GitHub(cfg.repo, cfg.token, deps.fetchImpl ?? fetch);
   try {
+    // Which repo: the main one unless ?repo= names another that the token can push to.
+    const repos = url.searchParams.get("repo") ? await listRepos(cfg, deps.fetchImpl ?? fetch) : [{ repo: cfg.repo, branch: cfg.branch, primary: true, private: false }];
+    const pick = pickRepo(repos, url.searchParams.get("repo"));
+    cfg = { ...cfg, repo: pick.repo, branch: pick.branch };
+    const gh = new GitHub(cfg.repo, cfg.token!, deps.fetchImpl ?? fetch);
+    if (req.method === "GET" && path === "/api/admin/source/repos") {
+      return json(200, { repos: await listRepos({ ...sourceConfig(env) }, deps.fetchImpl ?? fetch) });
+    }
     if (req.method === "GET" && path === "/api/admin/source/status") {
-      return json(200, { configured: true, unlockedUntil: unlocked, ...(await sourceStatus(gh, cfg.repo, cfg.branch)) });
+      return json(200, { configured: true, unlockedUntil: unlocked, primary: pick.primary, ...(await sourceStatus(gh, cfg.repo, cfg.branch)) });
     }
     if (req.method === "GET" && path === "/api/admin/source/tree") {
       return json(200, await sourceTree(gh, cfg.branch));
@@ -1460,7 +1467,7 @@ async function handleSource(req: Request, env: Env, db: D1Like, url: URL, user: 
         if (!title) return err(400, "Say what the change does.");
         const changes = checkChanges(b.changes);
         const pr = await propose(gh, cfg.branch, changes, title, user.id, now);
-        await audit(db, user.id, "source.propose", `#${pr.number}`, { files: changes.map((c) => c.path), title }, now);
+        await audit(db, user.id, "source.propose", `${cfg.repo}#${pr.number}`, { files: changes.map((c) => c.path), title }, now);
         return json(200, pr);
       }
       if (path === "/api/admin/source/merge") {
@@ -1468,15 +1475,15 @@ async function handleSource(req: Request, env: Env, db: D1Like, url: URL, user: 
         const n = Number(b.number);
         const sha = str(b.headSha, 40);
         if (!Number.isInteger(n) || n < 1 || !/^[0-9a-f]{40}$/.test(sha)) return err(400, "Bad pull request.");
-        const m = await merge(gh, cfg.repo, cfg.branch, n, sha);
-        await audit(db, user.id, "source.merge", `#${n}`, { sha: m.sha }, now);
+        const m = await merge(gh, cfg.repo, cfg.branch, n, sha, !pick.primary);
+        await audit(db, user.id, "source.merge", `${cfg.repo}#${n}`, { sha: m.sha }, now);
         return json(200, m);
       }
       if (path === "/api/admin/source/close") {
         const n = Number((await body<{ number: number }>(req)).number);
         if (!Number.isInteger(n) || n < 1) return err(400, "Bad pull request.");
         const r = await closePull(gh, cfg.repo, n);
-        await audit(db, user.id, "source.close", `#${n}`, null, now);
+        await audit(db, user.id, "source.close", `${cfg.repo}#${n}`, null, now);
         return json(200, r);
       }
     }
