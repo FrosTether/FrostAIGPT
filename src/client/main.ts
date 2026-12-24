@@ -1562,7 +1562,18 @@ async function adminModal() {
       adminModal();
     } catch (e: any) { toast(e.message, true); }
   };
-  modal(h("h2", {}, "Admin"), h("div", { className: "row" }, invite, lessons, lessonFile, code),
+  // Teach Amber the QoreChain: the chain's numbers, recent blocks and how a block's Frostnote sounds.
+  const chainBtn = h("button", {}, "Teach Amber the chain");
+  chainBtn.onclick = async () => {
+    chainBtn.disabled = true;
+    try {
+      const r = await api<{ lessons: number; chain: number }>("/api/admin/waiv/chain", { body: {} });
+      waivLessons = r.lessons;
+      toast(`Amber learned ${r.chain} chain lessons. It now answers from ${r.lessons}.`);
+      adminModal();
+    } catch (e: any) { toast(e.message, true); chainBtn.disabled = false; }
+  };
+  modal(h("h2", {}, "Admin"), h("div", { className: "row" }, invite, lessons, lessonFile, chainBtn, code),
     h("h3", {}, "People"), h("table", {}, ...rows),
     h("h3", {}, "Recent activity"), h("table", {}, ...events.slice(0, 30).map((e) => h("tr", {}, h("td", { className: "small" }, new Date(e.created).toLocaleString()), h("td", {}, e.action), h("td", { className: "mono small" }, e.target ?? "")))));
 }

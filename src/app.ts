@@ -1,5 +1,5 @@
 import { govern } from "../lib/governor.ts";
-import { fit as waivFit, parse as waivParse } from "./client/waiv-fit.mjs";
+import { fit as waivFit, parse as waivParse, validate as waivValidate, MAX as WAIV_MAX_LESSONS } from "./client/waiv-fit.mjs";
 // Finux request handling.
 // Sign-in is by fOTR sound key: the browser signs a one-time server challenge
 // with the key unlocked from the user's WAV + passphrase. The server keeps
@@ -1421,6 +1421,23 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
         await audit(db, user.id, "waiv.lessons", null, `${lessons.length} lessons ${hash.slice(0, 16)}`, now);
         return json(200, { ok: true, lessons: lessons.length });
       }
+      if (req.method === "POST" && path === "/api/admin/waiv/chain") {
+        // Teach Amber the chain: replaces the last chain lessons, keeps every lesson the owner wrote.
+        chainCache = null;
+        const fresh = chainLessons(await chainView(env, deps, now));
+        if (!fresh.length) return err(502, "The QoreChain explorer isn't answering right now, so Amber learned nothing new.");
+        const row = await db.prepare(`SELECT lessons FROM waiv_pack WHERE id=1`).bind().first<{ lessons: string }>();
+        const own = (row ? JSON.parse(row.lessons) as { q: string; a: string }[] : []).filter((l) => !l.q.startsWith(CHAIN_LESSON_PREFIX));
+        let lessons;
+        try { lessons = waivValidate([...own, ...fresh].slice(0, WAIV_MAX_LESSONS)); } catch (e: any) { return err(400, String(e?.message ?? "Those lessons don't fit together.")); }
+        const stored = JSON.stringify(lessons);
+        const hash = await sha256Hex(stored);
+        await db.prepare(`INSERT INTO waiv_pack (id, lessons, count, hash, updated, updated_by) VALUES (1, ?, ?, ?, ?, ?)
+          ON CONFLICT(id) DO UPDATE SET lessons=excluded.lessons, count=excluded.count, hash=excluded.hash, updated=excluded.updated, updated_by=excluded.updated_by`)
+          .bind(stored, lessons.length, hash, now, user.id).run();
+        await audit(db, user.id, "waiv.chain", null, `${fresh.length} chain lessons ${hash.slice(0, 16)}`, now);
+        return json(200, { ok: true, lessons: lessons.length, chain: lessons.length - own.length });
+      }
       if (req.method === "GET" && path === "/api/admin/audit") {
         const r = await db.prepare(`SELECT actor, action, target, detail, created FROM audit_events ORDER BY id DESC LIMIT 100`).bind().all();
         return json(200, { events: r.results });
@@ -1670,6 +1687,28 @@ function cardPage(u: { name: string; created: number } | null, valid: boolean): 
 <style>body{font:16px/1.5 system-ui,sans-serif;margin:0;background:#111;color:#eee;display:grid;place-items:center;min-height:100vh;text-align:center}main{padding:32px;max-width:420px}
 .band{background:#000;color:#fff;font-weight:900;font-size:40px;letter-spacing:2px;padding:6px 20px;border-radius:12px}.ok{color:#7ef0a4}.bad{color:#ff8a8a}.name{font-size:24px;font-weight:700}small{color:#999}</style>
 </head><body><main><div class="band">PRESS</div>${body}<small>Issued by wav.finux.tech, an independent media outlet. Checked just now.</small></main></body></html>`;
+}
+
+// ---------- Amber lessons from the chain ----------
+/** Lessons Amber learns from the QoreChain: the chain's own numbers, recent blocks, and how a
+ * block's Frostnote sounds. Every question starts with "QoreChain" so a refresh replaces only these. */
+export const CHAIN_LESSON_PREFIX = "QoreChain";
+export function chainLessons(view: any): { q: string; a: string }[] {
+  if (!view?.ok || !Array.isArray(view.blocks)) return [];
+  const day = (t: number) => (t ? new Date(t * (t < 1e12 ? 1000 : 1)).toUTCString().replace(" GMT", " UTC") : "an unknown time");
+  const short = (h: string) => (h ? `${h.slice(0, 16)}…` : "not shown");
+  const out: { q: string; a: string }[] = [
+    { q: "QoreChain height: how many blocks does the QoreChain have?", a: `The QoreChain${view.network ? ` (${view.network})` : ""} was at block ${view.height} when I last learned it${view.verified ? ", and the explorer had verified the chain" : ""}.` },
+    { q: "QoreChain tip: what is the newest QoreChain block?", a: view.blocks[0] ? `Block ${view.blocks[0].height}, id ${short(view.blocks[0].id)}, made ${day(view.blocks[0].time)}.` : "I don't have a newest block yet." },
+    { q: "QoreChain Frostnote: what does a QoreChain block sound like?", a: "Every block has a five-minute Frostnote. It opens and closes with 4 seconds of a 40 Hz FrostSync tone, which links each block to the one before it. In between, a Solfeggio carrier plays with binaural beats of 4 Hz, then 7.83 Hz, then 10.10 or 11.11 Hz, chosen by the block's seed. QoinWeaver at /qoinweaver weaves and plays it." },
+    { q: "QoreChain reward: how much does a QoreChain block pay?", a: "Each block pays 13.37013370 FrostQoin. The cap is 33,000,000.08241991, and a block's reward can be spent after 60 more blocks." },
+  ];
+  if (view.issued) out.push({ q: "QoreChain issued: how many FrostQoin have been issued?", a: `${view.issued} FrostQoin had been issued when I last learned the chain.` });
+  for (const b of view.blocks.slice(0, 30)) {
+    if (!Number.isSafeInteger(b?.height)) continue;
+    out.push({ q: `QoreChain block ${b.height}: what's in block ${b.height}?`, a: `Block ${b.height} has id ${short(b.id)}. It was made ${day(b.time)}${b.payout ? ` and paid ${b.payout} FrostQoin` : ""}${b.miner ? ` to miner ${short(b.miner)}` : ""}.` });
+  }
+  return out;
 }
 
 // ---------- QoreChain view (Frost.it explorer, read-only) ----------

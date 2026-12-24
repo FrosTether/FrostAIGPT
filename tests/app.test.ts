@@ -935,6 +935,37 @@ test("Frost.it's QoreChain view reads the explorer, keeps only plain fields, and
   assert.equal(down.ok, false);
 });
 
+test("Teach Amber the chain: chain lessons join the owner's own, and a refresh replaces only them", async () => {
+  const s = await setup({ CHAIN_URL: "https://chain.example/api/chain" });
+  const inner = s.deps.fetchImpl!;
+  const id = "cd".repeat(32);
+  let height = 1;
+  s.ob.deps.fetchImpl = async (url: any, init: any) => {
+    if (String(url) === "https://chain.example/api/chain") {
+      return Response.json({ network: "OM-SHARED", height, tip: id, issued: "26.74026740", verified: true,
+        blocks: Array.from({ length: height + 1 }, (_, h) => ({ height: h, id, time: 1798761600 + h * 300, miner: id, payout: "13.37013370" })) });
+    }
+    return inner(url, init);
+  };
+  const alice = await member(s, 2, "Alice");
+  alice.deps.fetchImpl = s.ob.deps.fetchImpl;
+  await s.ob.req("/api/admin/waiv", { body: { text: JSON.stringify([{ q: "What is Finux?", a: "Finux is Jacob's open source ecosystem." }]) } });
+  assert.equal((await alice.req("/api/admin/waiv/chain", { body: {} })).status, 403);
+  const first = await s.ob.req("/api/admin/waiv/chain", { body: {} });
+  assert.equal(first.status, 200, JSON.stringify(first.json));
+  assert.equal(first.json.lessons, 1 + first.json.chain);
+  const ask = async (prompt: string) => (await alice.req("/api/ask", { body: { room: "private", prompt, requestId: uuid(), providers: [], waiv: true, mode: "team" } })).json.results[0].text;
+  assert.match(await ask("QoreChain block 1: what's in block 1?"), /Block 1 has id cdcdcdcdcdcdcdcd/);
+  assert.equal(await ask("What is Finux?"), "Finux is Jacob's open source ecosystem.");
+  // The chain grew: a refresh swaps the chain lessons and keeps the owner's lesson.
+  height = 3;
+  s.ob.deps.now = () => Date.now() + 60_000;
+  const second = await s.ob.req("/api/admin/waiv/chain", { body: {} });
+  assert.equal(second.json.lessons, 1 + second.json.chain);
+  assert.ok(second.json.chain > first.json.chain);
+  assert.match(await ask("QoreChain height: how many blocks does the QoreChain have?"), /block 3/);
+});
+
 test("invites carry the name of who they're for, shown in the invite list", async () => {
   const s = await setup();
   const made = (await s.ob.req("/api/invites", { body: { days: 7, uses: 3, label: "  Track's End\n crew <b> " } })).json;
