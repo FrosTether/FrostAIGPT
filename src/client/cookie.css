@@ -75,3 +75,6 @@ input:focus, select:focus, textarea:focus, button:focus-visible { outline: 2px s
 @keyframes rise { from { transform: translateY(40px); opacity: 0; } }
 @keyframes fade { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .shade, .sheet, .msg.thinking p { animation: none; } }
+/* Phone hand-offs: alarm, timer, call, text, directions, Google Assistant */
+.handoffs { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.button.handoff { background: transparent; color: var(--accent); border: 2px solid var(--accent); text-align: left; }

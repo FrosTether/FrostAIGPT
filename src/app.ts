@@ -21,7 +21,7 @@ import { handleBilling, enabledProcessors, stripePlans, type PayEnv } from "../l
 import { cleanKey, detectProvider, explainKeyCheck, KEY_GUIDE } from "../lib/keyhelp.ts";
 import { verify, challengeMessage, userIdFromSpki, unb64, b64 } from "../lib/fotr.ts";
 import { APP_PATHS, isFrostItHost, frostItManifest } from "../lib/portal.ts";
-import { isCookieHost, COOKIE_PATHS, COOKIE_KINDS, COOKIE_ORDER, MAX_ITEMS, cleanBody, cleanDue, cleanZone, cookiePrompt, cookieManifest, parseActions, type CookieItem, type CookieKind } from "../lib/cookie.ts";
+import { isCookieHost, COOKIE_PATHS, COOKIE_KINDS, COOKIE_ORDER, MAX_ITEMS, cleanBody, cleanDue, cleanZone, cookiePrompt, cookieManifest, parseActions, parseHandoffs, type CookieItem, type CookieKind } from "../lib/cookie.ts";
 import { GitHub, SourceError, sourceConfig, checkChanges, status as sourceStatus, tree as sourceTree, readFile as sourceFile, propose, merge, closePull, unlockToken, checkUnlock, UNLOCK_MS } from "../lib/source.ts";
 
 export interface Env extends PayEnv {
@@ -1623,7 +1623,9 @@ async function handleCookie(req: Request, env: Env, db: D1Like, user: User, url:
         if (typeof item !== "string") saved.push(item);
       }
     }
-    return json(200, { ...j, saved, finished });
+    // Phone hand-offs (alarm, timer, call, text, directions, Google) are only offered as buttons; nothing runs here.
+    const handoffs = answer ? parseHandoffs(String(answer.text ?? "")) : [];
+    return json(200, { ...j, saved, finished, handoffs });
   }
   return err(404, "Not found.");
 }
