@@ -335,6 +335,15 @@ test("payments: Stripe only; bad webhook signatures rejected; crypto stays off e
   assert.deepEqual((await off.ob.req("/api/me")).json.processors, []);
 });
 
+test("the app's script answers 304 when the phone already has it", async () => {
+  const s = await setup();
+  const first = await s.ob.req("/app.js");
+  const tag = first.res.headers.get("etag");
+  assert.ok(tag);
+  const again = await s.ob.req("/app.js", { headers: { "if-none-match": tag! } });
+  assert.equal(again.status, 304);
+});
+
 test("paste mode adds an outside answer to the conversation", async () => {
   const s = await setup();
   assert.equal((await s.ob.req("/api/paste", { body: { room: "private", source: "ChatGPT", text: "pasted answer" } })).status, 200);

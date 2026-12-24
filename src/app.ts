@@ -115,6 +115,16 @@ const QOINWEAVER_TYPES: Record<string, string> = {
   "/qoinweaver/worker.mjs": "text/javascript; charset=utf-8",
 };
 const APP_CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src https://wav.finux.tech/; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+// The app's script and styles change only on a deploy, so phones keep their copy and ask with
+// an ETag; an unchanged file costs a tiny 304 instead of downloading it again.
+const assetTags = new Map<string, string>();
+async function cachedAsset(req: Request, body: string, type: string): Promise<Response> {
+  let tag = assetTags.get(body);
+  if (!tag) { tag = `"${(await sha256Hex(body)).slice(0, 32)}"`; assetTags.set(body, tag); }
+  const headers = { "content-type": type, "cache-control": "no-cache", etag: tag, ...SECURITY_HEADERS };
+  if (req.headers.get("if-none-match") === tag) return new Response(null, { status: 304, headers });
+  return new Response(body, { headers });
+}
 const str = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
 function cookie(req: Request, name: string): string | null {
   for (const part of (req.headers.get("cookie") ?? "").split(";")) {
@@ -910,8 +920,8 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
       },
     });
   }
-  if (req.method === "GET" && path === "/app.js") return new Response(assets.js, { headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-cache", ...SECURITY_HEADERS } });
-  if (req.method === "GET" && path === "/app.css") return new Response(assets.css, { headers: { "content-type": "text/css; charset=utf-8", "cache-control": "no-cache", ...SECURITY_HEADERS } });
+  if (req.method === "GET" && path === "/app.js") return cachedAsset(req, assets.js, "text/javascript; charset=utf-8");
+  if (req.method === "GET" && path === "/app.css") return cachedAsset(req, assets.css, "text/css; charset=utf-8");
   if (req.method === "GET" && path === "/health") return json(200, { ok: true });
   // Shareable upgrade link: opens the app and, once signed in, the Pro plan.
   if (req.method === "GET" && path === "/light") return new Response(null, { status: 302, headers: { location: "/?upgrade=light", ...SECURITY_HEADERS } });
