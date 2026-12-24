@@ -2,7 +2,9 @@
 // It's at /portal on every Finux address, and at / on the portal's own address.
 export const PORTAL_HOSTS = ["menthol.finux.tech"];
 /** Pages that load the app itself (the browser picks the view from the path). */
-export const APP_PATHS = ["/", "/index.html", "/portal", "/chat", "/admin"];
+/** The owner's admin panel lives at /sudoaptgetupdate (Jacob, Dec 20); /admin still works. */
+export const ADMIN_PATH = "/sudoaptgetupdate";
+export const APP_PATHS = ["/", "/index.html", "/portal", "/chat", "/admin", ADMIN_PATH];
 export function isPortalHost(host: string): boolean {
   return PORTAL_HOSTS.includes(host.toLowerCase());
 }

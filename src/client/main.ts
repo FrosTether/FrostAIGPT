@@ -4,7 +4,7 @@ import { cardSvg, cardPng, type Card } from "./member-card.ts";
 // Finux browser app. All sound-key cryptography runs here, on the device.
 import { cleanKey, detectProvider, KEY_GUIDE } from "../../lib/keyhelp.ts";
 import { createSoundKey, openSoundKey, challengeMessage, sign, b64, SoundKeyError, type Identity } from "../../lib/fotr.ts";
-import { isPortalHost, isFrostItHost } from "../../lib/portal.ts";
+import { isPortalHost, isFrostItHost, ADMIN_PATH } from "../../lib/portal.ts";
 
 type ProviderId = "openai" | "anthropic" | "xai" | "gemini" | "meta";
 const PROVIDERS: { id: ProviderId; label: string; color: string }[] = [
@@ -1532,7 +1532,7 @@ async function adminModal() {
     if (btn instanceof HTMLButtonElement) btn.onclick = async () => { await api(`/api/admin/${active ? "revoke" : "approve"}`, { body: { userId: u.id } }); adminModal(); };
     return h("tr", {}, h("td", {}, u.name, h("div", { className: "mono small muted" }, u.id)), h("td", {}, active ? "member" : u.membership === "revoked" ? "revoked" : "waiting"), h("td", {}, btn));
   });
-  const code = h("a", { className: "badge", href: "/admin" }, "Update code →");
+  const code = h("a", { className: "badge", href: ADMIN_PATH }, "Update code →");
   // FrostWAIV's lessons: a frostwaiv/1 pack, a list, or JSONL. No file filter, so Android can pick any file.
   const lessonFile = h("input", { type: "file", hidden: true });
   const lessons = h("button", {}, waivLessons ? `FrostWAIV lessons (${waivLessons})` : "Add FrostWAIV lessons");
@@ -1558,7 +1558,7 @@ async function adminModal() {
 let appMode: "chat" | "portal" | "admin" = "chat";
 function pickMode(): typeof appMode {
   const p = location.pathname;
-  if (p === "/admin") return "admin";
+  if (p === "/admin" || p === ADMIN_PATH) return "admin";
   if (p === "/portal" || (p === "/" && isPortalHost(location.host))) return "portal";
   return "chat";
 }
@@ -1605,7 +1605,7 @@ function portalView() {
       h("a", { className: "badge", href: chatHref() }, `Open ${APP} chat →`),
       btn("Team rooms", roomsModal),
       m.owner ? btn("People and invites", adminModal) : null,
-      m.owner ? h("a", { className: "badge", href: "/admin" }, "Update code →") : null,
+      m.owner ? h("a", { className: "badge", href: ADMIN_PATH }, "Update code →") : null,
       btn("Sign out", signOut, "quiet"),
     ),
   ));
@@ -1665,7 +1665,7 @@ function runBadge(r: any) {
 async function sourceView() {
   appMode = "admin";
   chrome(false);
-  if (location.pathname !== "/admin") history.replaceState(null, "", "/admin");
+  if (location.pathname !== ADMIN_PATH) history.replaceState(null, "", ADMIN_PATH);
   const view = $("view");
   view.replaceChildren(h("section", { className: "src" }, h("p", { className: "muted" }, "Loading your code from GitHub…")));
   let st: any;
