@@ -2,7 +2,7 @@ name: Cookie Android app
 # Builds Cookie's Android app (a Trusted Web Activity around
 # https://libregpt.finux.tech/cookie) with Google's Bubblewrap, set up so you can
 # pick Cookie under Settings > Apps > Default apps > Digital assistant app.
-# Cookie has to be live first, because Bubblewrap downloads its icons and manifest.
+# The app opens libregpt.finux.tech/cookie, so it works once Cookie is live there.
 # Run it from the Actions tab on your phone; download the APK from the run's artifacts.
 #
 # Signing: add these repository secrets for a permanent key (needed for Play):
@@ -13,11 +13,15 @@ name: Cookie Android app
 on:
   workflow_dispatch:
     inputs:
+      save_to_branch:
+        description: Also save the APK to the apk-builds branch (so it can be fetched with git)
+        type: boolean
+        default: false
       version_name:
         description: Version shown to users (leave empty for 1.0.<run number>)
         default: ""
 permissions:
-  contents: read
+  contents: write # only used to save the APK to the apk-builds branch when asked
 concurrency:
   group: android-cookie
   cancel-in-progress: false
@@ -89,6 +93,21 @@ jobs:
           jq --arg n "$name" --argjson c "$RUN" '.appVersion = $n | .appVersionCode = $c' twa-manifest.json > m.json && mv m.json twa-manifest.json
           echo "VERSION_NAME=$name" >> "$GITHUB_ENV"
 
+      - name: Serve Cookie's icons and manifest from this checkout
+        # Bubblewrap downloads the web manifest and icons while it generates the project. Serving
+        # them from the repo lets the app be built before Cookie is live (the app still needs
+        # Cookie live at libregpt.finux.tech/cookie to work).
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/cookie-web
+          cp src/client/icons/cookie-*.png /tmp/cookie-web/
+          node --experimental-strip-types --no-warnings -e 'import("./lib/cookie.ts").then((m) => process.stdout.write(m.cookieManifest(false)))' > /tmp/cookie-web/cookie.webmanifest
+          nohup python3 -m http.server 8765 --bind 127.0.0.1 --directory /tmp/cookie-web > /tmp/cookie-web.log 2>&1 &
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8765/cookie.webmanifest -o /dev/null && break; sleep 0.5; done
+          curl -fsS http://127.0.0.1:8765/cookie-512.png -o /dev/null
+          cd android/cookie
+          jq '.iconUrl = "http://127.0.0.1:8765/cookie-512.png" | .maskableIconUrl = "http://127.0.0.1:8765/cookie-maskable-512.png" | .webManifestUrl = "http://127.0.0.1:8765/cookie.webmanifest"' twa-manifest.json > m.json && mv m.json twa-manifest.json
+
       - name: Generate the Android project
         working-directory: android/cookie
         run: bubblewrap update --skipVersionUpgrade --manifest=./twa-manifest.json
@@ -130,3 +149,13 @@ jobs:
           path: out/
           if-no-files-found: error
           retention-days: 30
+
+      - name: Save the APK to the apk-builds branch
+        if: ${{ inputs.save_to_branch }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/apk && cd /tmp/apk
+          git init -q && git checkout -q -b apk-builds
+          cp "$GITHUB_WORKSPACE"/out/*.apk "$GITHUB_WORKSPACE"/out/SHA256SUMS .
+          git add . && git -c user.name="github-actions" -c user.email="github-actions@users.noreply.github.com" commit -qm "Cookie APK $VERSION_NAME"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" apk-builds
