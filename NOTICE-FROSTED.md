@@ -35,3 +35,11 @@ Protocol's per-message keys.
 - Key exchange texts: about 2 SMS parts each way when both phones reach the Frosted key server
   (server/keys-worker), which holds the big ML-KEM parts for 7 days by their SHA-256 reference.
   Without the internet they go in the texts instead: about 13 (start) and 12 (reply).
+
+## Master key and Frosted look (0.15.16-frosted6)
+
+- "Use my mQoin key sound" makes the identity key from the mQoin SINE4 v3 key sound and its 25-word
+  phrase (see FROSTED-MASTER-KEY.md). `res/raw/bip39_english.txt` is the BIP-39 English word list
+  (MIT, from @scure/bip39 as vendored in mQoin). Argon2id and SHA3 come from BouncyCastle.
+- The dark theme follows Deacon's Frosted site: near-black with gold corner glows, a black bar with
+  a gold line, serif gold titles, gold send button.

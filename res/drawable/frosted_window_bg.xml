@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Frosted: near-black with warm gold glows in two corners, after Deacon's Frosted site. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item><color android:color="#ff0a0a0a" /></item>
+    <item>
+        <shape android:shape="rectangle">
+            <gradient android:type="radial" android:centerX="0.0" android:centerY="0.0"
+                      android:gradientRadius="420dp"
+                      android:startColor="#38ffcc1a" android:centerColor="#12ffcc1a" android:endColor="#00ffcc1a" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <gradient android:type="radial" android:centerX="1.0" android:centerY="1.0"
+                      android:gradientRadius="460dp"
+                      android:startColor="#30f5b301" android:centerColor="#10f5b301" android:endColor="#00f5b301" />
+        </shape>
+    </item>
+</layer-list>

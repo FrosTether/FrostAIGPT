@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Frosted: black glass bar with a thin gold line underneath. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item><color android:color="#ffd9a514" /></item>
+    <item android:bottom="1dp"><color android:color="#f20d0d0d" /></item>
+</layer-list>

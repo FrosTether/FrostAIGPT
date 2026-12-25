@@ -8,4 +8,6 @@
           android:id="@+id/menu_fotr_save" />
     <item android:title="@string/FotrKey_menu_restore"
           android:id="@+id/menu_fotr_restore" />
+    <item android:title="@string/FotrKey_menu_sine4"
+          android:id="@+id/menu_fotr_sine4" />
 </menu>

@@ -13,6 +13,8 @@
               android:layout_width="wrap_content"
               android:layout_height="wrap_content"
               android:singleLine="true"
+              android:fontFamily="serif"
+              android:textColor="@color/frosted_gold"
               android:ellipsize="end"
               android:transitionName="recipient_name"
               android:drawablePadding="5dp"

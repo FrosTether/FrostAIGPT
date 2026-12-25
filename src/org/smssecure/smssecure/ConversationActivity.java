@@ -1188,11 +1188,12 @@ public class ConversationActivity extends PassphraseRequiredActionBarActivity
   }
 
   private void setActionBarColor(MaterialColor color) {
-    getSupportActionBar().setBackgroundDrawable(new ColorDrawable(color.toActionBarColor(this)));
+    // Frosted: every chat gets the same black glass bar with a gold line, after Deacon's Frosted site.
+    getSupportActionBar().setBackgroundDrawable(getResources().getDrawable(R.drawable.frosted_actionbar_bg));
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
       Window window = getWindow();
-      window.setStatusBarColor(color.toStatusBarColor(this));
+      window.setStatusBarColor(getResources().getColor(android.R.color.black));
       window.setNavigationBarColor(getResources().getColor(android.R.color.black));
     }
   }

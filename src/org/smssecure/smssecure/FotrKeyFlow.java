@@ -11,6 +11,8 @@ import android.widget.LinearLayout;
 import android.widget.Toast;
 
 import org.json.JSONObject;
+import org.smssecure.smssecure.crypto.FrostedMaster;
+import org.smssecure.smssecure.crypto.Sine4;
 import org.smssecure.smssecure.crypto.FotrSoundKey;
 import org.smssecure.smssecure.crypto.IdentityKeyUtil;
 import org.smssecure.smssecure.crypto.MasterCipher;
@@ -29,6 +31,7 @@ import java.io.OutputStream;
 final class FotrKeyFlow {
   static final int REQUEST_SAVE = 0xF071;
   static final int REQUEST_OPEN = 0xF072;
+  static final int REQUEST_SINE4 = 0xF073;
   private static final int MAX_FILE = 8 * 1024 * 1024;
   private static final String APP   = "Frosted SMS";
   // One sound key file for both Frosted apps: {"v":2,"app":"Frosted", jid, password, fotr, sms:{identity}}
@@ -122,7 +125,7 @@ final class FotrKeyFlow {
 
   /** Returns true when the result was one of ours. */
   boolean onActivityResult(int requestCode, int resultCode, Intent data) {
-    if (requestCode != REQUEST_SAVE && requestCode != REQUEST_OPEN) return false;
+    if (requestCode != REQUEST_SAVE && requestCode != REQUEST_OPEN && requestCode != REQUEST_SINE4) return false;
     if (resultCode != Activity.RESULT_OK || data == null || data.getData() == null) {
       pendingWav = null;
       return true;
@@ -135,6 +138,12 @@ final class FotrKeyFlow {
       try (OutputStream out = activity.getContentResolver().openOutputStream(uri)) {
         out.write(wav);
         toast(R.string.FotrKey_saved);
+      } catch (Exception e) {
+        toast(R.string.FotrKey_failed);
+      }
+    } else if (requestCode == REQUEST_SINE4) {
+      try (InputStream in = activity.getContentResolver().openInputStream(uri)) {
+        askPhraseAndUseSine4(readAll(in));
       } catch (Exception e) {
         toast(R.string.FotrKey_failed);
       }
@@ -181,6 +190,67 @@ final class FotrKeyFlow {
               activity.runOnUiThread(() -> { progress.dismiss(); toast(R.string.FotrKey_failed); });
             } finally {
               java.util.Arrays.fill(p, '\0');
+            }
+          }).start();
+        })
+        .show();
+  }
+
+  // ---- Master key: the mQoin 4-second key sound ----
+
+  void startSine4() {
+    Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+        .addCategory(Intent.CATEGORY_OPENABLE)
+        .setType("audio/*");
+    activity.startActivityForResult(i, REQUEST_SINE4);
+  }
+
+  private java.util.List<String> phraseWords() throws java.io.IOException {
+    java.util.List<String> words = new java.util.ArrayList<>();
+    try (java.io.BufferedReader r = new java.io.BufferedReader(new java.io.InputStreamReader(
+        activity.getResources().openRawResource(R.raw.bip39_english), "UTF-8"))) {
+      String line;
+      while ((line = r.readLine()) != null) if (!line.trim().isEmpty()) words.add(line.trim());
+    }
+    return words;
+  }
+
+  private void askPhraseAndUseSine4(final byte[] wav) {
+    final EditText phrase = new EditText(activity);
+    phrase.setHint(R.string.FotrKey_sine4_phrase);
+    phrase.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                        | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+    phrase.setMinLines(3);
+    new AlertDialog.Builder(activity)
+        .setTitle(R.string.FotrKey_sine4_title)
+        .setMessage(R.string.FotrKey_sine4_message)
+        .setView(column(phrase))
+        .setNegativeButton(android.R.string.cancel, null)
+        .setPositiveButton(R.string.FotrKey_open, (d, w) -> {
+          final String text = phrase.getText().toString();
+          final ProgressDialog progress = ProgressDialog.show(activity, null, activity.getString(R.string.FotrKey_working), true);
+          new Thread(() -> {
+            byte[] seed = null;
+            try {
+              Sine4.Audio audio = Sine4.fromWav(wav);
+              byte[] body = Sine4.decodeKey(audio.samples, audio.rate);
+              seed = Sine4.unlockSeed(body, text, phraseWords());
+              byte[][] id = FrostedMaster.identity(seed);
+              byte[] serialized = new byte[33];
+              serialized[0] = 0x05;
+              System.arraycopy(id[1], 0, serialized, 1, 32);
+              final IdentityKeyPair pair = new IdentityKeyPair(
+                  new org.whispersystems.libsignal.IdentityKey(serialized, 0),
+                  org.whispersystems.libsignal.ecc.Curve.decodePrivatePoint(id[0]));
+              java.util.Arrays.fill(id[0], (byte) 0);
+              activity.runOnUiThread(() -> { progress.dismiss(); confirmReplace(pair); });
+            } catch (Sine4.Sine4Exception e) {
+              final String msg = e.getMessage();
+              activity.runOnUiThread(() -> { progress.dismiss(); Toast.makeText(activity, msg, Toast.LENGTH_LONG).show(); });
+            } catch (Throwable e) {
+              activity.runOnUiThread(() -> { progress.dismiss(); toast(R.string.FotrKey_failed); });
+            } finally {
+              if (seed != null) java.util.Arrays.fill(seed, (byte) 0);
             }
           }).start();
         })

@@ -80,6 +80,7 @@ public class ViewIdentityActivity extends KeyScanningActivity {
         case android.R.id.home:finish(); return true;
         case R.id.menu_fotr_save:    fotrKeyFlow.startSave();    return true;
         case R.id.menu_fotr_restore: fotrKeyFlow.startRestore(); return true;
+        case R.id.menu_fotr_sine4:   fotrKeyFlow.startSine4();   return true;
     }
 
     return false;
