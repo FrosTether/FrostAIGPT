@@ -262,9 +262,7 @@ final class FotrKeyFlow {
           new Thread(() -> {
             byte[] seed = null;
             try {
-              Sine4.Audio audio = Sine4.fromWav(wav);
-              byte[] body = Sine4.decodeKey(audio.samples, audio.rate);
-              seed = Sine4.unlockSeed(body, text, phraseWords());
+              seed = Sine4.openWave(wav, text, phraseWords(), true);
               byte[][] id = FrostedMaster.identity(seed);
               byte[] serialized = new byte[33];
               serialized[0] = 0x05;
@@ -366,5 +364,44 @@ final class FotrKeyFlow {
 
   private void toast(int res) {
     Toast.makeText(activity, res, Toast.LENGTH_LONG).show();
+  }
+  // Read-only check. Never restore or replace a device identity during unlock.
+  static boolean matchesLocal(Activity activity, MasterSecret master, int sub, InputStream input, char[] pass)
+      throws Exception {
+    byte[] plain=null, saved=null, here=null, pq=null, localPq=null;
+    try {
+      if (pass.length == 0 || !IdentityKeyUtil.hasIdentityKey(activity,sub)) return false;
+      byte[] wav=readAll(input);
+      if(wav.length==772680) {
+        byte[] seed=null;
+        byte[][] pair=null;
+        try {
+          seed=Sine4.openWave(wav,new String(pass),new FotrKeyFlow(activity,master,sub).phraseWords(),false);
+          pair=FrostedMaster.identity(seed);
+          byte[] pub=IdentityKeyUtil.getIdentityKey(activity,sub).serialize();
+          pq=FrostedPqIdentity.seedFromMaster(seed);
+          localPq=new SilencePqStore(activity,master,sub).loadOwnPqIdentitySeed();
+          return pub.length==33 && pub[0]==5 && java.security.MessageDigest.isEqual(
+              java.util.Arrays.copyOfRange(pub,1,33),pair[1]) && java.security.MessageDigest.isEqual(pq,localPq);
+        } finally {
+          if(seed!=null) java.util.Arrays.fill(seed,(byte)0);
+          if(pair!=null) java.util.Arrays.fill(pair[0],(byte)0);
+        }
+      }
+      plain=FotrSoundKey.open(wav,pass);
+      JSONObject data=new JSONObject(new String(plain,"UTF-8"));
+      String raw=smsIdentity(data);
+      if (raw==null) return false;
+      saved=Base64.decode(raw);
+      here=IdentityKeyUtil.getIdentityKeyPair(activity,master,sub).serialize();
+      if (!java.security.MessageDigest.isEqual(saved,here)) return false;
+      pq=smsPqSeed(data);
+      if (pq==null) return false;
+      localPq=new SilencePqStore(activity,master,sub).loadOwnPqIdentitySeed();
+      return java.security.MessageDigest.isEqual(pq,localPq);
+    } finally {
+      for(byte[] part:new byte[][]{plain,saved,here,pq,localPq})
+        if(part!=null)java.util.Arrays.fill(part,(byte)0);
+    }
   }
 }

@@ -253,6 +253,8 @@ public class ConversationActivity extends PassphraseRequiredActionBarActivity
     super.onResume();
     dynamicTheme.onResume(this);
     dynamicLanguage.onResume(this);
+    if (threadId>0 && isSingleConversation() && org.smssecure.smssecure.crypto.OpusExchange.available(this,threadId))
+      org.smssecure.smssecure.crypto.OpusExchange.review(this,masterSecret,recipients,threadId);
 
     initializeEnabledCheck();
     initializeMmsEnabledCheck();
@@ -400,6 +402,15 @@ public class ConversationActivity extends PassphraseRequiredActionBarActivity
     if (archived) menu.findItem(R.id.menu_archive_conversation)
                       .setTitle(R.string.conversation__menu_unarchive_conversation);
 
+    if (isSingleConversation() && threadId>0) {
+      if (org.smssecure.smssecure.crypto.OpusExchange.available(this,threadId))
+        menu.add("Review FrostOpus").setOnMenuItemClickListener(item->{
+          org.smssecure.smssecure.crypto.OpusExchange.review(this,masterSecret,recipients,threadId); return true;
+        });
+      if (isEncryptedConversation)
+        menu.add("Disappearing texts · "+org.smssecure.smssecure.database.FrostExpiry.label(this,threadId))
+          .setOnMenuItemClickListener(item->{org.smssecure.smssecure.database.FrostExpiry.choose(this,threadId);return true;});
+    }
     super.onPrepareOptionsMenu(menu);
     return true;
   }
@@ -638,11 +649,9 @@ public class ConversationActivity extends PassphraseRequiredActionBarActivity
     String recipientName        = (recipient.getName() == null ? recipient.getNumber() : recipient.getName());
 
     AlertDialog.Builder builder = new AlertDialog.Builder(this);
-    builder.setTitle(R.string.ConversationActivity_initiate_secure_session_question);
-    builder.setIconAttribute(R.attr.dialog_info_icon);
-    builder.setCancelable(true);
-    builder.setMessage(String.format(getString(R.string.ConversationActivity_initiate_secure_session_with_s_question),
-                       recipientName));
+    if (!isMmsEnabled) { handleManualMmsRequired(); return; }
+    builder.setTitle("Start private conversation?");
+    builder.setMessage("Send a four-second FrostOpus attachment to "+recipientName+" by MMS? Both phones need compatible Frosted builds. Carrier charges may apply. Wait for the verified reply before messaging.");
     builder.setPositiveButton(R.string.yes, new DialogInterface.OnClickListener() {
       @Override
       public void onClick(DialogInterface dialog, int which) {
@@ -1323,6 +1332,14 @@ public class ConversationActivity extends PassphraseRequiredActionBarActivity
       boolean    forcePlaintext = sendButton.getSelectedTransport().isPlaintext();
       int        subscriptionId = sendButton.getSelectedTransport().getSimSubscriptionId().or(-1);
 
+      if (org.smssecure.smssecure.crypto.OpusExchange.waiting(this,threadId,subscriptionId)) {
+        Toast.makeText(this,"Waiting for FrostOpus verification.",Toast.LENGTH_LONG).show();
+        return;
+      }
+      if ((forcePlaintext || !isEncryptedConversation) && org.smssecure.smssecure.database.FrostExpiry.timer(this,threadId)>0) {
+        Toast.makeText(this,"Disappearing texts require an encrypted session.",Toast.LENGTH_LONG).show();
+        return;
+      }
       Log.w(TAG, "isManual Selection: " + sendButton.isManualSelection());
       Log.w(TAG, "forcePlaintext: " + forcePlaintext);
 

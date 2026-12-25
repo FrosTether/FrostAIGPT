@@ -1,0 +1,206 @@
+package org.smssecure.smssecure;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.graphics.Color;
+import android.net.Uri;
+import android.os.Build;
+import android.support.v7.app.AlertDialog;
+import android.text.InputType;
+import android.view.View;
+import android.view.ViewGroup;
+import android.webkit.*;
+import android.widget.*;
+import java.io.*;
+import java.security.MessageDigest;
+import java.util.Arrays;
+import org.json.JSONObject;
+import org.smssecure.smssecure.crypto.*;
+import org.smssecure.smssecure.crypto.storage.SilencePqStore;
+import org.smssecure.smssecure.util.Base64;
+
+/** A shared shell, with no JavaScript access to SMS, keys, file paths or Android intents. */
+final class FrostHome {
+  private static final int OPEN=0x3E10, SAVE=0x3E11;
+  private static final int GOLD=0xffffcc1a;
+  private static final String HOST="appassets.androidplatform.net";
+  private final ConversationListActivity a;
+  private final MasterSecret master;
+  private final int sub;
+  private final LinearLayout root,bar,online;
+  private final FrameLayout phone;
+  private WebView web;
+  private byte[] pending;
+  private int selected;
+  private boolean unlocked,closed,busy;
+
+  FrostHome(ConversationListActivity activity, MasterSecret secret, int subscription) {
+    a=activity; master=secret; sub=subscription;
+    root=column(); bar=column(); bar.setOrientation(LinearLayout.HORIZONTAL);
+    phone=new FrameLayout(a); phone.setId(R.id.frozen_phone);
+    online=column(); online.setBackgroundColor(0xff0a0a0a);
+    root.addView(bar,-1,dp(52));
+    root.addView(phone,new LinearLayout.LayoutParams(-1,0,1));
+    root.addView(online,new LinearLayout.LayoutParams(-1,0,1));
+    String[] names={"Phone","Meta","XMPP"};
+    for(int i=0;i<names.length;i++){
+      final int index=i;
+      TextView tab=label(names[i]); tab.setGravity(17); tab.setPadding(0,0,0,0);
+      tab.setOnClickListener(v->select(index));
+      bar.addView(tab,new LinearLayout.LayoutParams(0,-1,1));
+    }
+    a.setContentView(root); select(0);
+  }
+  private int dp(int n){return Math.round(n*a.getResources().getDisplayMetrics().density);}
+  private LinearLayout column(){ LinearLayout l=new LinearLayout(a); l.setOrientation(LinearLayout.VERTICAL); return l; }
+  private TextView label(String s){TextView t=new TextView(a); t.setText(s); t.setTextSize(16); t.setTextColor(0xfff2efe6); t.setPadding(dp(16),dp(12),dp(16),dp(12));return t;}
+  private void action(LinearLayout box,String title,View.OnClickListener listener){
+    TextView t=label(title); t.setTextColor(GOLD); t.setMinHeight(dp(52)); t.setOnClickListener(listener);
+    t.setFocusable(true); box.addView(t,-1,-2);
+  }
+  private void note(String s){if(!closed)Toast.makeText(a,s,Toast.LENGTH_LONG).show();}
+  boolean back(){if(selected==0)return false; select(0); return true;}
+  boolean phoneVisible(){return selected==0;}
+  void close(){closed=true; unlocked=false; pending=null; removeWeb();}
+  private void removeWeb(){
+    online.removeAllViews();
+    if(web!=null){web.stopLoading();web.destroy();web=null;}
+  }
+  private void select(int index){
+    if(closed)return;
+    selected=index; removeWeb();
+    phone.setVisibility(index==0?View.VISIBLE:View.GONE);
+    online.setVisibility(index==0?View.GONE:View.VISIBLE);
+    for(int i=0;i<3;i++){
+      TextView t=(TextView)bar.getChildAt(i);
+      t.setSelected(i==index); t.setBackgroundColor(i==index?GOLD:0xff141414);
+      t.setTextColor(i==index?Color.BLACK:0xffeee6d3);
+    }
+    a.invalidateOptionsMenu();
+    if(index==0)return;
+    ScrollView scroll=new ScrollView(a); LinearLayout box=column();
+    scroll.addView(box); online.addView(scroll,-1,-1);
+    if(!unlocked){
+      box.addView(label("froZen Off the Record\n\nChoose your linked Frost.me WAV and enter its 25 words. You can also use your encrypted Frosted SMS backup and passphrase."));
+      action(box,"Choose private WAV",v->pick());
+      action(box,"Link a Frost.me key or save a backup",v->a.openFrostIdentity(sub));
+      return;
+    }
+    if(index==1){
+      box.addView(label("Meta · Messenger\n\nUse Messenger directly or open a contact on an XMPP gateway you already trust. The gateway can read relayed messages. Keep your Facebook password out of XMPP."));
+      action(box,"Open Messenger",v->{
+        try{a.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://www.messenger.com/")));}
+        catch(Exception e){note("No browser or Messenger app found.");}
+      });
+      action(box,"Open gateway contact",v->prompt(false));
+    }else{
+      box.addView(label("XMPP providers\n\nSign in with your provider’s address. Check the encryption indicator and verify the other device before sharing private information."));
+      action(box,"Open XMPP chat",v->chat(null));
+      action(box,"Find by username",v->prompt(false));
+      action(box,"Export public Frost.me contact card",v->prompt(true));
+    }
+    action(box,"Lock online tabs",v->{unlocked=false;select(selected);});
+  }
+  private void pick(){
+    if(busy)return;
+    try{a.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("audio/*"),OPEN);}
+    catch(Exception e){note("No document picker available.");}
+  }
+  private void prompt(boolean card){
+    EditText field=new EditText(a);field.setSingleLine(true);
+    field.setHint(card?"yourname.frost.me":"user@provider.example");
+    new AlertDialog.Builder(a).setTitle(card?"Public identity name":(selected==1?"Gateway contact JID":"Full XMPP username"))
+      .setMessage(card?"This public card contains a self-asserted name and public keys only. It contains no phone number. A name alone does not prove ownership.":(selected==1?"Use a gateway configured with your XMPP provider.":"Enter their full address, including the server."))
+      .setView(field).setNegativeButton(android.R.string.cancel,null)
+      .setPositiveButton(android.R.string.ok,(d,w)->{
+        String s=field.getText().toString().trim();
+        if(card)exportCard(s);
+        else if(s.matches("[a-zA-Z0-9._+=-]{1,128}@[a-zA-Z0-9.-]{1,190}"))chat(s);
+        else note("Enter a full XMPP address.");
+      }).show();
+  }
+  private void exportCard(String name){
+    if(!unlocked||busy)return;
+    busy=true;
+    new Thread(()->{
+      byte[] seed=null;
+      try{
+        seed=new SilencePqStore(a,master,sub).loadOwnPqIdentitySeed();
+        byte[] file=FrozenMe.issue(name,IdentityKeyUtil.getIdentityKey(a,sub).serialize(),seed);
+        a.runOnUiThread(()->{
+          if(closed||!unlocked)return;
+          pending=file;
+          try{a.startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE).setType("application/octet-stream")
+            .putExtra(Intent.EXTRA_TITLE,name+".card"),SAVE);}
+          catch(Exception e){pending=null;note("No document picker available.");}
+        });
+      }catch(Exception e){a.runOnUiThread(()->note("Check the lowercase .frost.me name and local identity."));}
+      finally{wipe(seed);a.runOnUiThread(()->busy=false);}
+    }).start();
+  }
+  private static void wipe(byte[] value){if(value!=null)Arrays.fill(value,(byte)0);}
+  boolean result(int request,int result,Intent data){
+    if(request!=OPEN&&request!=SAVE)return false;
+    byte[] file=pending;pending=null;
+    if(result!=Activity.RESULT_OK||data==null||data.getData()==null)return true;
+    Uri uri=data.getData();
+    if(!"content".equals(uri.getScheme()))return true;
+    if(request==SAVE){
+      if(file==null||!unlocked){note("Please export again.");return true;}
+      new Thread(()->{
+        try(OutputStream out=a.getContentResolver().openOutputStream(uri,"wt")){
+          out.write(file);out.flush();
+        }catch(Exception e){a.runOnUiThread(()->note("Export failed."));return;}
+        a.runOnUiThread(()->note("Public contact card saved locally."));
+      }).start();return true;
+    }
+    EditText field=new EditText(a);
+    field.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+    if(Build.VERSION.SDK_INT>=26)field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+    new AlertDialog.Builder(a).setTitle("25 words or backup passphrase").setView(field)
+      .setNegativeButton(android.R.string.cancel,null).setPositiveButton("Unlock",(d,w)->{
+        char[] pass=new char[field.length()];field.getText().getChars(0,pass.length,pass,0);field.getText().clear();
+        busy=true;
+        new Thread(()->{
+          boolean match=false;
+          try(InputStream in=a.getContentResolver().openInputStream(uri)){
+            match=FotrKeyFlow.matchesLocal(a,master,sub,in,pass);
+          }catch(Exception ignored){}
+          finally{Arrays.fill(pass,'\0');}
+          final boolean ok=match;
+          a.runOnUiThread(()->{busy=false;if(closed)return;if(!ok){note("WAV, passphrase or active SIM identity did not match.");return;}unlocked=true;select(selected);});
+        }).start();
+      }).show();
+    return true;
+  }
+  private WebResourceResponse resource(String url){
+    Uri uri=Uri.parse(url);
+    if(!HOST.equals(uri.getHost()))return "https".equals(uri.getScheme())?null:empty();
+    String path=uri.getPath();
+    if(path==null||!path.matches("/[a-zA-Z0-9_./-]+")||path.contains(".."))return empty();
+    String type=path.endsWith(".js")?"application/javascript":path.endsWith(".css")?"text/css":
+        path.endsWith(".wasm")?"application/wasm":path.endsWith(".json")?"application/json":
+        path.endsWith(".html")?"text/html":path.endsWith(".ttf")?"font/ttf":"image/png";
+    try{return new WebResourceResponse(type,null,a.getAssets().open("frosted"+path));}
+    catch(IOException e){return empty();}
+  }
+  private WebResourceResponse empty(){return new WebResourceResponse("text/plain","UTF-8",new ByteArrayInputStream(new byte[0]));}
+  private void chat(String gateway){
+    if(!unlocked)return;
+    if(Build.VERSION.SDK_INT<28){note("Online chat requires Android 9 or newer.");return;}
+    removeWeb();
+    if(gateway!=null && selected==1)online.addView(label("Gateway · Messages may be readable by the bridge."));
+    web=new WebView(a);
+    WebSettings settings=web.getSettings();
+    settings.setAllowFileAccess(false); settings.setAllowContentAccess(false);
+    settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+    settings.setDomStorageEnabled(true);settings.setJavaScriptEnabled(true);
+    web.setWebViewClient(new WebViewClient(){
+      @Override public WebResourceResponse shouldInterceptRequest(WebView v,String url){return resource(url);}
+      @Override public boolean shouldOverrideUrlLoading(WebView v,String url){return true;}
+    });
+    online.addView(web,new LinearLayout.LayoutParams(-1,0,1));
+    web.loadUrl("https://"+HOST+"/index.html"+(gateway==null?"":"?gateway="+Uri.encode(gateway)));
+  }
+}

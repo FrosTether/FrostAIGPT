@@ -217,6 +217,7 @@ public class MmsDownloadJob extends MasterSecretJob {
       }
     }
 
+    byte[] frostAudio = null;
     if (pduBody != null) {
       body = PartParser.getMessageText(pduBody);
       PduBody media = PartParser.getSupportedMediaParts(pduBody);
@@ -246,6 +247,8 @@ public class MmsDownloadJob extends MasterSecretJob {
             }
           }
 
+          if (!isSecure && media.getPartsNum()==1 && cc.isEmpty() && to.size()<=1 &&
+              Util.toIsoString(part.getContentType()).startsWith("audio/")) frostAudio=part.getData();
           Uri uri = provider.createUri(part.getData());
           attachments.add(new UriAttachment(uri, Util.toIsoString(part.getContentType()),
                                             AttachmentDatabase.TRANSFER_PROGRESS_DONE,
@@ -266,6 +269,8 @@ public class MmsDownloadJob extends MasterSecretJob {
                                                        contentLocation, threadId);
     }
 
+    if (frostAudio!=null && messageAndThreadId!=null)
+      org.smssecure.smssecure.crypto.OpusExchange.receive(context,messageAndThreadId.second,subscriptionId,frostAudio);
     database.delete(messageId);
     MessageNotifier.updateNotification(context, masterSecret, message.getSubscriptionId());
   }

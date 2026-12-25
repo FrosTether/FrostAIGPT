@@ -47,17 +47,18 @@ public final class Sine4 {
       throw new Sine4Exception("This file isn't a WAV sound.");
     }
     int o = 12, format = -1, channels = 0, rate = 0, bits = 0;
-    while (o + 8 <= bytes.length) {
+    while (o <= bytes.length - 8) {
       String id = tag(bytes, o);
       long size = v.getInt(o + 4) & 0xffffffffL;
       int body = o + 8;
+      if (size > bytes.length-body || (id.equals("fmt ") && size<16)) throw new Sine4Exception("Invalid WAV chunk.");
       if (id.equals("fmt ")) {
         format = v.getShort(body) & 0xffff; channels = v.getShort(body + 2) & 0xffff;
         rate = v.getInt(body + 4); bits = v.getShort(body + 14) & 0xffff;
         if (format == 0xfffe && size >= 26) format = v.getShort(body + 24) & 0xffff;
       } else if (id.equals("data") && format != -1) {
         int bps = bits / 8, frame = bps * channels;
-        if (frame <= 0) throw new Sine4Exception("This WAV has an unknown sample format.");
+        if (frame <= 0 || rate<8000 || rate>192000 || channels>8) throw new Sine4Exception("This WAV has an unknown sample format.");
         int n = (int) (Math.min(size, bytes.length - body) / frame);
         float[] x = new float[n];
         for (int i = 0; i < n; i++) {
@@ -89,6 +90,9 @@ public final class Sine4 {
   }
 
   private static byte[] decodeAt(float[] x, int o, int rate) {
+    return decodeAt(x, o, rate, KEY_DOMAIN);
+  }
+  private static byte[] decodeAt(float[] x, int o, int rate, String domain) {
     int want = (KEY_BYTES + 4) * 2;
     int[] ns = new int[slotCount() * 3];
     int idx = 0;
@@ -105,7 +109,7 @@ public final class Sine4 {
     byte[] bytes = new byte[want / 2];
     for (int i = 0; i < bytes.length; i++) bytes[i] = (byte) ((ns[2 * i] << 4) | ns[2 * i + 1]);
     byte[] body = Arrays.copyOf(bytes, bytes.length - 4);
-    byte[] sum = check(body);
+    byte[] sum = Arrays.copyOf(sha3(domain.getBytes(UTF8),body),4);
     for (int i = 0; i < 4; i++) if (sum[i] != bytes[bytes.length - 4 + i]) return null;
     return (body[0] & 0xff) < SOLFEGGIO.length ? body : null;
   }
@@ -155,8 +159,8 @@ public final class Sine4 {
     return Arrays.copyOf(sha3(KEY_DOMAIN.getBytes(UTF8), body), 4);
   }
 
-  private static String checkWord(List<String> words, List<String> words24) {
-    byte[] h = sha3(("MQOIN_PHRASE_V1:" + join(words24)).getBytes(UTF8));
+  private static String checkWord(List<String> words, List<String> words24, boolean frost) {
+    byte[] h = sha3(((frost ? "FROSTME_PHRASE_V1:" : "MQOIN_PHRASE_V1:") + join(words24)).getBytes(UTF8));
     return words.get((((h[0] & 0xff) << 8) | (h[1] & 0xff)) & 2047);
   }
 
@@ -167,11 +171,14 @@ public final class Sine4 {
   }
 
   public static String normalizePhrase(String text, List<String> wordList) throws Sine4Exception {
+    return normalizePhrase(text,wordList,false);
+  }
+  private static String normalizePhrase(String text,List<String> wordList,boolean frost) throws Sine4Exception {
     List<String> words = new ArrayList<>();
     for (String w : text.toLowerCase(Locale.ROOT).trim().split("\\s+")) if (!w.isEmpty()) words.add(w);
     if (words.size() != 25) throw new Sine4Exception("The phrase has " + words.size() + " words; it needs all 25.");
     for (String w : words) if (!wordList.contains(w)) throw new Sine4Exception("\"" + w + "\" isn't one of the phrase words. Check its spelling.");
-    if (!checkWord(wordList, words.subList(0, 24)).equals(words.get(24))) {
+    if (!checkWord(wordList, words.subList(0, 24),frost).equals(words.get(24))) {
       throw new Sine4Exception("The phrase has a typo: its last word doesn't match the other 24.");
     }
     return join(words);
@@ -179,13 +186,16 @@ public final class Sine4 {
 
   /** Returns the 32-byte wallet seed. The caller should wipe it once its keys are derived. */
   public static byte[] unlockSeed(byte[] body, String phrase, List<String> wordList) throws Sine4Exception {
+    return unlockSeed(body,phrase,wordList,false);
+  }
+  private static byte[] unlockSeed(byte[] body,String phrase,List<String> wordList,boolean frost) throws Sine4Exception {
     byte[] salt = Arrays.copyOfRange(body, 1, 17), locked = Arrays.copyOfRange(body, 17, 49), t = {body[0]};
     byte[] k = new byte[64];
     Argon2BytesGenerator argon = new Argon2BytesGenerator();
     argon.init(new Argon2Parameters.Builder(Argon2Parameters.ARGON2_id)
         .withVersion(Argon2Parameters.ARGON2_VERSION_13).withIterations(3).withMemoryAsKB(65536)
         .withParallelism(1).withSalt(salt).build());
-    argon.generateBytes(normalizePhrase(phrase, wordList).getBytes(UTF8), k);
+    argon.generateBytes(normalizePhrase(phrase, wordList, frost).getBytes(UTF8), k);
     byte[] tag = sha3(Arrays.copyOfRange(k, 32, 64), t, salt, locked);
     for (int i = 0; i < 4; i++) {
       if (tag[i] != body[49 + i]) { Arrays.fill(k, (byte) 0); throw new Sine4Exception("That phrase doesn't unlock this key sound."); }
@@ -197,4 +207,38 @@ public final class Sine4 {
   }
 
   public static int solfeggioOf(byte[] body) { return SOLFEGGIO[body[0] & 0xff]; }
+
+  // Frost.me is a signed, independent messaging key. Legacy imports remain explicit at call sites.
+  public static byte[] openWave(byte[] wav, String phrase, List<String> words, boolean allowLegacy)
+      throws Sine4Exception {
+    final int base=768044, end=base+8+4627+1;
+    if (wav.length!=end) {
+      if (!allowLegacy) throw new Sine4Exception("Select the original signed Frost.me WAV.");
+      Audio old=fromWav(wav);
+      return unlockSeed(decodeKey(old.samples,old.rate),phrase,words);
+    }
+    ByteBuffer v=ByteBuffer.wrap(wav).order(ByteOrder.LITTLE_ENDIAN);
+    if (!"FS87".equals(tag(wav,base)) || v.getInt(base+4)!=4627 || wav[end-1]!=0 ||
+        v.getInt(4)!=end-8 || !"fmt ".equals(tag(wav,12)) || v.getInt(16)!=16 ||
+        v.getShort(20)!=1 || v.getShort(22)!=2 || v.getInt(24)!=48000 ||
+        v.getInt(28)!=192000 || v.getShort(32)!=4 || v.getShort(34)!=16 ||
+        !"data".equals(tag(wav,36)) || v.getInt(40)!=768000)
+      throw new Sine4Exception("Invalid signed WAV.");
+    byte[] body=decodeAt(fromWav(wav).samples,0,48000,"FROSTME_SINE4_KEY_V1");
+    if (body==null) throw new Sine4Exception("Invalid Frost.me key sound.");
+    byte[] seed=unlockSeed(body,phrase,words,true), pq=null;
+    boolean valid=false;
+    try {
+      pq=FrostedPqIdentity.seedFromMaster(seed);
+      byte[] prefix="FROSTME_SIGN_V1".getBytes(UTF8);
+      byte[] msg=ByteBuffer.allocate(prefix.length+base+8).put(prefix).put(wav,0,base+8).array();
+      valid=FrostedPqIdentity.verify(FrostedPqIdentity.publicKey(pq),msg,
+          Arrays.copyOfRange(wav,base+8,end-1));
+      if(!valid) throw new Sine4Exception("Frost.me signature mismatch.");
+      return seed;
+    } finally {
+      if(pq!=null) Arrays.fill(pq,(byte)0);
+      if(!valid) Arrays.fill(seed,(byte)0);
+    }
+  }
 }

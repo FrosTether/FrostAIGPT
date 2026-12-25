@@ -63,7 +63,16 @@ jobs:
           "$ANDROID_HOME/build-tools/27.0.0/aapt" dump badging "$APK" | head -4
           echo "APK=$APK" >> "$GITHUB_ENV"
 
+      - name: Keep preview builds separate from public releases
+        if: contains(github.event.head_commit.message, '[preview]')
+        uses: actions/upload-artifact@v4
+        with:
+          name: Frosted-preview
+          path: build/outputs/apk/release/*.apk
+          if-no-files-found: error
+
       - name: Save the APK to the frosted-sms-apk branch
+        if: "!contains(github.event.head_commit.message, '[preview]')"
         run: |
           set -euo pipefail
           OUT="$RUNNER_TEMP/out"; mkdir -p "$OUT"

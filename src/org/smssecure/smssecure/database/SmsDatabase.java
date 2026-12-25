@@ -495,6 +495,16 @@ public class SmsDatabase extends MessagingDatabase {
     return cursor;
   }
 
+  SQLiteDatabase expiryDb(){return databaseHelper.getWritableDatabase();}
+  boolean expireIfSame(long mid,long thread,long stamp){
+    int n=expiryDb().delete(TABLE_NAME,ID+"=? AND "+THREAD_ID+"=? AND "+DATE_RECEIVED+"=?",
+        new String[]{Long.toString(mid),Long.toString(thread),Long.toString(stamp)});
+    if(n==0)return false;
+    DatabaseFactory.getThreadDatabase(context).update(thread,false);
+    notifyConversationListeners(thread);
+    return true;
+  }
+
   public boolean deleteMessage(long messageId) {
     Log.w("MessageDatabase", "Deleting: " + messageId);
     SQLiteDatabase db = databaseHelper.getWritableDatabase();

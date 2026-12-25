@@ -135,7 +135,7 @@ public class SmsDecryptJob extends MasterSecretJob {
     SmsCipher             cipher    = new SmsCipher(new SilenceSignalProtocolStore(context, masterSecret, message.getSubscriptionId()));
     IncomingTextMessage   plaintext = cipher.decrypt(context, message);
 
-    database.updateMessageBody(masterSecret, messageId, plaintext.getMessageBody());
+    org.smssecure.smssecure.database.FrostExpiry.receive(context,database,masterSecret,messageId,plaintext.getMessageBody());
 
     if (message.isEndSession()) SecurityEvent.broadcastSecurityUpdateEvent(context, threadId);
   }

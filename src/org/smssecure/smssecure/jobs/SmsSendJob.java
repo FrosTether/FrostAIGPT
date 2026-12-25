@@ -91,6 +91,7 @@ public class SmsSendJob extends SendJob {
   {
     String recipient = message.getIndividualRecipient().getNumber();
     ArrayList<String> messages;
+    int frostTimer=0;
 
     // See issue #1516 for bug report, and discussion on commits related to #4833 for problems
     // related to the original fix to #1516. This still may not be a correct fix if networks allow
@@ -109,6 +110,10 @@ public class SmsSendJob extends SendJob {
       OutgoingTextMessage        transportMessage        = OutgoingTextMessage.from(message);
 
       if (!message.isKeyExchange()) {
+        if (message.isSecure() && !message.isEndSession()) {
+          frostTimer=org.smssecure.smssecure.database.FrostExpiry.timer(context,message.getThreadId());
+          transportMessage=transportMessage.withBody(org.smssecure.smssecure.database.FrostExpiry.encode(frostTimer,transportMessage.getMessageBody()));
+        }
         transportMessage = getAsymmetricEncrypt(masterSecret, transportMessage);
       }
 
@@ -128,6 +133,7 @@ public class SmsSendJob extends SendJob {
     // repeatedly crash every time you start the app.
     try {
       getSmsManagerFor(deviceSubscriptionId).sendMultipartTextMessage(recipient, null, messages, sentIntents, deliveredIntents);
+      if (frostTimer>0) org.smssecure.smssecure.database.FrostExpiry.schedule(context,message.getId(),frostTimer);
     } catch (NullPointerException npe) {
       Log.w(TAG, npe);
       Log.w(TAG, "Recipient: " + recipient);

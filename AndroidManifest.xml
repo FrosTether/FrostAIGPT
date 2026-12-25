@@ -439,5 +439,8 @@
         </intent-filter>
     </receiver>
 
-</application>
+  <receiver android:name=".database.FrostExpiry" android:exported="false">
+      <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED"/></intent-filter>
+    </receiver>
+  </application>
 </manifest>

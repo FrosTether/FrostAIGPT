@@ -150,10 +150,11 @@ public final class FotrSoundKey {
     }
     ByteBuffer b = ByteBuffer.wrap(wav).order(ByteOrder.LITTLE_ENDIAN);
     int p = 12, start = -1, size = 0;
-    while (p + 8 <= wav.length) {
+    while (p <= wav.length - 8) {
       String id = new String(wav, p, 4, UTF8);
       long len = b.getInt(p + 4) & 0xffffffffL;
       if ("data".equals(id)) { start = p + 8; size = (int) Math.min(len, wav.length - start); break; }
+      if (len + (len % 2) > wav.length - p - 8) throw new NotASoundKeyException("Invalid WAV chunk.");
       p += 8 + len + (len % 2);
     }
     if (start < 0) throw new NotASoundKeyException("This WAV has no sound data.");

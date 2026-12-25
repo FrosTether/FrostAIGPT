@@ -57,6 +57,7 @@ public class ConversationListActivity extends PassphraseRequiredActionBarActivit
   private ConversationListFragment fragment;
   private ContentObserver observer;
   private MasterSecret masterSecret;
+  private FrostHome home;
 
   private List<SubscriptionInfoCompat> activeSubscriptions;
 
@@ -73,9 +74,12 @@ public class ConversationListActivity extends PassphraseRequiredActionBarActivit
 
     getSupportActionBar().setDisplayOptions(ActionBar.DISPLAY_SHOW_HOME | ActionBar.DISPLAY_SHOW_TITLE);
     getSupportActionBar().setTitle(R.string.app_name);
-    fragment = initFragment(android.R.id.content, new ConversationListFragment(), masterSecret, dynamicLanguage.getCurrentLocale());
+    int sub=activeSubscriptions.isEmpty() ? -1 : activeSubscriptions.get(0).getSubscriptionId();
+    home=new FrostHome(this,masterSecret,sub);
+    fragment = initFragment(R.id.frozen_phone, new ConversationListFragment(), masterSecret, dynamicLanguage.getCurrentLocale());
 
     initializeContactUpdatesReceiver();
+    org.smssecure.smssecure.database.FrostExpiry.resume(this);
   }
 
   @Override
@@ -88,6 +92,7 @@ public class ConversationListActivity extends PassphraseRequiredActionBarActivit
 
   @Override
   public void onDestroy() {
+    if (home != null) home.close();
     if (observer != null) getContentResolver().unregisterContentObserver(observer);
     super.onDestroy();
   }
@@ -96,6 +101,7 @@ public class ConversationListActivity extends PassphraseRequiredActionBarActivit
   public boolean onPrepareOptionsMenu(Menu menu) {
     MenuInflater inflater = this.getMenuInflater();
     menu.clear();
+    if(home==null || !home.phoneVisible()) return false;
 
     inflater.inflate(R.menu.text_secure_normal, menu);
 
@@ -287,5 +293,15 @@ public class ConversationListActivity extends PassphraseRequiredActionBarActivit
 
     getContentResolver().registerContentObserver(ContactsContract.Contacts.CONTENT_URI,
                                                  true, observer);
+  }
+
+  void openFrostIdentity(int sub) { handleMyIdentity(sub); }
+
+  @Override public void onBackPressed() {
+    if (home==null || !home.back()) super.onBackPressed();
+  }
+
+  @Override protected void onActivityResult(int request, int result, Intent data) {
+    if (home==null || !home.result(request,result,data)) super.onActivityResult(request,result,data);
   }
 }
