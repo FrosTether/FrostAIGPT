@@ -24,8 +24,7 @@ public class DefaultSmsReminder extends Reminder {
       @Override
       public void onClick(View v) {
         SilencePreferences.setPromptedDefaultSmsProvider(context, true);
-        Intent intent = new Intent(Telephony.Sms.Intents.ACTION_CHANGE_DEFAULT);
-        intent.putExtra(Telephony.Sms.Intents.EXTRA_PACKAGE_NAME, context.getPackageName());
+        Intent intent = org.smssecure.smssecure.util.DefaultSmsApp.requestIntent(context);
         context.startActivity(intent);
       }
     };
