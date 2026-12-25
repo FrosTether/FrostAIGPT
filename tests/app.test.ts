@@ -361,11 +361,33 @@ test("payments: Stripe only; bad webhook signatures rejected; crypto stays off e
   assert.deepEqual((await off.ob.req("/api/me")).json.processors, []);
 });
 
+test("the app's script answers 304 when the phone already has it", async () => {
+  const s = await setup();
+  const first = await s.ob.req("/app.js");
+  const tag = first.res.headers.get("etag");
+  assert.ok(tag);
+  const again = await s.ob.req("/app.js", { headers: { "if-none-match": tag! } });
+  assert.equal(again.status, 304);
+});
+
 test("paste mode adds an outside answer to the conversation", async () => {
   const s = await setup();
   assert.equal((await s.ob.req("/api/paste", { body: { room: "private", source: "ChatGPT", text: "pasted answer" } })).status, 200);
   const posts = (await s.ob.req("/api/posts?room=private")).json.posts;
   assert.equal(posts[0].author, "ChatGPT (pasted)");
+});
+
+test("each chat keeps only its newest 50 messages; older ones are deleted for good", async () => {
+  const s = await setup();
+  for (let i = 1; i <= 55; i++) assert.equal((await s.ob.req("/api/paste", { body: { room: "private", source: "ChatGPT", text: `note ${i}` } })).status, 200);
+  const rows = (await s.env.DB.prepare("SELECT body FROM posts WHERE room='private' ORDER BY id").bind().all<{ body: string }>()).results;
+  assert.equal(rows.length, 50);
+  assert.equal(rows[0].body, "note 6");
+  assert.equal(rows[49].body, "note 55");
+  // Another member's private chat isn't touched.
+  const alice = await member(s, 2, "Alice");
+  assert.equal((await alice.req("/api/paste", { body: { room: "private", source: "ChatGPT", text: "mine" } })).status, 200);
+  assert.equal((await s.env.DB.prepare("SELECT COUNT(*) n FROM posts WHERE room='private'").bind().first<{ n: number }>())!.n, 51);
 });
 
 // ---------- uploads, GitHub import, clearer failures ----------
@@ -839,24 +861,24 @@ test("images: Pro and owner make an image that's saved in the chat; Free is aske
   assert.equal(free.json.code, "upgrade_required");
 });
 
-test("FrostWAIV: the owner's lesson pack answers as a sixth AI, free, alongside the others", async () => {
+test("Amber: the owner's lesson pack answers as a sixth AI, free, alongside the others", async () => {
   const s = await setup();
   const alice = await member(s, 2, "Alice");
-  // Before any lessons, the team sees that FrostWAIV has none.
+  // Before any lessons, the team sees that Amber has none.
   const empty = await alice.req("/api/ask", { body: { room: "private", prompt: "hi", requestId: uuid(), providers: [], waiv: true, mode: "team" } });
   assert.equal(empty.status, 200);
   assert.equal(empty.json.results[0].code, "no_lessons");
   // Only the owner uploads lessons.
   const pack = JSON.stringify({ format: "frostwaiv/1", lessons: [
     { q: "What is Finux?", a: "Finux is Jacob's open source ecosystem." },
-    { q: "Who made FrostWAIV?", a: "Jacob T. Frost made FrostWAIV." },
+    { q: "Who made Amber?", a: "Jacob T. Frost made Amber." },
   ] });
   assert.equal((await alice.req("/api/admin/waiv", { body: { text: pack } })).status, 403);
   assert.equal((await s.ob.req("/api/admin/waiv", { body: { text: "not lessons" } })).status, 400);
   const up = await s.ob.req("/api/admin/waiv", { body: { text: pack } });
   assert.deepEqual(up.json, { ok: true, lessons: 2 });
   assert.equal((await alice.req("/api/waiv")).json.lessons, 2);
-  // Side by side: GPT answers on Alice's key and FrostWAIV answers from the lessons, for free.
+  // Side by side: GPT answers on Alice's key and Amber answers from the lessons, for free.
   await alice.req("/api/keys/openai", { method: "PUT", body: { key: "sk-alice-openai-123456" } });
   const requestId = uuid();
   const r = await alice.req("/api/ask", { body: { room: "private", prompt: "what is finux", requestId, providers: [{ id: "openai", model: "m1" }], waiv: true, mode: "team" } });
@@ -865,11 +887,11 @@ test("FrostWAIV: the owner's lesson pack answers as a sixth AI, free, alongside 
   assert.equal(waiv.text, "Finux is Jacob's open source ecosystem.");
   assert.equal(waiv.costCents, 0);
   const posts = (await alice.req("/api/posts?room=private")).json.posts;
-  assert.ok(posts.some((p: any) => p.request_id === requestId && p.author === "FrostWAIV" && p.provider === "frostwaiv"));
+  assert.ok(posts.some((p: any) => p.request_id === requestId && p.author === "Amber" && p.provider === "frostwaiv"));
   // It doesn't count toward Free's two-model limit.
   const two = await alice.req("/api/ask", { body: { room: "private", prompt: "x", requestId: uuid(), providers: [{ id: "openai", model: "m1" }, { id: "anthropic", model: "m1" }], waiv: true } });
   assert.notEqual(two.status, 402);
-  // Outside side by side, no lesson means FrostWAIV stays quiet.
+  // Outside side by side, no lesson means Amber stays quiet.
   const quiet = await alice.req("/api/ask", { body: { room: "private", prompt: "what's the weather", requestId: uuid(), providers: [{ id: "openai", model: "m1" }], waiv: true, mode: "solo" } });
   assert.deepEqual(quiet.json.results.map((x: any) => x.provider), ["openai"]);
   // Chains leave it out.
@@ -946,6 +968,37 @@ test("Frost.it's QoreChain view reads the explorer, keeps only plain fields, and
   s.ob.deps.now = () => Date.now() + 60_000; // past the 15-second cache
   const down = (await s.ob.req("/api/chain")).json;
   assert.equal(down.ok, false);
+});
+
+test("Teach Amber the chain: chain lessons join the owner's own, and a refresh replaces only them", async () => {
+  const s = await setup({ CHAIN_URL: "https://chain.example/api/chain" });
+  const inner = s.deps.fetchImpl!;
+  const id = "cd".repeat(32);
+  let height = 1;
+  s.ob.deps.fetchImpl = async (url: any, init: any) => {
+    if (String(url) === "https://chain.example/api/chain") {
+      return Response.json({ network: "OM-SHARED", height, tip: id, issued: "26.74026740", verified: true,
+        blocks: Array.from({ length: height + 1 }, (_, h) => ({ height: h, id, time: 1798761600 + h * 300, miner: id, payout: "13.37013370" })) });
+    }
+    return inner(url, init);
+  };
+  const alice = await member(s, 2, "Alice");
+  alice.deps.fetchImpl = s.ob.deps.fetchImpl;
+  await s.ob.req("/api/admin/waiv", { body: { text: JSON.stringify([{ q: "What is Finux?", a: "Finux is Jacob's open source ecosystem." }]) } });
+  assert.equal((await alice.req("/api/admin/waiv/chain", { body: {} })).status, 403);
+  const first = await s.ob.req("/api/admin/waiv/chain", { body: {} });
+  assert.equal(first.status, 200, JSON.stringify(first.json));
+  assert.equal(first.json.lessons, 1 + first.json.chain);
+  const ask = async (prompt: string) => (await alice.req("/api/ask", { body: { room: "private", prompt, requestId: uuid(), providers: [], waiv: true, mode: "team" } })).json.results[0].text;
+  assert.match(await ask("QoreChain block 1: what's in block 1?"), /Block 1 has id cdcdcdcdcdcdcdcd/);
+  assert.equal(await ask("What is Finux?"), "Finux is Jacob's open source ecosystem.");
+  // The chain grew: a refresh swaps the chain lessons and keeps the owner's lesson.
+  height = 3;
+  s.ob.deps.now = () => Date.now() + 60_000;
+  const second = await s.ob.req("/api/admin/waiv/chain", { body: {} });
+  assert.equal(second.json.lessons, 1 + second.json.chain);
+  assert.ok(second.json.chain > first.json.chain);
+  assert.match(await ask("QoreChain height: how many blocks does the QoreChain have?"), /block 3/);
 });
 
 test("invites carry the name of who they're for, shown in the invite list", async () => {

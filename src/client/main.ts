@@ -4,7 +4,7 @@ import { cardSvg, cardPng, type Card } from "./member-card.ts";
 // Finux browser app. All sound-key cryptography runs here, on the device.
 import { cleanKey, detectProvider, KEY_GUIDE } from "../../lib/keyhelp.ts";
 import { createSoundKey, openSoundKey, challengeMessage, sign, b64, SoundKeyError, type Identity } from "../../lib/fotr.ts";
-import { isPortalHost, isFrostItHost } from "../../lib/portal.ts";
+import { isPortalHost, isFrostItHost, ADMIN_PATH } from "../../lib/portal.ts";
 
 type ProviderId = "openai" | "anthropic" | "xai" | "gemini" | "meta";
 const PROVIDERS: { id: ProviderId; label: string; color: string }[] = [
@@ -14,8 +14,8 @@ const PROVIDERS: { id: ProviderId; label: string; color: string }[] = [
   { id: "gemini", label: "Gemini", color: "var(--gemini)" },
   { id: "meta", label: "Muse", color: "var(--meta)" },
 ];
-const LABEL_COLOR: Record<string, string> = { ...Object.fromEntries(PROVIDERS.map((p) => [p.label, p.color])), FrostWAIV: "var(--waiv)" };
-// FrostWAIV, Jacob's own model, is the sixth AI: it answers from the owner's lesson pack, free.
+const LABEL_COLOR: Record<string, string> = { ...Object.fromEntries(PROVIDERS.map((p) => [p.label, p.color])), Amber: "var(--waiv)", FrostWAIV: "var(--waiv)" };
+// Amber, Jacob's own model, is the sixth AI: it answers from the owner's lesson pack, free.
 let waivOn = localStorage.getItem("fz_waiv") !== "0";
 let waivLessons = 0;
 const waivActive = () => waivOn && waivLessons > 0;
@@ -109,10 +109,10 @@ let room = "private";
 const modelChoice: Partial<Record<ProviderId, string>> = JSON.parse(localStorage.getItem("fz_models") ?? "{}");
 const enabled: Partial<Record<ProviderId, boolean>> = JSON.parse(localStorage.getItem("fz_enabled") ?? '{"gemini":true,"openai":true,"anthropic":true}');
 // Pass-off builder (FrostAIGPT network): models answer one after another, each building on the last.
-// Systems: FrostWAIV picks one AI per question, one model on its own, the team side by side,
+// Systems: Amber picks one AI per question, one model on its own, the team side by side,
 // a pass-off chain, or Runner (Claude plans, GPT runs it, Claude checks).
 type AskMode = "auto" | "solo" | "team" | "chain" | "runner";
-// Frost.It (the companion app on its own address) always opens on FrostWAIV picks.
+// Frost.It (the companion app on its own address) always opens on Amber picks.
 const FROSTIT = isFrostItHost(location.host);
 /** The app's name as people see it: Frost.It on its own address, LibreTY everywhere else. */
 const APP = FROSTIT ? "Frost.It" : "LibreTY";
@@ -125,7 +125,7 @@ if (FROSTIT) {
   document.getElementById("libre-link")?.removeAttribute("hidden");
   document.getElementById("btn-chain")?.removeAttribute("hidden");
 }
-// FrostWAIV picks first: everyone starts on it once, then their own choice sticks.
+// Amber picks first: everyone starts on it once, then their own choice sticks.
 if (localStorage.getItem("fz_mode_v") !== "2") { localStorage.setItem("fz_mode", "auto"); localStorage.setItem("fz_mode_v", "2"); }
 let askMode: AskMode = (["auto", "solo", "team", "chain", "runner"] as const).find((x) => x === localStorage.getItem("fz_mode")) ?? "auto";
 let soloId: ProviderId = (PROVIDERS.find((p) => p.id === localStorage.getItem("fz_solo"))?.id) ?? "anthropic";
@@ -186,7 +186,7 @@ function setEasy(on: boolean) {
   document.body.classList.toggle("easy", on);
   $("btn-easy").textContent = on ? "Easy mode: on" : "Easy mode: off";
 }
-/** FrostWAIV picks one AI for this question from the ticked, connected ones, using its local
+/** Amber picks one AI for this question from the ticked, connected ones, using its local
  * task presets. No AI is asked to choose, so picking costs nothing. */
 async function waivPick(text: string): Promise<{ pick: { id: ProviderId; model: string }; reason: string } | null> {
   const connected = PROVIDERS.filter((p) => me!.keys.includes(p.id) || me!.serverKeys.includes(p.id));
@@ -300,7 +300,7 @@ function authView() {
     ),
   );
   show(invite ? "new" : "in");
-  if(location.hash==="#waiv-pick") pane.before(h("p",{className:"muted"},"Sign in to check your saved AI connections, or use FrostWAIV above without a key."));
+  if(location.hash==="#waiv-pick") pane.before(h("p",{className:"muted"},"Sign in to check your saved AI connections, or use Amber above without a key."));
 }
 
 async function readFile(f: File): Promise<ArrayBuffer> { return f.arrayBuffer(); }
@@ -460,7 +460,7 @@ function renderSystems() {
   };
   const has = (id: ProviderId) => !!me && (me.keys.includes(id) || me.serverKeys.includes(id));
   $("system-list").replaceChildren(
-    row("FrostWAIV picks", "best AI for each question", askMode === "auto", "#7fd1ff", () => pick("auto")),
+    row("Amber picks", "best AI for each question", askMode === "auto", "#7fd1ff", () => pick("auto")),
     ...PROVIDERS.map((p) => row(p.label, has(p.id) ? "on its own" : "no key yet", askMode === "solo" && soloId === p.id, p.color, () => pick("solo", p.id))),
     row("Team", "side by side", askMode === "team", "var(--ice)", () => pick("team")),
     row("Pass-off chain", "FrostAIGPT network", askMode === "chain", "#c99bff", () => pick("chain")),
@@ -521,11 +521,11 @@ async function loadRooms() {
   $("team-list").replaceChildren(...rooms.map((r: any) => item(`team:${r.id}`, `# ${r.name}`, false)));
 }
 
-/** The sixth AI: FrostWAIV answers from your lesson pack, with no key and no cost. */
+/** The sixth AI: Amber answers from your lesson pack, with no key and no cost. */
 function waivPanel(): HTMLElement {
   const box = h("input", { type: "checkbox", checked: waivOn, disabled: !waivLessons });
   box.onchange = () => { waivOn = box.checked; localStorage.setItem("fz_waiv", waivOn ? "1" : "0"); $("model-names").textContent = modelSummary(); };
-  const head = h("header", {}, h("label", {}, box, h("span", { className: "swatch" }), "FrostWAIV"), h("small", { className: "ok" }, "free"));
+  const head = h("header", {}, h("label", {}, box, h("span", { className: "swatch" }), "Amber"), h("small", { className: "ok" }, "free"));
   const note = h("div", { className: "note" }, waivLessons
     ? `Answers from ${waivLessons} lesson${waivLessons === 1 ? "" : "s"}. It speaks up when it has a lesson for your question${askMode === "team" ? ", and says so when it doesn't" : ""}.`
     : me!.owner ? "No lessons yet. Add your lesson pack in Admin." : "No lessons yet.");
@@ -588,7 +588,7 @@ function providerPanel(p: (typeof PROVIDERS)[number]): HTMLElement {
 }
 
 let crossReview = false;
-// FrostWAIV runs under the trainer's own origin. No postMessage, account
+// Amber runs under the trainer's own origin. No postMessage, account
 // data, prompt, attachments, provider keys or chat history cross the frame.
 function waivButton(label:string, fn:()=>void, cls="waiv-choice") {
   const b=h("button",{type:"button",className:cls},label);
@@ -597,7 +597,7 @@ function waivButton(label:string, fn:()=>void, cls="waiv-choice") {
 }
 function openWAIV(){
   closeDrawer();
-  const frame=h("iframe",{title:"FrostWAIV private trainer",className:"waiv-frame",referrerPolicy:"no-referrer"});
+  const frame=h("iframe",{title:"Amber private trainer",className:"waiv-frame",referrerPolicy:"no-referrer"});
   frame.setAttribute("sandbox","allow-scripts allow-same-origin allow-downloads allow-popups allow-popups-to-escape-sandbox");
   frame.src="https://wav.finux.tech/";
   const panel=h("div",{className:"waiv-panel"},
@@ -614,9 +614,9 @@ function checkWAIV(){
   const user = me, prompt=$<HTMLTextAreaElement>("prompt");
   const status=h("p",{className:"muted","aria-live":"polite"},"Checking the model lists for your saved connections…");
   const list=h("div",{className:"waiv-list"});
-  const box=h("div",{},h("h2",{},"FrostWAIV · Check my AIs"),status,list,
+  const box=h("div",{},h("h2",{},"Amber · Check my AIs"),status,list,
     h("p",{className:"small muted"},"This checks model names only. The suggestion uses local task presets. It cannot verify cost, credits or image support. Selecting a model keeps your draft here. Send shares the draft, attachments and recent chat with that provider."),
-    waivButton("Use FrostWAIV on this device",openWAIV));
+    waivButton("Use Amber on this device",openWAIV));
   modal(box);
   const rows=PROVIDERS.map(p=>{
     const note=h("small",{className:"muted"},user.keys.includes(p.id)?"Checking…":"No saved key");
@@ -672,17 +672,17 @@ function modelSheet() {
   else if (me!.plan.id === "pro" && u.sponsoredLimitCents) usage.append(`Included usage: ${money(u.sponsoredSpentCents)} of ${money(u.sponsoredLimitCents)} this month`, h("div", { className: "meter" }, h("i", { style: `width:${Math.min(100, (u.sponsoredSpentCents / u.sponsoredLimitCents) * 100)}%` })));
   else usage.textContent = `Free plan: up to ${me!.plan.maxProvidersPerAsk} models per question, with your own keys.`;
   const toggle = h("div", { className: "seg", role: "tablist" },
-    ...([["auto", "FrostWAIV picks"], ["team", "Side by side"], ["chain", "Pass-off chain"], ["runner", "Runner"]] as const).map(([id, label]) => {
+    ...([["auto", "Amber picks"], ["team", "Side by side"], ["chain", "Pass-off chain"], ["runner", "Runner"]] as const).map(([id, label]) => {
       const b = h("button", { type: "button", role: "tab", "aria-selected": String(askMode === id || (id === "team" && askMode === "solo")) }, label);
       b.onclick = () => { askMode = id; saveChain(); $("model-names").textContent = modelSummary(); modelSheet(); };
       return b;
     }));
   const team = askMode === "team" || askMode === "solo";
-  const help = askMode === "auto" ? "FrostWAIV reads your question and sends it to the one ticked AI that suits it best. Tick the AIs it can choose from."
+  const help = askMode === "auto" ? "Amber reads your question and sends it to the one ticked AI that suits it best. Tick the AIs it can choose from."
     : askMode === "runner" ? "Runner: Claude plans the work, GPT does it, then Claude checks it and gives the final answer. Needs Claude and GPT connected."
     : team ? "Tick the AIs that should answer. Each one replies in its own tab."
     : "The FrostAIGPT network: each AI does its job, then passes its work to the next. The last one gives the final answer.";
-  modal(...([h("h2", {}, "Models"), h("div", { className: "waiv-nav" }, waivButton("FrostWAIV · local", openWAIV), waivButton("Check my AIs", checkWAIV)), toggle,
+  modal(...([h("h2", {}, "Models"), h("div", { className: "waiv-nav" }, waivButton("Amber · local", openWAIV), waivButton("Check my AIs", checkWAIV)), toggle,
     h("p", { className: "small muted" }, help),
     askMode === "chain" ? chainBuilder() : null,
     team || askMode === "auto" ? null : h("h3", { className: "sub" }, "Model versions"),
@@ -858,10 +858,10 @@ function githubModal() {
 
 function modelSummary(): string {
   if (askMode === "solo") return PROVIDERS.find((p) => p.id === soloId)!.label;
-  if (askMode === "auto") return "FrostWAIV picks";
+  if (askMode === "auto") return "Amber picks";
   if (askMode === "runner") return "Claude → GPT → Claude";
   if (askMode === "chain") return chainSteps.map((s) => PROVIDERS.find((p) => p.id === s.id)!.label).join(" → ") || "build a chain";
-  const on = [...PROVIDERS.filter((p) => enabled[p.id]).map((p) => p.label + (askMode === "team" && extraModels(p.id).length ? ` ×${extraModels(p.id).length + 1}` : "")), ...(waivActive() ? ["FrostWAIV"] : [])];
+  const on = [...PROVIDERS.filter((p) => enabled[p.id]).map((p) => p.label + (askMode === "team" && extraModels(p.id).length ? ` ×${extraModels(p.id).length + 1}` : "")), ...(waivActive() ? ["Amber"] : [])];
   return on.length ? on.join(" · ") : "pick models";
 }
 
@@ -942,9 +942,9 @@ function workspace() {
           ]);
     if (askMode === "auto") {
       const w = await waivPick(text);
-      if (!w) { modelSheet(); return toast("Connect an AI first, then FrostWAIV can pick one for each question.", true); }
+      if (!w) { modelSheet(); return toast("Connect an AI first, then Amber can pick one for each question.", true); }
       providers = [w.pick];
-      toast(`FrostWAIV picked ${PROVIDERS.find((p) => p.id === w.pick.id)!.label} (${w.reason}).`);
+      toast(`Amber picked ${PROVIDERS.find((p) => p.id === w.pick.id)!.label} (${w.reason}).`);
     }
     // Fill in any AI that has no model picked yet with its recommended one.
     for (const p of providers) if (!p.model) p.model = await ensureModel(p.id);
@@ -994,6 +994,11 @@ function workspace() {
   renderChips();
   grow();
   loadFeed();
+  // New here with no AI connected: go straight to key setup, once per visit.
+  if (me && !me.keys.length && !me.serverKeys.length && !sessionStorage.getItem("fz_keys_prompted")) {
+    sessionStorage.setItem("fz_keys_prompted", "1");
+    setTimeout(settingsModal, 300);
+  }
 }
 
 function emptyState(): HTMLElement {
@@ -1187,7 +1192,7 @@ async function runAsk(a: NonNullable<typeof lastAsk>, btn: HTMLButtonElement | n
     if (r) {
       if (r.governor?.omitted) toast(`API governor · ${r.governor.omitted} earlier messages omitted. Choose Full to include more history.`);
       await loadFeed(r.results.filter((x) => !x.ok), a);
-      emitAnswered(a, [...r.results, ...r.reviews].filter((x) => x.ok).map((x) => ({ label: x.label ?? (x.provider === "frostwaiv" ? "FrostWAIV" : PROVIDERS.find((p) => p.id === x.provider)?.label ?? x.provider), text: x.text, review: r.reviews.includes(x), final: a.mode === "chain" && x === r.results[r.results.length - 1] })));
+      emitAnswered(a, [...r.results, ...r.reviews].filter((x) => x.ok).map((x) => ({ label: x.label ?? (x.provider === "frostwaiv" ? "Amber" : PROVIDERS.find((p) => p.id === x.provider)?.label ?? x.provider), text: x.text, review: r.reviews.includes(x), final: a.mode === "chain" && x === r.results[r.results.length - 1] })));
     } else {
       if (room === askRoom) await loadFeed([], a);
       try {
@@ -1352,6 +1357,23 @@ function settingsModal() {
         Object.assign(h("button", { type: "button", className: "primary" }, "Open Frost.wav ↗"), { onclick: () => window.open(me!.wallet!, "_blank", "noopener") }))
     : null;
   const conn = h("div", { id: "connectors" }, h("p", { className: "small muted" }, "Loading connectors…"));
+  const first = !me!.keys.length && !me!.serverKeys.length;
+  if (first) {
+    // First visit: one clear path. Gemini first, since it has a free tier; the rest wait under "Other AIs".
+    const g = KEY_GUIDE.gemini;
+    modal(h("h2", {}, "Set up your AI in a minute"),
+      h("p", { className: "muted" }, `${APP} answers with your own AI key. You only need one, and you can add more later.`),
+      h("div", { className: "prov", style: "--c:var(--cyan);margin-bottom:14px" },
+        h("header", {}, "Start here"),
+        h("ol", { className: "onboard-steps" },
+          h("li", {}, Object.assign(h("a", { href: g.url, target: "_blank", rel: "noopener", className: "badge" }, "Get a free Gemini key ↗"), {}), h("div", { className: "small muted" }, "Sign in with Google and press Create API key. Gemini has a free tier.")),
+          h("li", {}, "Copy the key, come back here and paste it:"),
+        ),
+        quick, hint, h("div", { style: "margin-top:8px" }, quickSave)),
+      h("details", {}, h("summary", {}, "Use Claude, GPT, Grok or Meta instead"), ...rows),
+      h("p", { className: "small muted" }, `Each AI bills you directly, never ${APP}. Keys are checked with the AI, then locked on the server and never shown again.`));
+    return;
+  }
   modal(h("h2", {}, "Connect your AIs"),
     h("p", { className: "small muted" }, `You only need one key to start. Each AI bills you directly, never ${APP}. Keys are checked with the AI, then locked on the server (AES-256-GCM) and never shown again.`),
     h("div", { className: "prov", style: "--c:var(--cyan);margin-bottom:14px" }, h("header", {}, "Quick connect"), quick, hint, h("div", { style: "margin-top:8px" }, quickSave)),
@@ -1532,10 +1554,10 @@ async function adminModal() {
     if (btn instanceof HTMLButtonElement) btn.onclick = async () => { await api(`/api/admin/${active ? "revoke" : "approve"}`, { body: { userId: u.id } }); adminModal(); };
     return h("tr", {}, h("td", {}, u.name, h("div", { className: "mono small muted" }, u.id)), h("td", {}, active ? "member" : u.membership === "revoked" ? "revoked" : "waiting"), h("td", {}, btn));
   });
-  const code = h("a", { className: "badge", href: "/admin" }, "Update code →");
-  // FrostWAIV's lessons: a frostwaiv/1 pack, a list, or JSONL. No file filter, so Android can pick any file.
+  const code = h("a", { className: "badge", href: ADMIN_PATH }, "Update code →");
+  // Amber's lessons: a frostwaiv/1 pack, a list, or JSONL. No file filter, so Android can pick any file.
   const lessonFile = h("input", { type: "file", hidden: true });
-  const lessons = h("button", {}, waivLessons ? `FrostWAIV lessons (${waivLessons})` : "Add FrostWAIV lessons");
+  const lessons = h("button", {}, waivLessons ? `Amber lessons (${waivLessons})` : "Add Amber lessons");
   lessons.onclick = () => lessonFile.click();
   lessonFile.onchange = async () => {
     const f = lessonFile.files?.[0];
@@ -1543,11 +1565,22 @@ async function adminModal() {
     try {
       const r = await api<{ lessons: number }>("/api/admin/waiv", { body: { text: await f.text() } });
       waivLessons = r.lessons;
-      toast(`FrostWAIV now answers from ${r.lessons} lessons.`);
+      toast(`Amber now answers from ${r.lessons} lessons.`);
       adminModal();
     } catch (e: any) { toast(e.message, true); }
   };
-  modal(h("h2", {}, "Admin"), h("div", { className: "row" }, invite, lessons, lessonFile, code),
+  // Teach Amber the QoreChain: the chain's numbers, recent blocks and how a block's Frostnote sounds.
+  const chainBtn = h("button", {}, "Teach Amber the chain");
+  chainBtn.onclick = async () => {
+    chainBtn.disabled = true;
+    try {
+      const r = await api<{ lessons: number; chain: number }>("/api/admin/waiv/chain", { body: {} });
+      waivLessons = r.lessons;
+      toast(`Amber learned ${r.chain} chain lessons. It now answers from ${r.lessons}.`);
+      adminModal();
+    } catch (e: any) { toast(e.message, true); chainBtn.disabled = false; }
+  };
+  modal(h("h2", {}, "Admin"), h("div", { className: "row" }, invite, lessons, lessonFile, chainBtn, code),
     h("h3", {}, "People"), h("table", {}, ...rows),
     h("h3", {}, "Recent activity"), h("table", {}, ...events.slice(0, 30).map((e) => h("tr", {}, h("td", { className: "small" }, new Date(e.created).toLocaleString()), h("td", {}, e.action), h("td", { className: "mono small" }, e.target ?? "")))));
 }
@@ -1558,7 +1591,7 @@ async function adminModal() {
 let appMode: "chat" | "portal" | "admin" = "chat";
 function pickMode(): typeof appMode {
   const p = location.pathname;
-  if (p === "/admin") return "admin";
+  if (p === "/admin" || p === ADMIN_PATH) return "admin";
   if (p === "/portal" || (p === "/" && isPortalHost(location.host))) return "portal";
   return "chat";
 }
@@ -1605,7 +1638,7 @@ function portalView() {
       h("a", { className: "badge", href: chatHref() }, `Open ${APP} chat →`),
       btn("Team rooms", roomsModal),
       m.owner ? btn("People and invites", adminModal) : null,
-      m.owner ? h("a", { className: "badge", href: "/admin" }, "Update code →") : null,
+      m.owner ? h("a", { className: "badge", href: ADMIN_PATH }, "Update code →") : null,
       btn("Sign out", signOut, "quiet"),
     ),
   ));
@@ -1616,6 +1649,9 @@ function portalView() {
 // Writes need a fresh sound-key unlock, good for 15 minutes.
 interface SrcFile { path: string; size: number; sha: string; editable: boolean }
 interface Staged { path: string; content?: string; delete?: boolean; baseSha: string | null }
+// Which of the owner's repos the panel works on. Empty means LibreTY's own repo.
+let srcRepo = localStorage.getItem("fz_src_repo") ?? "";
+const srcUrl = (p: string) => srcRepo ? `${p}${p.includes("?") ? "&" : "?"}repo=${encodeURIComponent(srcRepo)}` : p;
 const src = { files: [] as SrcFile[], staged: new Map<string, Staged>(), open: null as null | { path: string; sha: string | null; content: string }, filter: "" };
 
 async function unlockAdmin(): Promise<boolean> {
@@ -1665,13 +1701,27 @@ function runBadge(r: any) {
 async function sourceView() {
   appMode = "admin";
   chrome(false);
-  if (location.pathname !== "/admin") history.replaceState(null, "", "/admin");
+  if (location.pathname !== ADMIN_PATH) history.replaceState(null, "", ADMIN_PATH);
   const view = $("view");
   view.replaceChildren(h("section", { className: "src" }, h("p", { className: "muted" }, "Loading your code from GitHub…")));
   let st: any;
-  try { st = await api("/api/admin/source/status"); } catch (e: any) { view.replaceChildren(h("section", { className: "src" }, h("p", { className: "bad" }, e.message))); return; }
+  try { st = await api(srcUrl("/api/admin/source/status")); }
+  catch (e: any) {
+    if (srcRepo) { srcRepo = ""; localStorage.removeItem("fz_src_repo"); toast(e.message, true); return sourceView(); }
+    view.replaceChildren(h("section", { className: "src" }, h("p", { className: "bad" }, e.message))); return;
+  }
+  // The owner's other repos that the token can push to, like frost-qore.
+  const picker = h("select", { className: "src-repo", title: "Which repo to work on" }, h("option", { value: "" }, st.repo ?? "LibreTY"));
+  if (st.configured) api<{ repos: { repo: string; primary: boolean }[] }>("/api/admin/source/repos").then((r) => {
+    picker.replaceChildren(...r.repos.map((x) => h("option", { value: x.primary ? "" : x.repo, selected: (x.primary ? "" : x.repo) === srcRepo }, x.repo.split("/")[1])));
+  }).catch(() => {});
+  picker.onchange = () => {
+    if (src.staged.size && !confirm("Switching repos drops the edits you haven't proposed yet.")) { picker.value = srcRepo; return; }
+    srcRepo = picker.value; srcRepo ? localStorage.setItem("fz_src_repo", srcRepo) : localStorage.removeItem("fz_src_repo");
+    src.files = []; src.staged.clear(); src.open = null; sourceView();
+  };
   const top = h("div", { className: "row src-top" },
-    h("h1", {}, "Update Finux's code"), h("span", { className: "spacer" }),
+    h("h1", {}, "Update Finux's code"), picker, h("span", { className: "spacer" }),
     st.unlockedUntil ? h("span", { className: "src-state success" }, `unlocked until ${new Date(st.unlockedUntil).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`) : h("span", { className: "src-state none" }, "locked"),
     (() => { const b = h("button", { type: "button", className: "quiet" }, st.unlockedUntil ? "Lock" : "Unlock"); b.onclick = async () => { if (st.unlockedUntil) await api("/api/admin/source/lock", { body: {} }); else await unlockAdmin(); sourceView(); }; return b; })(),
     h("a", { className: "badge", href: isPortalHost(location.host) ? "/" : "/portal" }, "Account"),
@@ -1681,7 +1731,7 @@ async function sourceView() {
     view.replaceChildren(h("section", { className: "src" }, top, h("div", { className: "card" },
       h("h3", {}, "Connect GitHub first"),
       h("p", {}, `The panel needs a GitHub token for ${st.repo}. Add it in Cloudflare as a secret named GITHUB_TOKEN on the frozengpt Worker.`),
-      h("p", { className: "small muted" }, "Make it a fine-grained token for that one repository, with Contents and Pull requests set to read and write, and Checks set to read."))));
+      h("p", { className: "small muted" }, "Make it a fine-grained token for that repository, with Contents and Pull requests set to read and write, and Checks set to read. Add your other repos to the same token to change them here too."))));
     return;
   }
   const live = h("div", { className: "card" },
@@ -1690,14 +1740,14 @@ async function sourceView() {
     st.runs.length ? h("table", {}, ...st.runs.map((r: any) => h("tr", {},
       h("td", {}, h("a", { href: r.url, target: "_blank", rel: "noopener" }, r.name)), h("td", {}, runBadge(r)),
       h("td", { className: "small muted" }, `${r.sha.slice(0, 7)} · ${new Date(r.created).toLocaleString()}`)))) : h("p", { className: "small muted" }, "No deploy runs yet."),
-    h("p", { className: "small muted" }, `Every merge into ${st.branch} runs FAM, which tests, builds and deploys the site.`));
+    h("p", { className: "small muted" }, st.primary === false ? `Merges go into ${st.repo}'s ${st.branch} branch.` : `Every merge into ${st.branch} runs FAM, which tests, builds and deploys the site.`));
 
   const pulls = h("div", { className: "card" }, h("h3", {}, "Proposed changes"),
     st.pulls.length ? h("table", {}, ...st.pulls.map((p: any) => {
-      const mergeBtn = h("button", { type: "button", className: "primary tiny", disabled: p.checks !== "success" || p.draft || p.fromFork }, "Merge");
-      mergeBtn.onclick = () => confirmMerge(p);
+      const mergeBtn = h("button", { type: "button", className: "primary tiny", disabled: !(p.checks === "success" || (!st.primary && p.checks === "none")) || p.draft || p.fromFork }, "Merge");
+      mergeBtn.onclick = () => confirmMerge(p, st);
       const closeBtn = h("button", { type: "button", className: "quiet tiny", disabled: p.fromFork }, "Close");
-      closeBtn.onclick = async () => { closeBtn.disabled = true; try { await adminWrite("/api/admin/source/close", { number: p.number }); toast(`Closed #${p.number}.`); sourceView(); } catch (e: any) { toast(e.message, true); closeBtn.disabled = false; } };
+      closeBtn.onclick = async () => { closeBtn.disabled = true; try { await adminWrite(srcUrl("/api/admin/source/close"), { number: p.number }); toast(`Closed #${p.number}.`); sourceView(); } catch (e: any) { toast(e.message, true); closeBtn.disabled = false; } };
       return h("tr", {}, h("td", {}, h("a", { href: p.url, target: "_blank", rel: "noopener" }, `#${p.number} ${p.title}`), p.draft ? h("span", { className: "small muted" }, " · draft") : null),
         h("td", {}, checksBadge(p.checks)), h("td", { className: "row" }, mergeBtn, closeBtn));
     })) : h("p", { className: "small muted" }, "Nothing waiting."));
@@ -1706,20 +1756,20 @@ async function sourceView() {
   if (!src.files.length) loadTree();
 }
 
-function confirmMerge(p: any) {
+function confirmMerge(p: any, st: any = {}) {
   const go = h("button", { className: "primary" }, `Merge #${p.number}`);
   go.onclick = async () => {
     go.disabled = true;
-    try { await adminWrite("/api/admin/source/merge", { number: p.number, headSha: p.headSha }); closeModal(); toast(`Merged #${p.number}. FAM is deploying it now.`); src.files = []; sourceView(); }
+    try { await adminWrite(srcUrl("/api/admin/source/merge"), { number: p.number, headSha: p.headSha }); closeModal(); toast(st.primary === false ? `Merged #${p.number} into ${st.repo}.` : `Merged #${p.number}. FAM is deploying it now.`); src.files = []; sourceView(); }
     catch (e: any) { toast(e.message, true); go.disabled = false; }
   };
   modal(h("h2", {}, `Put #${p.number} live?`), h("p", {}, p.title),
-    h("p", {}, "Merging puts this change on frozengpt.finux.tech in a few minutes, for everyone. You can undo it later by proposing a change that reverts it."),
+    h("p", {}, st.primary === false ? `Merging puts this change into ${st.repo}'s ${st.branch} branch. You can undo it later by proposing a change that reverts it.` : "Merging puts this change on frozengpt.finux.tech in a few minutes, for everyone. You can undo it later by proposing a change that reverts it."),
     h("div", { className: "row portal-actions" }, go));
 }
 
 async function loadTree() {
-  try { src.files = (await api<{ files: SrcFile[] }>("/api/admin/source/tree")).files; renderFileList(); }
+  try { src.files = (await api<{ files: SrcFile[] }>(srcUrl("/api/admin/source/tree"))).files; renderFileList(); }
   catch (e: any) { toast(e.message, true); }
 }
 function renderFileList() {
@@ -1737,7 +1787,7 @@ async function openSource(path: string) {
   const staged = src.staged.get(path);
   try {
     if (staged && !staged.delete) src.open = { path, sha: staged.baseSha, content: staged.content ?? "" };
-    else { const f = await api<{ path: string; sha: string; content: string }>(`/api/admin/source/file?path=${encodeURIComponent(path)}`); src.open = { path: f.path, sha: f.sha, content: f.content }; }
+    else { const f = await api<{ path: string; sha: string; content: string }>(srcUrl(`/api/admin/source/file?path=${encodeURIComponent(path)}`)); src.open = { path: f.path, sha: f.sha, content: f.content }; }
     renderEditor(); renderFileList();
   } catch (e: any) { toast(e.message, true); }
 }
@@ -1793,7 +1843,7 @@ function renderStaged() {
     if (!title.value.trim()) return toast("Say what the change does.", true);
     send.disabled = true;
     try {
-      const r = await adminWrite<{ number: number; url: string }>("/api/admin/source/propose", { title: title.value.trim(), changes: [...src.staged.values()] });
+      const r = await adminWrite<{ number: number; url: string }>(srcUrl("/api/admin/source/propose"), { title: title.value.trim(), changes: [...src.staged.values()] });
       src.staged.clear(); src.open = null; src.files = [];
       toast(`Opened #${r.number}. FAM is testing it; merge it here once checks pass.`);
       sourceView();
@@ -1936,7 +1986,7 @@ $("btn-install").onclick = async () => {
 };
 if ("serviceWorker" in navigator) addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
 
-const waivEntry=waivButton("FrostWAIV",openWAIV,"waiv-switch waiv-top");
+const waivEntry=waivButton("Amber",openWAIV,"waiv-switch waiv-top");
 waivEntry.title="Teach and chat locally without an AI key";
 $("btn-new").before(waivEntry);
 $("btn-menu").onclick = openDrawer;

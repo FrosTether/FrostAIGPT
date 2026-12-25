@@ -54,9 +54,94 @@ export function cookiePrompt(o: { name: string; now: number; zone: string; items
     "[[todo|what to do]]",
     "[[note|what to remember]]",
     "[[done|item number]] when they say a saved item is finished.",
+    "You can also hand things to their phone and Google Assistant. When, and only when, they ask for one of these, add one line at the very end, exactly in one of these forms, and they tap to confirm it:",
+    "[[phone|alarm|HH:MM|label]] (24-hour time, their local time)",
+    "[[phone|timer|seconds|label]]",
+    "[[phone|call|phone number]] (digits only, with + and country code if they gave one)",
+    "[[phone|text|phone number|message]]",
+    "[[phone|navigate|place or address]]",
+    "[[phone|google|what to ask Google Assistant]] for anything that needs their phone or Google, like their contacts, smart home or music.",
+    "Use a number only if they said it; if they name a person without a number, use [[phone|google|call <name>]] instead.",
     "Use their time zone's offset for reminder times. If they don't give a time for a reminder, ask for one instead of guessing. Never add these lines for anything they didn't ask you to save. Also say in your normal words what you saved.",
     "For a morning summary or 'my day', name what's due today and overdue first, then a sensible focus for the day, in a few lines.",
   ].join("\n");
+}
+
+export type Handoff =
+  | { kind: "alarm"; hour: number; minute: number; label: string }
+  | { kind: "timer"; seconds: number; label: string }
+  | { kind: "call"; number: string }
+  | { kind: "text"; number: string; message: string }
+  | { kind: "navigate"; place: string }
+  | { kind: "google"; query: string };
+
+const PHONE_RE = /\[\[phone\|(alarm|timer|call|text|navigate|google)\|([^\]\n]{1,600})\]\]/g;
+const short = (v: string, n: number) => cleanBody(v).slice(0, n);
+const phoneNumber = (v: string) => { const n = v.replace(/[\s().-]/g, ""); return /^\+?\d{3,15}$/.test(n) ? n : ""; };
+/** Reads the phone hand-off lines out of an answer. At most 3; bad ones are skipped. Nothing runs until they tap. */
+export function parseHandoffs(text: string): Handoff[] {
+  const out: Handoff[] = [];
+  for (const m of text.matchAll(PHONE_RE)) {
+    if (out.length >= 3) break;
+    const [, kind, rest] = m;
+    const parts = rest.split("|");
+    if (kind === "alarm") {
+      const t = parts[0].trim().match(/^(\d{1,2}):(\d{2})$/);
+      if (!t || +t[1] > 23 || +t[2] > 59) continue;
+      out.push({ kind, hour: +t[1], minute: +t[2], label: short(parts.slice(1).join("|"), 80) });
+    } else if (kind === "timer") {
+      const sec = Math.round(Number(parts[0].trim()));
+      if (!Number.isFinite(sec) || sec < 1 || sec > 86_400) continue;
+      out.push({ kind, seconds: sec, label: short(parts.slice(1).join("|"), 80) });
+    } else if (kind === "call") {
+      const number = phoneNumber(parts[0]);
+      if (number) out.push({ kind, number });
+    } else if (kind === "text") {
+      const number = phoneNumber(parts[0]);
+      const message = short(parts.slice(1).join("|"), 500);
+      if (number) out.push({ kind, number, message });
+    } else if (kind === "navigate") {
+      const place = short(rest, 200);
+      if (place) out.push({ kind, place });
+    } else {
+      const query = short(rest, 300);
+      if (query) out.push({ kind: "google", query });
+    }
+  }
+  return out;
+}
+
+/** What the button says. */
+export function handoffLabel(h: Handoff): string {
+  const hhmm = (hr: number, mi: number) => `${((hr + 11) % 12) + 1}:${String(mi).padStart(2, "0")} ${hr < 12 ? "AM" : "PM"}`;
+  const dur = (s: number) => s >= 3600 ? `${Math.floor(s / 3600)} hr ${Math.round((s % 3600) / 60)} min` : s >= 60 ? `${Math.round(s / 60)} min` : `${s} sec`;
+  switch (h.kind) {
+    case "alarm": return `Set an alarm for ${hhmm(h.hour, h.minute)}${h.label ? ` (${h.label})` : ""}`;
+    case "timer": return `Start a ${dur(h.seconds)} timer${h.label ? ` (${h.label})` : ""}`;
+    case "call": return `Call ${h.number}`;
+    case "text": return `Text ${h.number}`;
+    case "navigate": return `Directions to ${h.place}`;
+    case "google": return `Ask Google: ${h.query}`;
+  }
+}
+
+/**
+ * The link that does it. In Cookie's Android app, alarms, timers and Google questions go through
+ * the app's own hand-off screen (cookie-handoff://), which starts Android's alarm, timer or Google
+ * Assistant. On the web, calls, texts and directions still work; alarms, timers and Google need the app.
+ */
+export function handoffLink(h: Handoff, inApp: boolean): string | null {
+  const enc = encodeURIComponent;
+  const app = (path: string, q: Record<string, string>) =>
+    `intent://${path}?${new URLSearchParams(q).toString()}#Intent;scheme=cookie-handoff;package=tech.finux.cookie;end`;
+  switch (h.kind) {
+    case "alarm": return inApp ? app("alarm", { h: String(h.hour), m: String(h.minute), label: h.label }) : null;
+    case "timer": return inApp ? app("timer", { s: String(h.seconds), label: h.label }) : null;
+    case "google": return inApp ? app("google", { q: h.query }) : `https://www.google.com/search?q=${enc(h.query)}`;
+    case "call": return `tel:${h.number}`;
+    case "text": return `sms:${h.number}${h.message ? `?body=${enc(h.message)}` : ""}`;
+    case "navigate": return `https://www.google.com/maps/dir/?api=1&destination=${enc(h.place)}`;
+  }
 }
 
 export type CookieAction =
@@ -90,7 +175,7 @@ export function parseActions(text: string): CookieAction[] {
 }
 /** The answer as the person should see or hear it, without the save lines. */
 export function stripActions(text: string): string {
-  return text.replace(ACTION_RE, "").replace(/\n{3,}/g, "\n\n").trim();
+  return text.replace(ACTION_RE, "").replace(PHONE_RE, "").replace(/\n{3,}/g, "\n\n").trim();
 }
 
 /** Cookie's install manifest: its own app on the phone, separate from LibreTY. */

@@ -1,7 +1,7 @@
 import { govern } from "../lib/governor.ts";
 import { GEMINI_REVIEWER, teamReviewers } from "../lib/review.ts";
 export { ADMIN_PROVIDERS } from "../lib/review.ts";
-import { fit as waivFit, parse as waivParse } from "./client/waiv-fit.mjs";
+import { fit as waivFit, parse as waivParse, validate as waivValidate, MAX as WAIV_MAX_LESSONS } from "./client/waiv-fit.mjs";
 // Finux request handling.
 // Sign-in is by fOTR sound key: the browser signs a one-time server challenge
 // with the key unlocked from the user's WAV + passphrase. The server keeps
@@ -21,8 +21,8 @@ import { handleBilling, enabledProcessors, stripePlans, type PayEnv } from "../l
 import { cleanKey, detectProvider, explainKeyCheck, KEY_GUIDE } from "../lib/keyhelp.ts";
 import { verify, challengeMessage, userIdFromSpki, unb64, b64 } from "../lib/fotr.ts";
 import { APP_PATHS, isFrostItHost, frostItManifest } from "../lib/portal.ts";
-import { isCookieHost, COOKIE_PATHS, COOKIE_KINDS, COOKIE_ORDER, MAX_ITEMS, cleanBody, cleanDue, cleanZone, cookiePrompt, cookieManifest, parseActions, type CookieItem, type CookieKind } from "../lib/cookie.ts";
-import { GitHub, SourceError, sourceConfig, checkChanges, status as sourceStatus, tree as sourceTree, readFile as sourceFile, propose, merge, closePull, unlockToken, checkUnlock, UNLOCK_MS } from "../lib/source.ts";
+import { isCookieHost, COOKIE_PATHS, COOKIE_KINDS, COOKIE_ORDER, MAX_ITEMS, cleanBody, cleanDue, cleanZone, cookiePrompt, cookieManifest, parseActions, parseHandoffs, type CookieItem, type CookieKind } from "../lib/cookie.ts";
+import { GitHub, SourceError, sourceConfig, checkChanges, status as sourceStatus, tree as sourceTree, readFile as sourceFile, propose, merge, closePull, listRepos, pickRepo, unlockToken, checkUnlock, UNLOCK_MS } from "../lib/source.ts";
 
 export interface Env extends PayEnv {
   DB: D1Like;
@@ -109,7 +109,22 @@ async function body<T>(req: Request, max = 200_000): Promise<Partial<T>> {
     return {};
   }
 }
+const QOINWEAVER_TYPES: Record<string, string> = {
+  "/qoinweaver": "text/html; charset=utf-8", "/qoinweaver.css": "text/css; charset=utf-8",
+  "/qoinweaver.js": "text/javascript; charset=utf-8", "/qoinweaver/core.mjs": "text/javascript; charset=utf-8",
+  "/qoinweaver/worker.mjs": "text/javascript; charset=utf-8",
+};
 const APP_CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src https://wav.finux.tech/; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+// The app's script and styles change only on a deploy, so phones keep their copy and ask with
+// an ETag; an unchanged file costs a tiny 304 instead of downloading it again.
+const assetTags = new Map<string, string>();
+async function cachedAsset(req: Request, body: string, type: string): Promise<Response> {
+  let tag = assetTags.get(body);
+  if (!tag) { tag = `"${(await sha256Hex(body)).slice(0, 32)}"`; assetTags.set(body, tag); }
+  const headers = { "content-type": type, "cache-control": "no-cache", etag: tag, ...SECURITY_HEADERS };
+  if (req.headers.get("if-none-match") === tag) return new Response(null, { status: 304, headers });
+  return new Response(body, { headers });
+}
 const str = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
 function cookie(req: Request, name: string): string | null {
   for (const part of (req.headers.get("cookie") ?? "").split(";")) {
@@ -214,6 +229,19 @@ async function roomPosts(db: D1Like, userId: string, room: string, plan: Plan, n
   return r.results.reverse();
 }
 
+/** Each chat keeps only its newest messages, like a long chat clearing old context (Jacob, Dec 23: 50).
+ * Older messages, and files whose question is gone, are deleted for good. */
+export const KEEP_POSTS = 50;
+async function trimRoom(db: D1Like, userId: string, room: string) {
+  const team = isTeam(room);
+  const who = team ? "" : "owner=? AND ";
+  const args = team ? [room] : [userId, room];
+  await db.prepare(`DELETE FROM posts WHERE ${who}room=? AND id < (SELECT id FROM posts WHERE ${who}room=? ORDER BY id DESC LIMIT 1 OFFSET ${KEEP_POSTS - 1})`)
+    .bind(...args, ...args).run();
+  await db.prepare(`DELETE FROM attachments WHERE ${who}room=? AND request_id NOT IN (SELECT request_id FROM posts WHERE ${who}room=? AND request_id IS NOT NULL)`)
+    .bind(...args, ...args).run();
+}
+
 // ---------- the ask pipeline ----------
 const MAX_MODELS_PER_AI = 3;
 /** When an AI answers with more than one of its models, each answer is named by its model and
@@ -226,8 +254,8 @@ function modelSlot(picks: ProviderPick[], i: number, requestId: string): { label
   return { label: `${ADAPTERS[p.id].label} · ${p.model}`.slice(0, 80), ...(n ? { ledgerId: `${requestId}:m${n + 1}` } : {}) };
 }
 interface ProviderPick { id: ProviderId; model: string }
-/** FrostWAIV is Jacob's own model: it answers from the owner's lesson pack, free and keyless. */
-const WAIV = { id: "frostwaiv", label: "FrostWAIV" } as const;
+/** Amber is Jacob's own model: it answers from the owner's lesson pack, free and keyless. */
+const WAIV = { id: "frostwaiv", label: "Amber" } as const;
 const WAIV_MAX_TEXT = 900_000;
 let waivCache: { hash: string; count: number; model: ReturnType<typeof waivFit> } | null = null;
 async function waivModel(db: D1Like) {
@@ -236,10 +264,10 @@ async function waivModel(db: D1Like) {
   if (waivCache?.hash !== row.hash) waivCache = { hash: row.hash, count: row.count, model: waivFit(JSON.parse(row.lessons)) };
   return waivCache;
 }
-/** FrostWAIV's answer, saved like any other. No lesson means no answer, unless the team asked to see it. */
+/** Amber's answer, saved like any other. No lesson means no answer, unless the team asked to see it. */
 async function runWaiv(db: D1Like, user: User, room: string, requestId: string, prompt: string, showMiss: boolean, now: number) {
   const m = await waivModel(db);
-  if (!m) return showMiss ? { provider: WAIV.id, model: "no-lessons", ok: false as const, code: "no_lessons", message: "FrostWAIV has no lessons yet. The site owner can add a lesson pack in Admin." } : null;
+  if (!m) return showMiss ? { provider: WAIV.id, model: "no-lessons", ok: false as const, code: "no_lessons", message: "Amber has no lessons yet. The site owner can add a lesson pack in Admin." } : null;
   const hit = m.model.predict(prompt);
   if (!hit && !showMiss) return null;
   const text = hit ? hit.row.a : "I don't have a lesson for that yet.";
@@ -482,7 +510,7 @@ async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: D
   const plan = await loadPlan(db, env, user.id, now);
   const already = await db.prepare(`SELECT 1 AS x FROM usage_ledger WHERE user_id=? AND request_id=? LIMIT 1`).bind(user.id, requestId).first();
   const recent = await asksLastHour(db, user.id, now);
-  // FrostWAIV joins any mode but the chains, free, and doesn't count toward the model limit.
+  // Amber joins any mode but the chains, free, and doesn't count toward the model limit.
   const waiv = b.waiv === true && !chain;
   const gate = waiv && !picks.length
     ? (already || recent < plan.asksPerHour ? { ok: true as const } : { ok: false as const, code: "limit_reached", message: "Hourly question limit reached. Try again later." })
@@ -500,6 +528,7 @@ async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: D
   await db.prepare(
     `INSERT OR IGNORE INTO posts (owner, repo, room, author, body, sent, request_id, kind) VALUES (?, NULL, ?, ?, ?, ?, ?, 'question')`,
   ).bind(user.id, room, user.name, prompt, now, requestId).run();
+  await trimRoom(db, user.id, room);
 
   const posts = await roomPosts(db, user.id, room, plan, now, HISTORY_POSTS);
   const names = await nameMap(db, posts.map((p) => p.owner));
@@ -871,6 +900,11 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
       "content-type": path === "/amber" ? "text/html; charset=utf-8" : "text/javascript; charset=utf-8",
       "content-security-policy": "default-src 'none'; style-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'" } });
   }
+  // QoinWeaver: FrostQoin's block-sound weaver, a page of its own. Runs only in the browser.
+  if (req.method === "GET" && QOINWEAVER_TYPES[path] && assets.local?.[path]) {
+    return new Response(assets.local[path], { headers: { ...SECURITY_HEADERS, "cache-control": "no-cache", "content-type": QOINWEAVER_TYPES[path],
+      "content-security-policy": "default-src 'none'; style-src 'self'; script-src 'self'; worker-src 'self'; media-src 'self' blob:; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'" } });
+  }
   // Cookie, the personal assistant: /cookie everywhere, and / on Cookie's own address.
   const cookiePage = assets.cookie && req.method === "GET" && (COOKIE_PATHS.includes(path) || (isCookieHost(url.hostname) && path === "/"));
   if (cookiePage) return new Response(assets.cookie!.html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": APP_CSP, ...SECURITY_HEADERS } });
@@ -888,8 +922,8 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
       },
     });
   }
-  if (req.method === "GET" && path === "/app.js") return new Response(assets.js, { headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-cache", ...SECURITY_HEADERS } });
-  if (req.method === "GET" && path === "/app.css") return new Response(assets.css, { headers: { "content-type": "text/css; charset=utf-8", "cache-control": "no-cache", ...SECURITY_HEADERS } });
+  if (req.method === "GET" && path === "/app.js") return cachedAsset(req, assets.js, "text/javascript; charset=utf-8");
+  if (req.method === "GET" && path === "/app.css") return cachedAsset(req, assets.css, "text/css; charset=utf-8");
   if (req.method === "GET" && path === "/health") return json(200, { ok: true });
   // Shareable upgrade link: opens the app and, once signed in, the Pro plan.
   if (req.method === "GET" && path === "/light") return new Response(null, { status: 302, headers: { location: "/?upgrade=light", ...SECURITY_HEADERS } });
@@ -1143,6 +1177,7 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
       if (!text) return err(400, "Paste some text first.");
       const source = (str(b.source, 40).replace(/[<>]/g, "") || "Pasted") + " (pasted)";
       await db.prepare(`INSERT INTO posts (owner, repo, room, author, body, sent, kind) VALUES (?, NULL, ?, ?, ?, ?, 'paste')`).bind(user.id, room, source, text, now).run();
+      await trimRoom(db, user.id, room);
       return json(200, { ok: true });
     }
 
@@ -1322,7 +1357,7 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
     // ----- invites -----
     if (req.method === "POST" && path === "/api/invites") {
       const b = await body<{ roomId: string; role: string; days: number; email: string; uses: number; label: string }>(req);
-      // Who it's for, like "Amber" or "Track's End crew", so the invite list says whose link is whose.
+      // Who it's for, like "Mia" or "Track's End crew", so the invite list says whose link is whose.
       const label = typeof b.label === "string" ? b.label.replace(/[\u0000-\u001f<>]/g, "").replace(/\s+/g, " ").trim().slice(0, 40) : "";
       const roomId = b.roomId ? str(b.roomId, 16) : null;
       if (roomId) {
@@ -1385,7 +1420,7 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
         return json(200, { ok: true });
       }
       if (req.method === "POST" && path === "/api/admin/waiv") {
-        // The owner's FrostWAIV lesson pack: frostwaiv/1 JSON, a list, or JSONL. It replaces the last one.
+        // The owner's Amber lesson pack: frostwaiv/1 JSON, a list, or JSONL. It replaces the last one.
         const { text } = await body<{ text: string }>(req, WAIV_MAX_TEXT + 1000);
         if (typeof text !== "string" || !text.trim() || text.length > WAIV_MAX_TEXT) return err(400, "Choose a lesson file up to 900 KB.");
         let lessons;
@@ -1397,6 +1432,23 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
           .bind(stored, lessons.length, hash, now, user.id).run();
         await audit(db, user.id, "waiv.lessons", null, `${lessons.length} lessons ${hash.slice(0, 16)}`, now);
         return json(200, { ok: true, lessons: lessons.length });
+      }
+      if (req.method === "POST" && path === "/api/admin/waiv/chain") {
+        // Teach Amber the chain: replaces the last chain lessons, keeps every lesson the owner wrote.
+        chainCache = null;
+        const fresh = chainLessons(await chainView(env, deps, now));
+        if (!fresh.length) return err(502, "The QoreChain explorer isn't answering right now, so Amber learned nothing new.");
+        const row = await db.prepare(`SELECT lessons FROM waiv_pack WHERE id=1`).bind().first<{ lessons: string }>();
+        const own = (row ? JSON.parse(row.lessons) as { q: string; a: string }[] : []).filter((l) => !l.q.startsWith(CHAIN_LESSON_PREFIX));
+        let lessons;
+        try { lessons = waivValidate([...own, ...fresh].slice(0, WAIV_MAX_LESSONS)); } catch (e: any) { return err(400, String(e?.message ?? "Those lessons don't fit together.")); }
+        const stored = JSON.stringify(lessons);
+        const hash = await sha256Hex(stored);
+        await db.prepare(`INSERT INTO waiv_pack (id, lessons, count, hash, updated, updated_by) VALUES (1, ?, ?, ?, ?, ?)
+          ON CONFLICT(id) DO UPDATE SET lessons=excluded.lessons, count=excluded.count, hash=excluded.hash, updated=excluded.updated, updated_by=excluded.updated_by`)
+          .bind(stored, lessons.length, hash, now, user.id).run();
+        await audit(db, user.id, "waiv.chain", null, `${fresh.length} chain lessons ${hash.slice(0, 16)}`, now);
+        return json(200, { ok: true, lessons: lessons.length, chain: lessons.length - own.length });
       }
       if (req.method === "GET" && path === "/api/admin/audit") {
         const r = await db.prepare(`SELECT actor, action, target, detail, created FROM audit_events ORDER BY id DESC LIMIT 100`).bind().all();
@@ -1440,10 +1492,17 @@ async function handleSource(req: Request, env: Env, db: D1Like, url: URL, user: 
   let cfg: ReturnType<typeof sourceConfig>;
   try { cfg = sourceConfig(env); } catch (e) { return err(500, (e as Error).message); }
   if (!cfg.token) return json(200, { configured: false, repo: cfg.repo, branch: cfg.branch, unlockedUntil: unlocked });
-  const gh = new GitHub(cfg.repo, cfg.token, deps.fetchImpl ?? fetch);
   try {
+    // Which repo: the main one unless ?repo= names another that the token can push to.
+    const repos = url.searchParams.get("repo") ? await listRepos(cfg, deps.fetchImpl ?? fetch) : [{ repo: cfg.repo, branch: cfg.branch, primary: true, private: false }];
+    const pick = pickRepo(repos, url.searchParams.get("repo"));
+    cfg = { ...cfg, repo: pick.repo, branch: pick.branch };
+    const gh = new GitHub(cfg.repo, cfg.token!, deps.fetchImpl ?? fetch);
+    if (req.method === "GET" && path === "/api/admin/source/repos") {
+      return json(200, { repos: await listRepos({ ...sourceConfig(env) }, deps.fetchImpl ?? fetch) });
+    }
     if (req.method === "GET" && path === "/api/admin/source/status") {
-      return json(200, { configured: true, unlockedUntil: unlocked, ...(await sourceStatus(gh, cfg.repo, cfg.branch)) });
+      return json(200, { configured: true, unlockedUntil: unlocked, primary: pick.primary, ...(await sourceStatus(gh, cfg.repo, cfg.branch)) });
     }
     if (req.method === "GET" && path === "/api/admin/source/tree") {
       return json(200, await sourceTree(gh, cfg.branch));
@@ -1462,7 +1521,7 @@ async function handleSource(req: Request, env: Env, db: D1Like, url: URL, user: 
         if (!title) return err(400, "Say what the change does.");
         const changes = checkChanges(b.changes);
         const pr = await propose(gh, cfg.branch, changes, title, user.id, now);
-        await audit(db, user.id, "source.propose", `#${pr.number}`, { files: changes.map((c) => c.path), title }, now);
+        await audit(db, user.id, "source.propose", `${cfg.repo}#${pr.number}`, { files: changes.map((c) => c.path), title }, now);
         return json(200, pr);
       }
       if (path === "/api/admin/source/merge") {
@@ -1470,15 +1529,15 @@ async function handleSource(req: Request, env: Env, db: D1Like, url: URL, user: 
         const n = Number(b.number);
         const sha = str(b.headSha, 40);
         if (!Number.isInteger(n) || n < 1 || !/^[0-9a-f]{40}$/.test(sha)) return err(400, "Bad pull request.");
-        const m = await merge(gh, cfg.repo, cfg.branch, n, sha);
-        await audit(db, user.id, "source.merge", `#${n}`, { sha: m.sha }, now);
+        const m = await merge(gh, cfg.repo, cfg.branch, n, sha, !pick.primary);
+        await audit(db, user.id, "source.merge", `${cfg.repo}#${n}`, { sha: m.sha }, now);
         return json(200, m);
       }
       if (path === "/api/admin/source/close") {
         const n = Number((await body<{ number: number }>(req)).number);
         if (!Number.isInteger(n) || n < 1) return err(400, "Bad pull request.");
         const r = await closePull(gh, cfg.repo, n);
-        await audit(db, user.id, "source.close", `#${n}`, null, now);
+        await audit(db, user.id, "source.close", `${cfg.repo}#${n}`, null, now);
         return json(200, r);
       }
     }
@@ -1592,7 +1651,7 @@ async function handleCookie(req: Request, env: Env, db: D1Like, user: User, url:
     if (!prompt || prompt.length > MAX_PROMPT) return err(400, `Write a question up to ${MAX_PROMPT.toLocaleString()} characters.`);
     if (!UUID_RE.test(requestId)) return err(400, "Missing request ID. Refresh the page.");
     const zone = cleanZone(b.zone);
-    // FrostWAIV-style pick: the first AI you have a key for, Gemini first. The same AI answers a retry.
+    // Amber-style pick: the first AI you have a key for, Gemini first. The same AI answers a retry.
     const isOwner = ownerIds(env).has(user.id);
     const want = typeof b.ai === "string" && (COOKIE_ORDER as readonly string[]).includes(b.ai) ? [b.ai as ProviderId] : [...COOKIE_ORDER] as ProviderId[];
     let pick: ProviderPick | null = null;
@@ -1623,7 +1682,9 @@ async function handleCookie(req: Request, env: Env, db: D1Like, user: User, url:
         if (typeof item !== "string") saved.push(item);
       }
     }
-    return json(200, { ...j, saved, finished });
+    // Phone hand-offs (alarm, timer, call, text, directions, Google) are only offered as buttons; nothing runs here.
+    const handoffs = answer ? parseHandoffs(String(answer.text ?? "")) : [];
+    return json(200, { ...j, saved, finished, handoffs });
   }
   return err(404, "Not found.");
 }
@@ -1638,6 +1699,28 @@ function cardPage(u: { name: string; created: number } | null, valid: boolean): 
 <style>body{font:16px/1.5 system-ui,sans-serif;margin:0;background:#111;color:#eee;display:grid;place-items:center;min-height:100vh;text-align:center}main{padding:32px;max-width:420px}
 .band{background:#000;color:#fff;font-weight:900;font-size:40px;letter-spacing:2px;padding:6px 20px;border-radius:12px}.ok{color:#7ef0a4}.bad{color:#ff8a8a}.name{font-size:24px;font-weight:700}small{color:#999}</style>
 </head><body><main><div class="band">PRESS</div>${body}<small>Issued by wav.finux.tech, an independent media outlet. Checked just now.</small></main></body></html>`;
+}
+
+// ---------- Amber lessons from the chain ----------
+/** Lessons Amber learns from the QoreChain: the chain's own numbers, recent blocks, and how a
+ * block's Frostnote sounds. Every question starts with "QoreChain" so a refresh replaces only these. */
+export const CHAIN_LESSON_PREFIX = "QoreChain";
+export function chainLessons(view: any): { q: string; a: string }[] {
+  if (!view?.ok || !Array.isArray(view.blocks)) return [];
+  const day = (t: number) => (t ? new Date(t * (t < 1e12 ? 1000 : 1)).toUTCString().replace(" GMT", " UTC") : "an unknown time");
+  const short = (h: string) => (h ? `${h.slice(0, 16)}…` : "not shown");
+  const out: { q: string; a: string }[] = [
+    { q: "QoreChain height: how many blocks does the QoreChain have?", a: `The QoreChain${view.network ? ` (${view.network})` : ""} was at block ${view.height} when I last learned it${view.verified ? ", and the explorer had verified the chain" : ""}.` },
+    { q: "QoreChain tip: what is the newest QoreChain block?", a: view.blocks[0] ? `Block ${view.blocks[0].height}, id ${short(view.blocks[0].id)}, made ${day(view.blocks[0].time)}.` : "I don't have a newest block yet." },
+    { q: "QoreChain Frostnote: what does a QoreChain block sound like?", a: "Every block has a five-minute Frostnote. It opens and closes with 4 seconds of a 40 Hz FrostSync tone, which links each block to the one before it. In between, a Solfeggio carrier plays with binaural beats of 4 Hz, then 7.83 Hz, then 10.10 or 11.11 Hz, chosen by the block's seed. QoinWeaver at /qoinweaver weaves and plays it." },
+    { q: "QoreChain reward: how much does a QoreChain block pay?", a: "Each block pays 13.37013370 FrostQoin. The cap is 33,000,000.08241991, and a block's reward can be spent after 60 more blocks." },
+  ];
+  if (view.issued) out.push({ q: "QoreChain issued: how many FrostQoin have been issued?", a: `${view.issued} FrostQoin had been issued when I last learned the chain.` });
+  for (const b of view.blocks.slice(0, 30)) {
+    if (!Number.isSafeInteger(b?.height)) continue;
+    out.push({ q: `QoreChain block ${b.height}: what's in block ${b.height}?`, a: `Block ${b.height} has id ${short(b.id)}. It was made ${day(b.time)}${b.payout ? ` and paid ${b.payout} FrostQoin` : ""}${b.miner ? ` to miner ${short(b.miner)}` : ""}.` });
+  }
+  return out;
 }
 
 // ---------- QoreChain view (Frost.it explorer, read-only) ----------
