@@ -1,4 +1,6 @@
 import { govern } from "../lib/governor.ts";
+import { GEMINI_REVIEWER, teamReviewers } from "../lib/review.ts";
+export { ADMIN_PROVIDERS } from "../lib/review.ts";
 import { fit as waivFit, parse as waivParse, validate as waivValidate, MAX as WAIV_MAX_LESSONS } from "./client/waiv-fit.mjs";
 // Finux request handling.
 // Sign-in is by fOTR sound key: the browser signs a one-time server challenge
@@ -47,8 +49,6 @@ export interface Assets { local?: Record<string, string>; html: string; js: stri
 export interface Deps { fetchImpl?: typeof fetch; now?: () => number }
 
 const PROVIDERS: ProviderId[] = ["openai", "anthropic", "xai", "gemini", "meta"];
-/** Default admins (Jacob, Dec 19): they give the final word in admin review. People can pick any of the five. */
-export const ADMIN_PROVIDERS: ProviderId[] = ["anthropic", "openai"];
 const SESSION_DAYS = 30;
 const CHALLENGE_MS = 120_000;
 const MAX_PENDING = 200;
@@ -566,18 +566,13 @@ async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: D
   const results: ProviderOutcome[] = settled.map((s, i) =>
     s.status === "fulfilled" ? s.value : { provider: picks[i].id, model: picks[i].model, ok: false, code: "internal", message: "Something went wrong with this model." });
 
-  // Admin review (Pro/Owner): Claude and GPT are the team's admins. Whichever of them
-  // answered reads everyone's answers and gives the final word. If neither answered,
-  // every model that answered reviews the others, as before.
+  // Only models that answered can review. GPT contributes its answer to the team.
   let reviews: ProviderOutcome[] = [];
   const answered = results.filter((r): r is Extract<ProviderOutcome, { ok: true }> => r.ok);
   if (b.crossReview && answered.length >= 2) {
-    // The person picks the admins (any of the five); Claude and GPT if they didn't say.
-    const picked = Array.isArray(b.admins) ? PROVIDERS.filter((id) => (b.admins as unknown[]).includes(id)) : ADMIN_PROVIDERS;
-    const admins = answered.filter((a) => picked.includes(a.provider));
-    // One review per AI, from its first model that answered.
-    const reviewers = (admins.length ? admins : answered).filter((a, i, all) => all.findIndex((x) => x.provider === a.provider) === i);
-    const reviewPrompt = admins.length
+    const { ids, adminReview } = teamReviewers(answered.map(a => a.provider), b.admins);
+    const reviewers = ids.map(id => answered.find(a => a.provider === id)!);
+    const reviewPrompt = adminReview
       ? "You are an admin of this AI team. Read the team's answers above to the latest question, point out mistakes, risks and anything missing, then give the team's final answer briefly."
       : "Review the other models' answers above to the latest question. Point out mistakes, risks and anything missing, then give your corrected final answer briefly.";
     const reviewHistory: Turn[] = [
@@ -585,9 +580,16 @@ async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: D
       ...answered.map((a) => ({ role: "assistant" as const, text: a.text, author: ADAPTERS[a.provider].label })),
       { role: "user" as const, text: reviewPrompt, author: user.name },
     ];
-    const chars = reviewHistory.reduce((n, t) => n + t.text.length, SYSTEM_PROMPT.length);
-    const rs = await Promise.allSettled(reviewers.map((a) =>
-      runProvider({ db, env, plan, user, room, requestId: `${requestId}:review`, kind: "review", output, pick: { id: a.provider, model: a.model }, history: reviewHistory, promptChars: chars, deps, now, system: sys })));
+    const chars = reviewHistory.reduce((n, t) => n + t.text.length, 0);
+    const rs = await Promise.allSettled(reviewers.map((a) => {
+      const goddess = adminReview && a.provider === "gemini";
+      const system = goddess
+        ? `${sys} Your team review name is ${GEMINI_REVIEWER}. Use a warm, direct feminine voice. Check the evidence and flag uncertainty.`
+        : sys;
+      return runProvider({ db, env, plan, user, room, requestId: `${requestId}:review`, kind: "review", output,
+        pick: { id: a.provider, model: a.model }, history: reviewHistory, promptChars: chars + system.length,
+        deps, now, system, ...(goddess ? { label: GEMINI_REVIEWER } : {}) });
+    }));
     reviews = rs.map((s, i) =>
       s.status === "fulfilled" ? s.value : { provider: reviewers[i].provider, model: reviewers[i].model, ok: false, code: "internal", message: "Review failed." });
   }

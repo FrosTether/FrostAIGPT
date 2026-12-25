@@ -21,7 +21,7 @@ export interface PayEnv {
   /** No-code alternative to the API: a Stripe Payment Link (https://buy.stripe.com/...) for the Pro subscription. */
   STRIPE_PAYMENT_LINK?: string;
   STRIPE_PAYMENT_LINK_ID?: string; // plink_... from Stripe, distinct from the public URL
-  /** Light plan ($4.99) Payment Link and its plink_ id. */
+  /** Light plan ($5.00, see UBI formula in plans.ts) Payment Link and its plink_ id. */
   STRIPE_LIGHT_LINK?: string;
   STRIPE_LIGHT_LINK_ID?: string;
   STRIPE_PRICE_LIGHT?: string;

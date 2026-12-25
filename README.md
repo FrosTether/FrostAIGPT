@@ -16,7 +16,7 @@ Losing the WAV or the passphrase means losing the account. The owner can let the
 
 ## Plans (lib/plans.ts)
 
-| | Free | Pro ($12.99/mo) | Owner |
+| | Free | Pro ($13/mo) | Owner |
 |---|---|---|---|
 | Models per question | 2 | 5 | 5 |
 | Own API keys | ✓ | ✓ | ✓ |
@@ -61,7 +61,7 @@ FrozenGPT is an installable web app: it has a manifest, icons, a service worker 
 | `GITHUB_TOKEN` | secret, optional | owner source panel: fine-grained token for this repo only (Contents and Pull requests read/write, Checks read) |
 | `SOURCE_REPO`, `SOURCE_BRANCH` | vars, optional | default `FrosTether/FrostAIGPT` and `main` |
 
-Send `checkout.session.completed`, `checkout.session.async_payment_succeeded` and `customer.subscription.*` events to `POST /api/billing/webhook/stripe`. Use the same Stripe mode for all settings. The Payment Link flow requires a paid USD 12.99 subscription with the account reference and a signed subscription period. Coupons and free trials are unsupported in this flow. Configure the customer portal before collecting payments. Apply migration 0006 before releasing the Worker.
+Send `checkout.session.completed`, `checkout.session.async_payment_succeeded` and `customer.subscription.*` events to `POST /api/billing/webhook/stripe`. Use the same Stripe mode for all settings. The Payment Link flow requires a paid USD subscription at the plan price in `lib/plans.ts` (UBI formula: Light $5, Pro $13 a month) with the account reference and a signed subscription period. Coupons and free trials are unsupported in this flow. Configure the customer portal before collecting payments. Apply migration 0006 before releasing the Worker.
 
 ## Cookie, the personal assistant
 
@@ -103,6 +103,18 @@ enter that URL, choose OAuth, then Create as a plugin. ChatGPT opens FrozenGPT; 
 Then type @ in a ChatGPT chat and pick FrozenGPT.
 Tools: `ask_frozengpt` (asks your own AIs with your own keys; `ai` = auto, team, claude, gpt, grok, gemini, muse)
 and `recent_frozengpt_answers`. Tokens are HMAC-signed with FINUX_VAULT (1 h access, 30 day refresh). Migration 0006 adds grant tracking. Previously issued app tokens require reconnecting. Rotation and revocation leave browser sessions and sound keys separate.
+
+## Claude plugin
+
+Install Finux in Claude Code in one step:
+
+```
+/plugin install finux --marketplace FrosTether/frostaigpt
+```
+
+On older Claude Code: `/plugin marketplace add FrosTether/FrostAIGPT`, then `/plugin install finux@finux`.
+
+Then run `/mcp`, pick `finux` and sign in with your sound key. The plugin (`plugins/finux`) holds only the public MCP link `https://frozengpt.finux.tech/mcp`, a how-to skill and the `/finux:ask-team` command. In Claude.ai or the Claude app, add the same link under Settings > Connectors > Add custom connector.
 
 ## Run an independent node
 

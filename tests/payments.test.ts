@@ -102,9 +102,9 @@ test("Stripe webhook route rejects bad signatures and applies good ones", async 
 test("BTCPay: USD invoice creation, settled invoice adds 31 days, re-delivery once, unsettled ignored", async () => {
   const { db, raw } = d1();
   const invoices: Record<string, any> = {
-    inv1: { status: "Settled", currency: "USD", amount: "12.99", metadata: { finuxUserId: "alice", finuxPlan: "pro" } },
-    inv2: { status: "Settled", currency: "USD", amount: "12.99", metadata: { finuxUserId: "alice", finuxPlan: "pro" } },
-    inv3: { status: "Processing", currency: "USD", amount: "12.99", metadata: { finuxUserId: "alice", finuxPlan: "pro" } },
+    inv1: { status: "Settled", currency: "USD", amount: "13.00", metadata: { finuxUserId: "alice", finuxPlan: "pro" } },
+    inv2: { status: "Settled", currency: "USD", amount: "13.00", metadata: { finuxUserId: "alice", finuxPlan: "pro" } },
+    inv3: { status: "Processing", currency: "USD", amount: "13.00", metadata: { finuxUserId: "alice", finuxPlan: "pro" } },
     cheap: { status: "Settled", currency: "USD", amount: "0.01", metadata: { finuxUserId: "alice", finuxPlan: "pro" } },
   };
   let created: any;
@@ -115,7 +115,7 @@ test("BTCPay: USD invoice creation, settled invoice adds 31 days, re-delivery on
 
   const c = await handleBilling(new Request("https://x/api/billing/checkout", { method: "POST", body: '{"processor":"btcpay"}' }), ENV, db, "alice", f);
   assert.equal((await c.json()).url, "https://pay.example/i/new");
-  assert.deepEqual([created.amount, created.currency, created.metadata.finuxUserId], ["12.99", "USD", "alice"]);
+  assert.deepEqual([created.amount, created.currency, created.metadata.finuxUserId], ["13.00", "USD", "alice"]);
 
   const hook = async (invoiceId: string, type = "InvoiceSettled") => {
     const body = JSON.stringify({ type, invoiceId, storeId: "store1", deliveryId: `d-${invoiceId}-${Math.random()}`, timestamp: Math.floor(Date.now() / 1000) });
@@ -178,7 +178,7 @@ test("Payment Link: checkout opens the link tagged with the account; payment tur
   // The subscription event can arrive before the checkout one: retain its actual period even if there is no retry.
   const early = { id: "evs0", type: "customer.subscription.created", created: t, data: { object: { id: "sub_L", customer: "cus_L", status: "active", items: { data: [{ current_period_end: t + 30 * 86400 }] } } } };
   assert.equal(await applyEvent(db, LINK_ENV, stripeEvent(early)), "ignored");
-  const done = { id: "evc1", type: "checkout.session.completed", created: t, data: { object: { mode: "subscription", payment_status: "paid", amount_subtotal: 1299, amount_total: 1299, currency: "usd", payment_link: "plink_test", client_reference_id: FK, subscription: "sub_L", customer: "cus_L" } } };
+  const done = { id: "evc1", type: "checkout.session.completed", created: t, data: { object: { mode: "subscription", payment_status: "paid", amount_subtotal: 1300, amount_total: 1300, currency: "usd", payment_link: "plink_test", client_reference_id: FK, subscription: "sub_L", customer: "cus_L" } } };
   const body = JSON.stringify(done);
   const hook = await handleBilling(new Request("https://x/api/billing/webhook/stripe", { method: "POST", body, headers: { "stripe-signature": stripeSig(body) } }), LINK_ENV, db, null);
   assert.equal((await hook.json()).result, "applied");
@@ -206,7 +206,7 @@ test("Payment Link: a bad account id or unpaid checkout grants nothing; Manage o
 const checkout = (extra = {}) => ({
   id: "evt_link", type: "checkout.session.completed", created: 100,
   data: { object: { mode: "subscription", payment_status: "paid", client_reference_id: FK,
-    subscription: "sub_1", customer: "cus_1", amount_subtotal: 1299, amount_total: 1299,
+    subscription: "sub_1", customer: "cus_1", amount_subtotal: 1300, amount_total: 1300,
     currency: "usd", payment_link: LINK_ENV.STRIPE_PAYMENT_LINK_ID, ...extra } },
 });
 async function deliver(db: ReturnType<typeof d1>["db"], evt: unknown, env = LINK_ENV) {
@@ -285,13 +285,13 @@ test("Light plan: its own Payment Link sells Light, a portal switch to the Pro p
   // The Light link at the Pro price is refused
   await deliver(db, checkout({ payment_link: "plink_light" }), env);
   assert.equal(sub(raw, FK), undefined);
-  await deliver(db, { ...checkout({ payment_link: "plink_light", amount_subtotal: 499, amount_total: 499 }), id: "evt_light" }, env);
+  await deliver(db, { ...checkout({ payment_link: "plink_light", amount_subtotal: 500, amount_total: 500 }), id: "evt_light" }, env);
   const t = Math.floor(Date.now() / 1000);
   const s = (id: string, amount: number, at: number) => ({ id, type: "customer.subscription.updated", created: at, data: { object: { id: "sub_1", customer: "cus_1", status: "active", items: { data: [{ price: { unit_amount: amount }, current_period_end: t + 30 * 86400 }] } } } });
-  await deliver(db, s("evl", 499, 101), env);
+  await deliver(db, s("evl", 500, 101), env);
   assert.equal(resolvePlan(FK, env, asSub(sub(raw, FK))).id, "light");
   // Light users can't open a second subscription
   assert.equal((await handleBilling(new Request("https://x/api/billing/checkout", { method: "POST", body: '{"processor":"stripe","plan":"pro"}' }), env, db, FK)).status, 409);
-  await deliver(db, s("evp", 1299, 102), env);
+  await deliver(db, s("evp", 1300, 102), env);
   assert.equal(resolvePlan(FK, env, asSub(sub(raw, FK))).id, "pro");
 });

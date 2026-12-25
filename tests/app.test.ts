@@ -22,6 +22,10 @@ function fakeFetch() {
     calls.push({ url, key, body: init.body ? JSON.parse(init.body) : null });
     if (key === "bad-key-000000") return new Response(JSON.stringify({ error: { message: "invalid key" } }), { status: 401 });
     if (url.endsWith("/models")) return Response.json({ data: [{ id: "m1" }, { id: "m2" }] });
+    if (url.startsWith("https://generativelanguage.googleapis.com/") && url.endsWith(":generateContent")) {
+      return Response.json({ candidates: [{ content: { parts: [{ text: "gemini says hi" }] } }],
+        usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 50 } });
+    }
     if (url.includes("api.openai.com/v1/responses")) {
       if (globalThis.__failOpenAI) return new Response("{}", { status: 400 });
       if (globalThis.__credits429) return new Response(JSON.stringify({ error: { message: "You have no credits remaining." } }), { status: 429 });
@@ -249,12 +253,34 @@ test("a failed model shows its error, keeps the others, and Retry runs it again 
   assert.equal(s.calls.filter((c) => c.url.includes("/messages")).length, 1);
 });
 
-test("owner admin review: Claude and GPT give the final word, other models only answer", async () => {
-  const s = await setup({ META_API_KEY: "owner-meta-key" } as any);
-  const r = await s.ob.req("/api/ask", { body: { room: "private", prompt: "q", requestId: uuid(), crossReview: true, providers: [{ id: "openai", model: "m1" }, { id: "anthropic", model: "m1" }, { id: "meta", model: "m1" }] } });
-  assert.equal(r.json.results.filter((x: any) => x.ok).length, 3);
-  assert.deepEqual(r.json.reviews.map((x: any) => x.provider).sort(), ["anthropic", "openai"]);
-  assert.ok(r.json.reviews.every((x: any) => x.ok));
+test("team review uses Claude and Gemini, including with the old saved admin pair", async () => {
+  for (const admins of [undefined, ["openai", "anthropic"]]) {
+    const s = await setup({ GEMINI_API_KEY: "owner-gemini-key" });
+    const requestId = uuid();
+    const r = await s.ob.req("/api/ask", { body: { room: "private", prompt: "q", requestId, crossReview: true, admins,
+      providers: [{ id: "openai", model: "m1" }, { id: "anthropic", model: "m1" }, { id: "gemini", model: "m1" }] } });
+    assert.equal(r.json.results.filter((x: any) => x.ok).length, 3);
+    assert.deepEqual(r.json.reviews.map((x: any) => x.provider).sort(), ["anthropic", "gemini"]);
+    assert.ok(r.json.reviews.every((x: any) => x.ok));
+    assert.equal(s.calls.filter(c => c.url.includes("api.openai.com")).length, 1);
+    const gemini = s.calls.filter(c => c.url.endsWith(":generateContent"));
+    assert.equal(gemini.length, 2);
+    assert.match(gemini[1].body.systemInstruction.parts[0].text, /Feminine Goddess ♊/);
+    assert.match(JSON.stringify(gemini[1].body.contents), /openai says hi/);
+    for (const c of s.calls.filter(c => c !== gemini[1])) assert.doesNotMatch(JSON.stringify(c.body), /Feminine Goddess/);
+    const posts = (await s.ob.req("/api/posts?room=private")).json.posts;
+    assert.ok(posts.some((p: any) => p.kind === "review" && p.author === "Gemini · Feminine Goddess ♊"));
+    assert.ok(posts.some((p: any) => p.kind === "answer" && p.author === "Gemini"));
+  }
+});
+
+test("GPT is answer-only in fallback review and Gemini is never summoned when unselected", async () => {
+  const s = await setup({ META_API_KEY: "owner-meta-key", GEMINI_API_KEY: "owner-gemini-key" });
+  const r = await s.ob.req("/api/ask", { body: { room: "private", prompt: "q", requestId: uuid(), crossReview: true,
+    admins: ["openai"], providers: [{ id: "openai", model: "m1" }, { id: "meta", model: "m1" }] } });
+  assert.deepEqual(r.json.reviews.map((x: any) => x.provider), ["meta"]);
+  assert.equal(s.calls.filter(c => c.url.includes("api.openai.com")).length, 1);
+  assert.equal(s.calls.filter(c => c.url.endsWith(":generateContent")).length, 0);
 });
 
 test("pass-off chain: models run in order, each sees the earlier steps, the last gives the final answer", async () => {
@@ -295,7 +321,7 @@ test("pass-off chain: a failed step is skipped and the chain carries on", async 
   } finally { globalThis.__failOpenAI = false; }
 });
 
-test("any model can be an admin: the person's pick gives the final word", async () => {
+test("a custom reviewer still gives the final word", async () => {
   const s = await setup({ META_API_KEY: "owner-meta-key" } as any);
   const r = await s.ob.req("/api/ask", { body: { room: "private", prompt: "q", requestId: uuid(), crossReview: true, admins: ["meta", "bogus"],
     providers: [{ id: "openai", model: "m1" }, { id: "anthropic", model: "m1" }, { id: "meta", model: "m1" }] } });
@@ -312,7 +338,7 @@ test("Build mode tells the models to produce complete runnable files; Chat mode 
   assert.ok(!chat.includes("Build mode"));
 });
 
-test("review falls back to every model when no admin answered", async () => {
+test("review falls back to eligible models when no admin answered", async () => {
   const s = await setup({ META_API_KEY: "owner-meta-key", XAI_API_KEY: "owner-xai-key" } as any);
   const r = await s.ob.req("/api/ask", { body: { room: "private", prompt: "q", requestId: uuid(), crossReview: true, providers: [{ id: "meta", model: "m1" }, { id: "xai", model: "m1" }] } });
   assert.deepEqual(r.json.reviews.map((x: any) => x.provider).sort(), ["meta", "xai"]);
