@@ -259,6 +259,10 @@ public class ConversationActivity extends PassphraseRequiredActionBarActivity
     composeText.setTransport(sendButton.getSelectedTransport());
 
     titleView.setTitle(recipients);
+    if (recipients.isSingleRecipient() && !recipients.getPrimaryRecipient().isGroupRecipient()) {
+      titleView.setQuantumResistant(org.smssecure.smssecure.crypto.storage.SilencePqStore
+          .isQuantumResistant(this, recipients.getPrimaryRecipient().getNumber()));
+    }
     setActionBarColor(recipients.getColor());
     setBlockedUserState(recipients);
     calculateCharactersRemaining();

@@ -53,6 +53,15 @@ public class ConversationTitleView extends LinearLayout {
     }
   }
 
+  /** Frosted SMS: marks a chat whose secure session used the post-quantum key exchange. */
+  public void setQuantumResistant(boolean quantumResistant) {
+    if (!quantumResistant) return;
+    CharSequence current = subtitle.getText();
+    String label = getContext().getString(R.string.frosted_quantum_resistant);
+    subtitle.setText(TextUtils.isEmpty(current) ? label : current + " · " + label);
+    subtitle.setVisibility(View.VISIBLE);
+  }
+
   private void setComposeTitle() {
     this.title.setText(R.string.ConversationActivity_compose_message);
     this.subtitle.setText(null);

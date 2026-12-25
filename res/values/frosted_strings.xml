@@ -25,4 +25,5 @@
     <string name="FotrKey_prompt_message">Your identity key can be saved as an fOTR sound file, locked with your passphrase, so you can restore it on a new phone. You can do it any time from the menu: Identity &amp; fOTR sound key.</string>
     <string name="FotrKey_later">Later</string>
     <string name="FotrKey_open_key_screen">Save it now</string>
+    <string name="frosted_quantum_resistant">quantum-resistant</string>
 </resources>

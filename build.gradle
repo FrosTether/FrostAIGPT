@@ -73,6 +73,8 @@ dependencies {
     compile 'org.whispersystems:jobmanager:1.0.2'
     compile 'org.whispersystems:libpastelog:1.1.2'
     compile 'org.whispersystems:signal-protocol-android:2.8.1'
+    // Frosted SMS: ML-KEM-768 for the post-quantum (hybrid) key exchange
+    compile 'org.bouncycastle:bcprov-jdk15to18:1.80'
 
     compile 'com.annimon:stream:1.2.1'
 
@@ -119,8 +121,8 @@ android {
     defaultConfig {
         // Frosted SMS: own app id so it installs beside Silence.
         applicationId "tech.finux.frosted.sms"
-        versionCode 215
-        versionName "0.15.16-frosted3"
+        versionCode 216
+        versionName "0.15.16-frosted4"
 
         minSdkVersion 19
         targetSdkVersion 26

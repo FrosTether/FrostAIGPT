@@ -114,6 +114,9 @@ public class SmsCipher {
       SignalProtocolAddress signalProtocolAddress = new SignalProtocolAddress(message.getSender(), 1);
       KeyExchangeMessage    exchangeMessage       = new KeyExchangeMessage(transportDetails.getDecodedMessage(message.getMessageBody().getBytes()));
       SessionBuilder        sessionBuilder        = new SessionBuilder(signalProtocolStore, signalProtocolAddress);
+      if (signalProtocolStore instanceof org.smssecure.smssecure.crypto.storage.SilenceSignalProtocolStore) {
+        sessionBuilder.setPqStore(((org.smssecure.smssecure.crypto.storage.SilenceSignalProtocolStore) signalProtocolStore).getPqStore());
+      }
 
       KeyExchangeMessage response        = sessionBuilder.process(exchangeMessage);
 

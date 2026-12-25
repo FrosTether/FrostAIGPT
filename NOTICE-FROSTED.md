@@ -20,3 +20,16 @@ and written as an fOTR waveform WAV (48 kHz, 1000 Hz BPSK, 48 samples per bit), 
 Frosted uses (`src/org/smssecure/smssecure/crypto/FotrSoundKey.java`). The screen also shows your
 fOTR ID (FR-XXXX-XXXX, from SHA-256 of your public identity key). Texts keep using the Signal
 Protocol's per-message keys.
+
+## Post-quantum key exchange (Frosted SMS 0.15.16-frosted4)
+
+- The SMS key exchange is hybrid: Curve25519 (as in Silence) plus ML-KEM-768 (FIPS 203),
+  from BouncyCastle `bcprov-jdk15to18` 1.80 (MIT-style Bouncy Castle licence).
+- The initiate carries an ML-KEM public key signed with the identity key; the reply carries the
+  ML-KEM ciphertext. Both go in extra protobuf fields (20, 21, 22) that Silence ignores, so a
+  Frosted SMS user can still start a classic session with a Silence user.
+- `FrostedRatchetingSession` is libsignal-protocol-java 2.8.1's symmetric session setup (GPL-3.0)
+  with the ML-KEM secret appended to the Curve25519 secrets, as Signal's PQXDH does.
+- `tools/pqtest/PqTest.java` is a desktop test of all four cases (Frosted↔Frosted hybrid,
+  Frosted↔Silence classic both ways, Silence↔Silence) and a forged-key rejection.
+- Key exchange texts grow from about 2 SMS parts to about 13 (start) and 12 (reply).

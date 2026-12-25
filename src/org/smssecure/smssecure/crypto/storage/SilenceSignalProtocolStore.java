@@ -25,6 +25,7 @@ public class SilenceSignalProtocolStore implements SignalProtocolStore {
   private final IdentityKeyStore  identityKeyStore;
   private final SessionStore      sessionStore;
   private final int               subscriptionId;
+  private final SilencePqStore    pqStore;
 
   public SilenceSignalProtocolStore(Context context, MasterSecret masterSecret, int subscriptionId) {
     this.preKeyStore       = new SilencePreKeyStore(context, masterSecret, subscriptionId);
@@ -32,6 +33,12 @@ public class SilenceSignalProtocolStore implements SignalProtocolStore {
     this.identityKeyStore  = new SilenceIdentityKeyStore(context, masterSecret, subscriptionId);
     this.sessionStore      = new SilenceSessionStore(context, masterSecret, subscriptionId);
     this.subscriptionId    = subscriptionId;
+    this.pqStore           = new SilencePqStore(context, masterSecret, subscriptionId);
+  }
+
+  /** Frosted SMS: where pending post-quantum keys are kept. */
+  public SilencePqStore getPqStore() {
+    return pqStore;
   }
 
   @Override

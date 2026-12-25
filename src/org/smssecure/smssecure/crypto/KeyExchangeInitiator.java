@@ -84,6 +84,7 @@ public class KeyExchangeInitiator {
 
     SessionBuilder    sessionBuilder    = new SessionBuilder(sessionStore, preKeyStore, signedPreKeyStore,
                                                              identityKeyStore, new SignalProtocolAddress(recipient.getNumber(), 1));
+    sessionBuilder.setPqStore(new org.smssecure.smssecure.crypto.storage.SilencePqStore(context, masterSecret, subscriptionId));
 
     if (identityKeyStore.getIdentityKeyPair() != null) {
       KeyExchangeMessage         keyExchangeMessage = sessionBuilder.process();

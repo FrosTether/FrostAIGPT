@@ -1,0 +1,64 @@
+package t;
+import org.smssecure.smssecure.crypto.*;
+import org.smssecure.smssecure.crypto.SessionBuilder;
+import org.smssecure.smssecure.protocol.KeyExchangeMessage;
+import org.whispersystems.libsignal.*;
+import org.whispersystems.libsignal.protocol.*;
+import org.whispersystems.libsignal.state.impl.InMemorySignalProtocolStore;
+import org.whispersystems.libsignal.util.KeyHelper;
+import java.util.*;
+
+public class PqTest {
+  static class MemPq implements PqPendingStore {
+    Map<String, byte[]> m = new HashMap<>(); Map<String, Boolean> qr = new HashMap<>();
+    public void storePending(String a, int s, byte[] k) { m.put(a + s, k); }
+    public byte[] loadPending(String a, int s) { return m.get(a + s); }
+    public void removePending(String a, int s) { m.remove(a + s); }
+    public void markQuantumResistant(String a, boolean q) { qr.put(a, q); }
+  }
+
+  static void run(String name, boolean alicePq, boolean bobPq) throws Throwable {
+    InMemorySignalProtocolStore aStore = new InMemorySignalProtocolStore(KeyHelper.generateIdentityKeyPair(), 1);
+    InMemorySignalProtocolStore bStore = new InMemorySignalProtocolStore(KeyHelper.generateIdentityKeyPair(), 2);
+    SignalProtocolAddress A = new SignalProtocolAddress("+1alice", 1), B = new SignalProtocolAddress("+1bob", 1);
+    MemPq aPq = new MemPq(), bPq = new MemPq();
+    SessionBuilder aB = new SessionBuilder(aStore, B); if (alicePq) aB.setPqStore(aPq);
+    SessionBuilder bB = new SessionBuilder(bStore, A); if (bobPq) bB.setPqStore(bPq);
+
+    byte[] init = aB.process().serialize();
+    KeyExchangeMessage initParsed = new KeyExchangeMessage(init);
+    KeyExchangeMessage resp = bB.process(initParsed);
+    byte[] respBytes = resp.serialize();
+    aB.process(new KeyExchangeMessage(respBytes));
+
+    SessionCipher aC = new SessionCipher(aStore, B), bC = new SessionCipher(bStore, A);
+    for (int i = 0; i < 3; i++) {
+      CiphertextMessage c1 = aC.encrypt(("hi bob " + i).getBytes());
+      String p1 = new String(bC.decrypt(new SignalMessage(c1.serialize())));
+      CiphertextMessage c2 = bC.encrypt(("hi alice " + i).getBytes());
+      String p2 = new String(aC.decrypt(new SignalMessage(c2.serialize())));
+      if (!p1.equals("hi bob " + i) || !p2.equals("hi alice " + i)) throw new AssertionError("mismatch");
+    }
+    boolean pqUsed = Boolean.TRUE.equals(aPq.qr.get("+1bob")) || Boolean.TRUE.equals(bPq.qr.get("+1alice"));
+    System.out.printf("%-34s ok  initiate=%4dB response=%4dB  pqKey=%s pqCt=%s  quantum-resistant(A,B)=%s,%s  pendingLeft=%d%n",
+        name, init.length, respBytes.length, initParsed.getPqKey() != null, new KeyExchangeMessage(respBytes).getPqCiphertext() != null,
+        aPq.qr.get("+1bob"), bPq.qr.get("+1alice"), aPq.m.size());
+  }
+
+  public static void main(String[] args) throws Throwable {
+    run("both Frosted SMS (hybrid PQ)", true, true);
+    run("Frosted -> Silence (classic)", true, false);
+    run("Silence -> Frosted (classic)", false, true);
+    run("both Silence (classic)", false, false);
+    // tampered PQ key signature must be rejected
+    InMemorySignalProtocolStore aStore = new InMemorySignalProtocolStore(KeyHelper.generateIdentityKeyPair(), 1);
+    InMemorySignalProtocolStore bStore = new InMemorySignalProtocolStore(KeyHelper.generateIdentityKeyPair(), 2);
+    SessionBuilder aB = new SessionBuilder(aStore, new SignalProtocolAddress("+1bob", 1)).setPqStore(new MemPq());
+    SessionBuilder bB = new SessionBuilder(bStore, new SignalProtocolAddress("+1alice", 1)).setPqStore(new MemPq());
+    KeyExchangeMessage m = aB.process();
+    byte[] pk = m.getPqKey().clone(); pk[10] ^= 1;
+    KeyExchangeMessage forged = new KeyExchangeMessage(m.getVersion(), m.getSequence(), m.getFlags(), m.getBaseKey(), m.getBaseKeySignature(), m.getRatchetKey(), m.getIdentityKey(), pk, m.getPqKeySignature(), null);
+    try { bB.process(new KeyExchangeMessage(forged.serialize())); System.out.println("BAD: forged PQ key accepted"); }
+    catch (InvalidKeyException e) { System.out.println("forged PQ key rejected: " + e.getMessage()); }
+  }
+}

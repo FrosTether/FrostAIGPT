@@ -34,11 +34,33 @@ public class KeyExchangeMessage {
   private final IdentityKey identityKey;
   private final byte[]      serialized;
 
+  // Frosted SMS: optional post-quantum (ML-KEM-768) parts, sent as extra protobuf fields that
+  // Silence ignores. Initiate carries pqKey + pqKeySignature; response carries pqCiphertext.
+  static final int PQ_KEY_FIELD           = 20;
+  static final int PQ_KEY_SIGNATURE_FIELD = 21;
+  static final int PQ_CIPHERTEXT_FIELD    = 22;
+
+  private final byte[] pqKey;
+  private final byte[] pqKeySignature;
+  private final byte[] pqCiphertext;
+
   public KeyExchangeMessage(int messageVersion, int sequence, int flags,
                             ECPublicKey baseKey, byte[] baseKeySignature,
                             ECPublicKey ratchetKey,
                             IdentityKey identityKey)
   {
+    this(messageVersion, sequence, flags, baseKey, baseKeySignature, ratchetKey, identityKey, null, null, null);
+  }
+
+  public KeyExchangeMessage(int messageVersion, int sequence, int flags,
+                            ECPublicKey baseKey, byte[] baseKeySignature,
+                            ECPublicKey ratchetKey,
+                            IdentityKey identityKey,
+                            byte[] pqKey, byte[] pqKeySignature, byte[] pqCiphertext)
+  {
+    this.pqKey            = pqKey;
+    this.pqKeySignature   = pqKeySignature;
+    this.pqCiphertext     = pqCiphertext;
     this.supportedVersion = CiphertextMessage.CURRENT_VERSION;
     this.version          = messageVersion;
     this.sequence         = sequence;
@@ -60,7 +82,11 @@ public class KeyExchangeMessage {
       builder.setBaseKeySignature(ByteString.copyFrom(baseKeySignature));
     }
 
-    this.serialized = ByteUtil.combine(version, builder.build().toByteArray());
+    byte[] body = builder.build().toByteArray();
+    body = appendField(body, PQ_KEY_FIELD, pqKey);
+    body = appendField(body, PQ_KEY_SIGNATURE_FIELD, pqKeySignature);
+    body = appendField(body, PQ_CIPHERTEXT_FIELD, pqCiphertext);
+    this.serialized = ByteUtil.combine(version, body);
   }
 
   public KeyExchangeMessage(byte[] serialized)
@@ -95,6 +121,9 @@ public class KeyExchangeMessage {
       this.baseKeySignature = message.getBaseKeySignature().toByteArray();
       this.ratchetKey       = Curve.decodePoint(message.getRatchetKey().toByteArray(), 0);
       this.identityKey      = new IdentityKey(message.getIdentityKey().toByteArray(), 0);
+      this.pqKey            = readField(parts[1], PQ_KEY_FIELD);
+      this.pqKeySignature   = readField(parts[1], PQ_KEY_SIGNATURE_FIELD);
+      this.pqCiphertext     = readField(parts[1], PQ_CIPHERTEXT_FIELD);
     } catch (InvalidKeyException | IOException e) {
       throw new InvalidMessageException(e);
     }
@@ -150,5 +179,65 @@ public class KeyExchangeMessage {
 
   public byte[] serialize() {
     return serialized;
+  }
+
+  public byte[] getPqKey()          { return pqKey; }
+  public byte[] getPqKeySignature() { return pqKeySignature; }
+  public byte[] getPqCiphertext()   { return pqCiphertext; }
+
+  /** Appends one length-delimited protobuf field (wire type 2). */
+  static byte[] appendField(byte[] body, int field, byte[] value) {
+    if (value == null) return body;
+    java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+    out.write(body, 0, body.length);
+    writeVarint(out, (field << 3) | 2);
+    writeVarint(out, value.length);
+    out.write(value, 0, value.length);
+    return out.toByteArray();
+  }
+
+  private static void writeVarint(java.io.ByteArrayOutputStream out, long v) {
+    while ((v & ~0x7FL) != 0) {
+      out.write((int) ((v & 0x7F) | 0x80));
+      v >>>= 7;
+    }
+    out.write((int) v);
+  }
+
+  /** Finds a length-delimited field in protobuf bytes; null if absent. */
+  static byte[] readField(byte[] body, int wantedField) throws IOException {
+    int[] pos = {0};
+    byte[] found = null;
+    while (pos[0] < body.length) {
+      long tag   = readVarint(body, pos);
+      int  field = (int) (tag >>> 3);
+      int  type  = (int) (tag & 7);
+      switch (type) {
+        case 0: readVarint(body, pos); break;
+        case 1: pos[0] += 8; break;
+        case 5: pos[0] += 4; break;
+        case 2: {
+          long len = readVarint(body, pos);
+          if (len < 0 || len > body.length - pos[0]) throw new IOException("Bad field length");
+          if (field == wantedField) found = java.util.Arrays.copyOfRange(body, pos[0], pos[0] + (int) len);
+          pos[0] += (int) len;
+          break;
+        }
+        default: throw new IOException("Unsupported wire type " + type);
+      }
+      if (pos[0] > body.length) throw new IOException("Truncated message");
+    }
+    return found;
+  }
+
+  private static long readVarint(byte[] body, int[] pos) throws IOException {
+    long result = 0;
+    for (int shift = 0; shift < 64; shift += 7) {
+      if (pos[0] >= body.length) throw new IOException("Truncated varint");
+      int b = body[pos[0]++] & 0xFF;
+      result |= (long) (b & 0x7F) << shift;
+      if ((b & 0x80) == 0) return result;
+    }
+    throw new IOException("Varint too long");
   }
 }

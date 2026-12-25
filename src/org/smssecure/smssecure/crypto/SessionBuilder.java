@@ -41,6 +41,14 @@ public class SessionBuilder {
   private final IdentityKeyStore  identityKeyStore;
   private final SignalProtocolAddress remoteAddress;
 
+  // Frosted SMS: set to make SMS key exchanges hybrid post-quantum (ML-KEM-768).
+  private PqPendingStore pqStore;
+
+  public SessionBuilder setPqStore(PqPendingStore pqStore) {
+    this.pqStore = pqStore;
+    return this;
+  }
+
   /**
    * Constructs a SessionBuilder.
    *
@@ -254,9 +262,28 @@ public class SessionBuilder {
 
     SymmetricSignalProtocolParameters parameters = builder.create();
 
+    // Frosted SMS: answer a post-quantum initiate with an ML-KEM ciphertext. Skipped for a
+    // simultaneous initiate, where both sides must derive the same classic session.
+    byte[] pqSecret     = null;
+    byte[] pqCiphertext = null;
+    boolean simultaneous = (flags & KeyExchangeMessage.SIMULTAENOUS_INITIATE_FLAG) != 0;
+    if (pqStore != null && !simultaneous && message.getPqKey() != null && message.getPqKeySignature() != null) {
+      if (!Curve.verifySignature(message.getIdentityKey().getPublicKey(), message.getPqKey(), message.getPqKeySignature())) {
+        throw new InvalidKeyException("Bad post-quantum key signature!");
+      }
+      try {
+        byte[][] encapsulated = FrostedPq.encapsulate(message.getPqKey());
+        pqSecret     = encapsulated[0];
+        pqCiphertext = encapsulated[1];
+      } catch (IllegalArgumentException e) {
+        throw new InvalidKeyException(e);
+      }
+    }
+
     if (!sessionRecord.isFresh()) sessionRecord.archiveCurrentState();
 
-    RatchetingSession.initializeSession(sessionRecord.getSessionState(), parameters);
+    FrostedRatchetingSession.initializeSession(sessionRecord.getSessionState(), parameters, pqSecret);
+    if (pqStore != null) pqStore.markQuantumResistant(remoteAddress.getName(), pqSecret != null);
 
     identityKeyStore.saveIdentity(remoteAddress, message.getIdentityKey());
     sessionStore.storeSession(remoteAddress, sessionRecord);
@@ -268,7 +295,8 @@ public class SessionBuilder {
                                   message.getSequence(), flags,
                                   parameters.getOurBaseKey().getPublicKey(),
                                   baseKeySignature, parameters.getOurRatchetKey().getPublicKey(),
-                                  parameters.getOurIdentityKey().getPublicKey());
+                                  parameters.getOurIdentityKey().getPublicKey(),
+                                  null, null, pqCiphertext);
   }
 
   private void processResponse(KeyExchangeMessage message)
@@ -294,9 +322,25 @@ public class SessionBuilder {
               .setTheirRatchetKey(message.getRatchetKey())
               .setTheirIdentityKey(message.getIdentityKey());
 
+    // Frosted SMS: if the reply carries an ML-KEM ciphertext, open it with the key we kept.
+    byte[] pqSecret = null;
+    if (pqStore != null) {
+      byte[] pending = pqStore.loadPending(remoteAddress.getName(), message.getSequence());
+      if (message.getPqCiphertext() != null) {
+        if (pending == null) throw new InvalidKeyException("Post-quantum reply without a matching key");
+        try {
+          pqSecret = FrostedPq.decapsulate(pending, message.getPqCiphertext());
+        } catch (IllegalArgumentException e) {
+          throw new InvalidKeyException(e);
+        }
+      }
+      pqStore.removePending(remoteAddress.getName(), message.getSequence());
+    }
+
     if (!sessionRecord.isFresh()) sessionRecord.archiveCurrentState();
 
-    RatchetingSession.initializeSession(sessionRecord.getSessionState(), parameters.create());
+    FrostedRatchetingSession.initializeSession(sessionRecord.getSessionState(), parameters.create(), pqSecret);
+    if (pqStore != null) pqStore.markQuantumResistant(remoteAddress.getName(), pqSecret != null);
 
     if (!Curve.verifySignature(message.getIdentityKey().getPublicKey(),
                                message.getBaseKey().serialize(),
@@ -328,9 +372,19 @@ public class SessionBuilder {
         sessionRecord.getSessionState().setPendingKeyExchange(sequence, baseKey, ratchetKey, identityKey);
         sessionStore.storeSession(remoteAddress, sessionRecord);
 
+        // Frosted SMS: offer an ML-KEM-768 key, signed with our identity key.
+        byte[] pqKey = null, pqKeySignature = null;
+        if (pqStore != null) {
+          byte[][] pq = FrostedPq.generateKeyPair();
+          pqStore.storePending(remoteAddress.getName(), sequence, pq[1]);
+          pqKey          = pq[0];
+          pqKeySignature = Curve.calculateSignature(identityKey.getPrivateKey(), pqKey);
+        }
+
         return new KeyExchangeMessage(CiphertextMessage.CURRENT_VERSION,
                                       sequence, flags, baseKey.getPublicKey(), baseKeySignature,
-                                      ratchetKey.getPublicKey(), identityKey.getPublicKey());
+                                      ratchetKey.getPublicKey(), identityKey.getPublicKey(),
+                                      pqKey, pqKeySignature, null);
       } catch (InvalidKeyException e) {
         throw new AssertionError(e);
       }
