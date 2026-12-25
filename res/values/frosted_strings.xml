@@ -22,4 +22,7 @@
     <string name="FotrKey_replace_message">Your identity key will become the one in this sound key (fOTR ID %s). Encrypted chats may need to start again.</string>
     <string name="FotrKey_replace">Replace</string>
     <string name="FotrKey_restored">Identity key restored from your sound key</string>
+    <string name="FotrKey_prompt_message">Your identity key can be saved as an fOTR sound file, locked with your passphrase, so you can restore it on a new phone. You can do it any time from the menu: Identity &amp; fOTR sound key.</string>
+    <string name="FotrKey_later">Later</string>
+    <string name="FotrKey_open_key_screen">Save it now</string>
 </resources>

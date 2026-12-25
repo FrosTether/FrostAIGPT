@@ -5,6 +5,9 @@
     <color name="silence_primary_alpha33">#55ffcc1a</color>
     <color name="silence_primary_alpha_focus">#88ffcc1a</color>
 
+    <color name="frosted_gold">#ffffcc1a</color>
+    <color name="frosted_gold_dark">#ffe6a800</color>
+
     <color name="white">#ffffffff</color>
     <color name="black">#ff000000</color>
     <color name="gray5">#ffeeeeee</color>

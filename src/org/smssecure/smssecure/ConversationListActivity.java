@@ -83,6 +83,7 @@ public class ConversationListActivity extends PassphraseRequiredActionBarActivit
     super.onResume();
     dynamicTheme.onResume(this);
     dynamicLanguage.onResume(this);
+    maybePromptFotrSoundKey();
   }
 
   @Override
@@ -230,9 +231,25 @@ public class ConversationListActivity extends PassphraseRequiredActionBarActivit
 
   private void handleMyIdentity() {
     if (activeSubscriptions.size() < 2) {
-      int subscriptionId = activeSubscriptions.get(0).getSubscriptionId();
+      // Frosted SMS: no SIM info yet (for example before SMS permission) means the default key.
+      int subscriptionId = activeSubscriptions.isEmpty() ? -1 : activeSubscriptions.get(0).getSubscriptionId();
       handleMyIdentity(subscriptionId);
     }
+  }
+
+  /** Frosted SMS: offer once to save the fOTR sound key, so people find it. */
+  private void maybePromptFotrSoundKey() {
+    final android.content.SharedPreferences prefs = android.preference.PreferenceManager.getDefaultSharedPreferences(this);
+    if (prefs.getBoolean("frosted_fotr_prompted", false)) return;
+    int subscriptionId = activeSubscriptions.isEmpty() ? -1 : activeSubscriptions.get(0).getSubscriptionId();
+    if (!org.smssecure.smssecure.crypto.IdentityKeyUtil.hasIdentityKey(this, subscriptionId)) return;
+    prefs.edit().putBoolean("frosted_fotr_prompted", true).apply();
+    new android.support.v7.app.AlertDialog.Builder(this)
+        .setTitle(R.string.FotrKey_save_title)
+        .setMessage(R.string.FotrKey_prompt_message)
+        .setNegativeButton(R.string.FotrKey_later, null)
+        .setPositiveButton(R.string.FotrKey_open_key_screen, (d, w) -> handleMyIdentity(subscriptionId))
+        .show();
   }
 
   private void handleMyIdentity(int subscriptionId) {
