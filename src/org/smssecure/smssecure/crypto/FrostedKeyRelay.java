@@ -14,7 +14,7 @@ import java.util.Arrays;
 public class FrostedKeyRelay implements PqRelay {
   private static final String TAG      = FrostedKeyRelay.class.getSimpleName();
   public  static final String BASE_URL = "https://frosted-keys.finux.tech/v1/";
-  private static final int    MAX_BYTES = 2048;
+  private static final int    MAX_BYTES = 16384;
 
   public static byte[] referenceOf(byte[] blob) {
     try {

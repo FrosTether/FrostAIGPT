@@ -89,7 +89,7 @@ public class ViewIdentityActivity extends KeyScanningActivity {
   protected void initialize() {
     initializeResources();
     initializeFingerprint();
-    String fotrId = FotrKeyFlow.fotrId(this, subscriptionId);
+    String fotrId = FotrKeyFlow.fotrId(this, masterSecret, subscriptionId);
     if (fotrId != null) getSupportActionBar().setSubtitle(getString(R.string.FotrKey_id, fotrId));
   }
 

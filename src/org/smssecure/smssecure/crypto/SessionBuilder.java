@@ -60,6 +60,30 @@ public class SessionBuilder {
 
   private static final int PQ_SIGNATURE_LENGTH = 64;
 
+  // Frosted: key server blobs signed with the ML-DSA-87 identity ("FQ2"). Older builds sent bare blobs.
+  private static final byte[] FQ2 = {'F', 'Q', '2'};
+  private static final int FQ2_INITIATE_LENGTH = 3 + FrostedPq.PUBLIC_KEY_LENGTH + PQ_SIGNATURE_LENGTH
+      + FrostedPqIdentity.PUBLIC_KEY_LENGTH + FrostedPqIdentity.SIGNATURE_LENGTH;
+  private static final int FQ2_RESPONSE_LENGTH = 3 + FrostedPq.CIPHERTEXT_LENGTH
+      + FrostedPqIdentity.PUBLIC_KEY_LENGTH + FrostedPqIdentity.SIGNATURE_LENGTH;
+
+  private static boolean isFq2(byte[] blob) {
+    return blob != null && blob.length > 3 && blob[0] == 'F' && blob[1] == 'Q' && blob[2] == '2';
+  }
+
+  private static byte[] concat(byte[]... parts) {
+    int n = 0;
+    for (byte[] p : parts) n += p.length;
+    byte[] out = new byte[n];
+    int o = 0;
+    for (byte[] p : parts) { System.arraycopy(p, 0, out, o, p.length); o += p.length; }
+    return out;
+  }
+
+  private static byte[] slice(byte[] b, int from, int length) {
+    return java.util.Arrays.copyOfRange(b, from, from + length);
+  }
+
   /**
    * Constructs a SessionBuilder.
    *
@@ -278,6 +302,7 @@ public class SessionBuilder {
     byte[] pqSecret     = null;
     byte[] pqCiphertext = null;
     boolean simultaneous = (flags & KeyExchangeMessage.SIMULTAENOUS_INITIATE_FLAG) != 0;
+    boolean starterSignedFq2     = false;
     byte[] offeredPqKey          = message.getPqKey();
     byte[] offeredPqKeySignature = message.getPqKeySignature();
     if (pqStore != null && !simultaneous && offeredPqKey == null && message.getPqKeyRef() != null && pqRelay != null) {
@@ -285,6 +310,20 @@ public class SessionBuilder {
       if (blob != null && blob.length == FrostedPq.PUBLIC_KEY_LENGTH + PQ_SIGNATURE_LENGTH) {
         offeredPqKey          = java.util.Arrays.copyOfRange(blob, 0, FrostedPq.PUBLIC_KEY_LENGTH);
         offeredPqKeySignature = java.util.Arrays.copyOfRange(blob, FrostedPq.PUBLIC_KEY_LENGTH, blob.length);
+      } else if (isFq2(blob) && blob.length == FQ2_INITIATE_LENGTH) {
+        int o = 3;
+        offeredPqKey          = slice(blob, o, FrostedPq.PUBLIC_KEY_LENGTH);  o += FrostedPq.PUBLIC_KEY_LENGTH;
+        offeredPqKeySignature = slice(blob, o, PQ_SIGNATURE_LENGTH);          o += PQ_SIGNATURE_LENGTH;
+        byte[] theirPqId      = slice(blob, o, FrostedPqIdentity.PUBLIC_KEY_LENGTH); o += FrostedPqIdentity.PUBLIC_KEY_LENGTH;
+        byte[] theirPqIdSig   = slice(blob, o, FrostedPqIdentity.SIGNATURE_LENGTH);
+        byte[] signed = FrostedPqIdentity.transcript(false, message.getSequence(), message.getBaseKey().serialize(),
+                                                     message.getRatchetKey().serialize(), message.getIdentityKey().serialize(),
+                                                     offeredPqKey);
+        if (!FrostedPqIdentity.verify(theirPqId, signed, theirPqIdSig)) {
+          throw new InvalidKeyException("Bad quantum-resistant identity signature!");
+        }
+        pqStore.storePeerPqIdentity(remoteAddress.getName(), theirPqId);
+        starterSignedFq2 = true;
       }
       // If it can't be fetched, answer with the classic exchange; the other side handles that.
     }
@@ -308,7 +347,21 @@ public class SessionBuilder {
 
     // Reply through the key server only if the starter used it too, so an offline starter can still finish.
     boolean starterUsedRelay  = message.getPqKey() == null && message.getPqKeyRef() != null;
-    byte[] pqCiphertextRef    = (pqCiphertext != null && pqRelay != null && starterUsedRelay) ? pqRelay.upload(pqCiphertext) : null;
+    byte[] pqCiphertextRef    = null;
+    if (pqCiphertext != null && pqRelay != null && starterUsedRelay) {
+      byte[] replyBlob = pqCiphertext;
+      if (starterSignedFq2) {
+        byte[] ourPqSeed = pqStore.loadOwnPqIdentitySeed();
+        byte[] signed = FrostedPqIdentity.transcript(true, message.getSequence(),
+                                                     parameters.getOurBaseKey().getPublicKey().serialize(),
+                                                     parameters.getOurRatchetKey().getPublicKey().serialize(),
+                                                     parameters.getOurIdentityKey().getPublicKey().serialize(),
+                                                     pqCiphertext);
+        replyBlob = concat(FQ2, pqCiphertext, FrostedPqIdentity.publicKey(ourPqSeed), FrostedPqIdentity.sign(ourPqSeed, signed));
+        java.util.Arrays.fill(ourPqSeed, (byte) 0);
+      }
+      pqCiphertextRef = pqRelay.upload(replyBlob);
+    }
     byte[] pqCiphertextInline = (pqCiphertextRef == null) ? pqCiphertext : null;
 
     identityKeyStore.saveIdentity(remoteAddress, message.getIdentityKey());
@@ -357,6 +410,20 @@ public class SessionBuilder {
         if (pqRelay == null) throw new InvalidKeyException("Post-quantum reply needs the internet");
         ciphertext = pqRelay.fetch(message.getPqCiphertextRef());
         if (ciphertext == null) throw new InvalidKeyException("Couldn't fetch the post-quantum reply");
+        if (isFq2(ciphertext)) {
+          if (ciphertext.length != FQ2_RESPONSE_LENGTH) throw new InvalidKeyException("Bad post-quantum reply");
+          int o = 3;
+          byte[] ct         = slice(ciphertext, o, FrostedPq.CIPHERTEXT_LENGTH); o += FrostedPq.CIPHERTEXT_LENGTH;
+          byte[] theirPqId  = slice(ciphertext, o, FrostedPqIdentity.PUBLIC_KEY_LENGTH); o += FrostedPqIdentity.PUBLIC_KEY_LENGTH;
+          byte[] theirSig   = slice(ciphertext, o, FrostedPqIdentity.SIGNATURE_LENGTH);
+          byte[] signed = FrostedPqIdentity.transcript(true, message.getSequence(), message.getBaseKey().serialize(),
+                                                       message.getRatchetKey().serialize(), message.getIdentityKey().serialize(), ct);
+          if (!FrostedPqIdentity.verify(theirPqId, signed, theirSig)) {
+            throw new InvalidKeyException("Bad quantum-resistant identity signature!");
+          }
+          pqStore.storePeerPqIdentity(remoteAddress.getName(), theirPqId);
+          ciphertext = ct;
+        }
       }
       if (ciphertext != null) {
         if (pending == null) throw new InvalidKeyException("Post-quantum reply without a matching key");
@@ -415,7 +482,15 @@ public class SessionBuilder {
 
         byte[] pqKeyRef = null;
         if (pqKey != null && pqRelay != null) {
-          pqKeyRef = pqRelay.upload(org.whispersystems.libsignal.util.ByteUtil.combine(pqKey, pqKeySignature));
+          // Frosted: sign the whole start with our ML-DSA-87 identity, so the fOTR ID is quantum-resistant.
+          byte[] ourPqSeed = pqStore.loadOwnPqIdentitySeed();
+          byte[] signed = FrostedPqIdentity.transcript(false, sequence, baseKey.getPublicKey().serialize(),
+                                                       ratchetKey.getPublicKey().serialize(),
+                                                       identityKey.getPublicKey().serialize(), pqKey);
+          byte[] blob = concat(FQ2, pqKey, pqKeySignature, FrostedPqIdentity.publicKey(ourPqSeed),
+                               FrostedPqIdentity.sign(ourPqSeed, signed));
+          java.util.Arrays.fill(ourPqSeed, (byte) 0);
+          pqKeyRef = pqRelay.upload(blob);
           if (pqKeyRef != null) { pqKey = null; pqKeySignature = null; }
         }
 

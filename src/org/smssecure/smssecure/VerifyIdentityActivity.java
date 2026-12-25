@@ -80,14 +80,21 @@ public class VerifyIdentityActivity extends KeyScanningActivity {
       return;
     }
 
-    localIdentityFingerprint.setText(Hex.toString(IdentityKeyUtil.getIdentityKey(this, subscriptionId).serialize()));
+    // Frosted: the fOTR ID first (quantum-resistant when it covers the ML-DSA-87 key), then the raw key.
+    String ourId = FotrKeyFlow.fotrId(this, masterSecret, subscriptionId);
+    localIdentityFingerprint.setText(getString(R.string.FotrKey_id, ourId) + "\n\n"
+        + Hex.toString(IdentityKeyUtil.getIdentityKey(this, subscriptionId).serialize()));
 
     IdentityKey identityKey = getRemoteIdentityKey(masterSecret, recipient);
 
     if (identityKey == null) {
       remoteIdentityFingerprint.setText(R.string.VerifyIdentityActivity_recipient_has_no_identity_key);
     } else {
-      remoteIdentityFingerprint.setText(Hex.toString(identityKey.serialize()));
+      byte[] theirPq = org.smssecure.smssecure.crypto.storage.SilencePqStore.peerPqIdentity(this, subscriptionId, recipient.getNumber());
+      String theirId = theirPq != null
+          ? org.smssecure.smssecure.crypto.FrostedPqIdentity.fotrId(identityKey.serialize(), theirPq)
+          : getString(R.string.FotrKey_no_pq_id, org.smssecure.smssecure.crypto.FotrSoundKey.keyId(identityKey.serialize()));
+      remoteIdentityFingerprint.setText(getString(R.string.FotrKey_id, theirId) + "\n\n" + Hex.toString(identityKey.serialize()));
     }
   }
 

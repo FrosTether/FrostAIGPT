@@ -3,7 +3,7 @@
 // (a public key with its signature, or a KEM ciphertext). Blobs are content-addressed: the
 // reference is the first 16 bytes of SHA-256(blob), checked here and again on the phone, so a
 // stored blob can't be swapped.
-const MAX_BYTES = 2048;
+const MAX_BYTES = 16384;
 const TTL_SECONDS = 7 * 24 * 3600;
 const REF = /^\/v1\/([0-9a-f]{32})$/;
 

@@ -12,6 +12,8 @@ import android.widget.Toast;
 
 import org.json.JSONObject;
 import org.smssecure.smssecure.crypto.FrostedMaster;
+import org.smssecure.smssecure.crypto.FrostedPqIdentity;
+import org.smssecure.smssecure.crypto.storage.SilencePqStore;
 import org.smssecure.smssecure.crypto.Sine4;
 import org.smssecure.smssecure.crypto.FotrSoundKey;
 import org.smssecure.smssecure.crypto.IdentityKeyUtil;
@@ -48,9 +50,16 @@ final class FotrKeyFlow {
     this.subscriptionId = subscriptionId;
   }
 
-  static String fotrId(Activity activity, int subscriptionId) {
+  /** Our quantum-resistant fOTR ID: the Curve25519 identity key plus our ML-DSA-87 key. */
+  static String fotrId(Activity activity, MasterSecret masterSecret, int subscriptionId) {
     org.whispersystems.libsignal.IdentityKey key = IdentityKeyUtil.getIdentityKey(activity, subscriptionId);
-    return key == null ? null : FotrSoundKey.keyId(key.serialize());
+    if (key == null) return null;
+    byte[] seed = new SilencePqStore(activity, masterSecret, subscriptionId).loadOwnPqIdentitySeed();
+    try {
+      return FrostedPqIdentity.fotrId(key.serialize(), FrostedPqIdentity.publicKey(seed));
+    } finally {
+      java.util.Arrays.fill(seed, (byte) 0);
+    }
   }
 
   // ---- Save ----
@@ -91,10 +100,29 @@ final class FotrKeyFlow {
         .show();
   }
 
-  private static JSONObject smsSection(IdentityKeyPair pair) throws org.json.JSONException {
+  private JSONObject smsSection(IdentityKeyPair pair) throws org.json.JSONException {
     JSONObject sms = new JSONObject();
     sms.put("identity", Base64.encodeBytes(pair.serialize()));
+    byte[] pqSeed = new SilencePqStore(activity, masterSecret, subscriptionId).loadOwnPqIdentitySeed();
+    sms.put("mldsa87", Base64.encodeBytes(pqSeed));
+    java.util.Arrays.fill(pqSeed, (byte) 0);
     return sms;
+  }
+
+  private static byte[] smsPqSeed(JSONObject json) {
+    JSONObject sms = json.optJSONObject("sms");
+    if (sms == null || !sms.has("mldsa87")) return null;
+    try {
+      byte[] seed = Base64.decode(sms.optString("mldsa87"));
+      return seed.length == 32 ? seed : null;
+    } catch (Exception e) {
+      return null;
+    }
+  }
+
+  private static String idFor(IdentityKeyPair pair, byte[] pqSeed) {
+    if (pqSeed == null) return FotrSoundKey.keyId(pair.getPublicKey().serialize());
+    return FrostedPqIdentity.fotrId(pair.getPublicKey().serialize(), FrostedPqIdentity.publicKey(pqSeed));
   }
 
   private void askWhereToSave(byte[] wav, String name) {
@@ -180,7 +208,9 @@ final class FotrKeyFlow {
                 throw new FotrSoundKey.NotASoundKeyException(activity.getString(R.string.FotrKey_not_frosted_sms));
               }
               final IdentityKeyPair pair = new IdentityKeyPair(Base64.decode(identity));
-              activity.runOnUiThread(() -> { progress.dismiss(); confirmReplace(pair); });
+              final byte[] pqSeed = smsPqSeed(json);
+              final String id = idFor(pair, pqSeed);
+              activity.runOnUiThread(() -> { progress.dismiss(); confirmReplace(pair, pqSeed, id); });
             } catch (FotrSoundKey.WrongPassphraseException e) {
               activity.runOnUiThread(() -> { progress.dismiss(); toast(R.string.FotrKey_wrong_passphrase); });
             } catch (FotrSoundKey.NotASoundKeyException e) {
@@ -243,7 +273,9 @@ final class FotrKeyFlow {
                   new org.whispersystems.libsignal.IdentityKey(serialized, 0),
                   org.whispersystems.libsignal.ecc.Curve.decodePrivatePoint(id[0]));
               java.util.Arrays.fill(id[0], (byte) 0);
-              activity.runOnUiThread(() -> { progress.dismiss(); confirmReplace(pair); });
+              final byte[] pqSeed = FrostedPqIdentity.seedFromMaster(seed);
+              final String fotr = idFor(pair, pqSeed);
+              activity.runOnUiThread(() -> { progress.dismiss(); confirmReplace(pair, pqSeed, fotr); });
             } catch (Sine4.Sine4Exception e) {
               final String msg = e.getMessage();
               activity.runOnUiThread(() -> { progress.dismiss(); Toast.makeText(activity, msg, Toast.LENGTH_LONG).show(); });
@@ -282,12 +314,16 @@ final class FotrKeyFlow {
         .show();
   }
 
-  private void confirmReplace(final IdentityKeyPair pair) {
+  private void confirmReplace(final IdentityKeyPair pair, final byte[] pqSeed, final String fotr) {
     new AlertDialog.Builder(activity)
         .setTitle(R.string.FotrKey_replace_title)
-        .setMessage(activity.getString(R.string.FotrKey_replace_message, FotrSoundKey.keyId(pair.getPublicKey().serialize())))
-        .setNegativeButton(android.R.string.cancel, null)
+        .setMessage(activity.getString(R.string.FotrKey_replace_message, fotr))
+        .setNegativeButton(android.R.string.cancel, (d, w) -> { if (pqSeed != null) java.util.Arrays.fill(pqSeed, (byte) 0); })
         .setPositiveButton(R.string.FotrKey_replace, (d, w) -> {
+          if (pqSeed != null) {
+            new SilencePqStore(activity, masterSecret, subscriptionId).storeOwnPqIdentitySeed(pqSeed);
+            java.util.Arrays.fill(pqSeed, (byte) 0);
+          }
           MasterCipher cipher = new MasterCipher(masterSecret);
           IdentityKeyUtil.save(activity, IdentityKeyUtil.getIdentityPublicKeyDjbPref(subscriptionId),
                                Base64.encodeBytes(pair.getPublicKey().serialize()));

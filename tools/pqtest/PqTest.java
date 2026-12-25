@@ -15,6 +15,10 @@ public class PqTest {
     public byte[] loadPending(String a, int s) { return m.get(a + s); }
     public void removePending(String a, int s) { m.remove(a + s); }
     public void markQuantumResistant(String a, boolean q) { qr.put(a, q); }
+    byte[] own = FrostedPqIdentity.newSeed(); Map<String, byte[]> peers = new HashMap<>();
+    public byte[] loadOwnPqIdentitySeed() { return own.clone(); }
+    public byte[] loadPeerPqIdentity(String a) { return peers.get(a); }
+    public void storePeerPqIdentity(String a, byte[] p) { peers.put(a, p); }
   }
 
   static class MemRelay implements PqRelay {
@@ -52,6 +56,11 @@ public class PqTest {
       String p2 = new String(aC.decrypt(new SignalMessage(c2.serialize())));
       if (!p1.equals("hi bob " + i) || !p2.equals("hi alice " + i)) throw new AssertionError("mismatch");
     }
+    boolean pqIds = aPq.peers.get("+1bob") != null && bPq.peers.get("+1alice") != null
+        && Arrays.equals(aPq.peers.get("+1bob"), FrostedPqIdentity.publicKey(bPq.own))
+        && Arrays.equals(bPq.peers.get("+1alice"), FrostedPqIdentity.publicKey(aPq.own));
+    if (pqIds) System.out.println("    ML-DSA-87 identities checked both ways; Bob's fOTR ID as Alice sees it: "
+        + FrostedPqIdentity.fotrId(bStore.getIdentityKeyPair().getPublicKey().serialize(), aPq.peers.get("+1bob")));
     boolean pqUsed = Boolean.TRUE.equals(aPq.qr.get("+1bob")) || Boolean.TRUE.equals(bPq.qr.get("+1alice"));
     int smsInit = (int) Math.ceil((Math.ceil(init.length * 4 / 3.0) + 4) / 153.0), smsResp = (int) Math.ceil((Math.ceil(respBytes.length * 4 / 3.0) + 4) / 153.0);
     System.out.printf("%-40s ok  texts=%2d+%-2d initiate=%4dB response=%4dB  pqKey=%s pqCt=%s  quantum-resistant(A,B)=%s,%s  pendingLeft=%d%n",
@@ -68,6 +77,20 @@ public class PqTest {
     run("both Frosted, starter offline", true, true, new MemRelay(false), new MemRelay(true));
     run("both Frosted, answerer offline", true, true, new MemRelay(true), new MemRelay(false));
     run("Frosted online -> Silence", true, false, new MemRelay(true), null);
+    // a forged ML-DSA signature on the key server must be rejected
+    {
+      MemRelay.server.clear();
+      InMemorySignalProtocolStore aS = new InMemorySignalProtocolStore(KeyHelper.generateIdentityKeyPair(), 1);
+      InMemorySignalProtocolStore bS = new InMemorySignalProtocolStore(KeyHelper.generateIdentityKeyPair(), 2);
+      SessionBuilder a1 = new SessionBuilder(aS, new SignalProtocolAddress("+1bob", 1)).setPqStore(new MemPq()).setPqRelay(new MemRelay(true));
+      final MemRelay evil = new MemRelay(true) {
+        public byte[] fetch(byte[] r) { byte[] b = super.fetch(r); if (b != null) { b = b.clone(); b[b.length - 10] ^= 1; } return b; }
+      };
+      SessionBuilder b1 = new SessionBuilder(bS, new SignalProtocolAddress("+1alice", 1)).setPqStore(new MemPq()).setPqRelay(evil);
+      KeyExchangeMessage start = a1.process();
+      try { b1.process(new KeyExchangeMessage(start.serialize())); System.out.println("BAD: forged ML-DSA signature accepted"); }
+      catch (InvalidKeyException e) { System.out.println("forged ML-DSA signature rejected: " + e.getMessage()); }
+    }
     // tampered PQ key signature must be rejected
     InMemorySignalProtocolStore aStore = new InMemorySignalProtocolStore(KeyHelper.generateIdentityKeyPair(), 1);
     InMemorySignalProtocolStore bStore = new InMemorySignalProtocolStore(KeyHelper.generateIdentityKeyPair(), 2);

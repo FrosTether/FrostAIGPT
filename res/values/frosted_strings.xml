@@ -33,4 +33,5 @@
     <string name="FotrKey_sine4_title">Your Qoin.me key sound</string>
     <string name="FotrKey_sine4_message">Type the 25-word phrase for this key sound. Frosted makes its own identity key from it, so your wallet\'s key never leaves the sound, and the same sound and phrase give you the same fOTR ID on any phone.</string>
     <string name="FotrKey_sine4_phrase">25-word phrase</string>
+    <string name="FotrKey_no_pq_id">%s (not quantum-resistant yet: start a secure chat while both phones are online)</string>
 </resources>
