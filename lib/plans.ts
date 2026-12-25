@@ -27,6 +27,8 @@ export interface Plan {
   historyDays: number | null;
   /** May make images with their own Gemini, GPT or Grok key. */
   images: boolean;
+  /** May choose the AIs (one on its own, side by side, chains, Runner). Without it, Frozen AI picks (Jacob, Dec 25). */
+  pickModels: boolean;
 }
 
 // Prices follow a UBI formula (Jacob, Dec 20): each paid plan costs a fixed
@@ -53,6 +55,7 @@ export const PLANS: Record<PlanId, Plan> = {
     asksPerHour: 30,
     historyDays: 30,
     images: false,
+    pickModels: false,
   },
   // Light (Jacob, Dec 20): a cheaper step up from Free. Still bring-your-own-key.
   light: {
@@ -69,6 +72,7 @@ export const PLANS: Record<PlanId, Plan> = {
     asksPerHour: 100,
     historyDays: 90,
     images: false,
+    pickModels: true,
   },
   pro: {
     id: "pro",
@@ -85,6 +89,7 @@ export const PLANS: Record<PlanId, Plan> = {
     asksPerHour: 300,
     historyDays: null,
     images: true,
+    pickModels: true,
   },
   owner: {
     id: "owner",
@@ -100,6 +105,7 @@ export const PLANS: Record<PlanId, Plan> = {
     asksPerHour: Number.POSITIVE_INFINITY,
     historyDays: null,
     images: true,
+    pickModels: true,
   },
 };
 

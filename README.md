@@ -46,7 +46,7 @@ FrozenGPT is an installable web app: it has a manifest, icons, a service worker 
 
 | Name | Kind | Notes |
 |---|---|---|
-| `DB` | D1 binding | migrations in `db/` (0001–0010, applied in order) |
+| `DB` | D1 binding | migrations in `db/` (0001–0015, applied in order) |
 | `FINUX_VAULT` | secret | 32-byte hex; encrypts saved API keys. Never regenerate it. |
 | `OWNER_USER_IDS` | var | comma-separated `fk_…` account IDs |
 | `MODEL_PRICES` | var | JSON, cents per million tokens: `{"openai:<model>":[in,out]}` |
@@ -60,8 +60,22 @@ FrozenGPT is an installable web app: it has a manifest, icons, a service worker 
 | `ANDROID_COOKIE_CERT_SHA256` | var, optional | adds Cookie's Android app (`tech.finux.cookie`) to the same file |
 | `GITHUB_TOKEN` | secret, optional | owner source panel: fine-grained token for this repo only (Contents and Pull requests read/write, Checks read) |
 | `SOURCE_REPO`, `SOURCE_BRANCH` | vars, optional | default `FrosTether/FrostAIGPT` and `main` |
+| `FROZEN_AI_URL` | var, optional | https base of the real Frozen AI server (OpenAI-compatible, e.g. `https://ai.finux.tech/v1`). Unset: the stand-in router |
+| `FROZEN_AI_KEY`, `FROZEN_AI_MODEL` | secret and var, optional | that server's secret, and its model name (default `frozen-ai`) |
 
 Send `checkout.session.completed`, `checkout.session.async_payment_succeeded` and `customer.subscription.*` events to `POST /api/billing/webhook/stripe`. Use the same Stripe mode for all settings. The Payment Link flow requires a paid USD subscription at the plan price in `lib/plans.ts` (UBI formula: Light $5, Pro $13 a month) with the account reference and a signed subscription period. Coupons and free trials are unsupported in this flow. Configure the customer portal before collecting payments. Apply migration 0006 before releasing the Worker.
+
+## Frozen AI, the engine
+
+Frozen AI is the engine under **Auto**, the default system. It isn't a model you pick. For each question it:
+
+1. **Picks the AIs.** The browser sends every ticked AI the person has connected (`mode: "frozen"`). Frozen AI sends easy questions to one and harder ones (code, critique, long questions, Build) to two, never more than the plan allows, and never an AI without a key on that account.
+2. **Merges the answers.** When two or more answer, it writes one answer from the best parts of each, shown first as **❄ Frozen AI** with the separate answers in the other tabs.
+3. **Learns from 👍 and 👎.** Each person's votes move which AI it picks for that kind of question (writing, code, visual, critique, ideas, general). Votes are sealed per person in `frozen_learn` (AES-GCM under `FINUX_VAULT`, migration 0015) and never pooled. `GET /api/frozen` shows what it learned, `DELETE /api/frozen` forgets it.
+
+Until the real model (FrosTether/frozen-ai) is online, a **stand-in** does this: routing uses the question's kind and the person's votes (free, no AI call), and the first AI it picked writes the merged answer on the person's own key (one extra call). Set `FROZEN_AI_URL` to the real server and both steps go to it, falling back to the stand-in if it's down. Code: `lib/frozen.ts`.
+
+On **Free**, Auto is the only system. Choosing the AIs yourself (one on its own, side by side, chains, Runner) is part of Light and Pro (`pickModels` in `lib/plans.ts`). FrostWAIV on its own, Cookie and the MCP tool are unchanged.
 
 ## Cookie, the personal assistant
 
