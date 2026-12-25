@@ -38,7 +38,7 @@ const empty = (): Learned => ({ v: 1, s: {}, votes: {} });
 
 export async function loadLearned(db: D1Like, vault: string | undefined, owner: string): Promise<Learned> {
   if (!vault) return empty();
-  // If migration 0014 isn't applied yet, routing still works; it just hasn't learned anything.
+  // If migration 0015 isn't applied yet, routing still works; it just hasn't learned anything.
   const row = await db.prepare(`SELECT sealed FROM frozen_learn WHERE owner=?`).bind(owner).first<{ sealed: string }>().catch(() => null);
   if (!row) return empty();
   try {

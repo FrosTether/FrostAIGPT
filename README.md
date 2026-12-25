@@ -46,7 +46,7 @@ FrozenGPT is an installable web app: it has a manifest, icons, a service worker 
 
 | Name | Kind | Notes |
 |---|---|---|
-| `DB` | D1 binding | migrations in `db/` (0001–0014, applied in order) |
+| `DB` | D1 binding | migrations in `db/` (0001–0015, applied in order) |
 | `FINUX_VAULT` | secret | 32-byte hex; encrypts saved API keys. Never regenerate it. |
 | `OWNER_USER_IDS` | var | comma-separated `fk_…` account IDs |
 | `MODEL_PRICES` | var | JSON, cents per million tokens: `{"openai:<model>":[in,out]}` |
@@ -71,7 +71,7 @@ Frozen AI is the engine under **Auto**, the default system. It isn't a model you
 
 1. **Picks the AIs.** The browser sends every ticked AI the person has connected (`mode: "frozen"`). Frozen AI sends easy questions to one and harder ones (code, critique, long questions, Build) to two, never more than the plan allows, and never an AI without a key on that account.
 2. **Merges the answers.** When two or more answer, it writes one answer from the best parts of each, shown first as **❄ Frozen AI** with the separate answers in the other tabs.
-3. **Learns from 👍 and 👎.** Each person's votes move which AI it picks for that kind of question (writing, code, visual, critique, ideas, general). Votes are sealed per person in `frozen_learn` (AES-GCM under `FINUX_VAULT`, migration 0014) and never pooled. `GET /api/frozen` shows what it learned, `DELETE /api/frozen` forgets it.
+3. **Learns from 👍 and 👎.** Each person's votes move which AI it picks for that kind of question (writing, code, visual, critique, ideas, general). Votes are sealed per person in `frozen_learn` (AES-GCM under `FINUX_VAULT`, migration 0015) and never pooled. `GET /api/frozen` shows what it learned, `DELETE /api/frozen` forgets it.
 
 Until the real model (FrosTether/frozen-ai) is online, a **stand-in** does this: routing uses the question's kind and the person's votes (free, no AI call), and the first AI it picked writes the merged answer on the person's own key (one extra call). Set `FROZEN_AI_URL` to the real server and both steps go to it, falling back to the stand-in if it's down. Code: `lib/frozen.ts`.
 
