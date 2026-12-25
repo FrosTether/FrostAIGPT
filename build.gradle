@@ -122,7 +122,7 @@ android {
         versionCode 213
         versionName "0.15.16-frosted1"
 
-        minSdkVersion 14
+        minSdkVersion 19
         targetSdkVersion 26
 
         vectorDrawables.useSupportLibrary = true
