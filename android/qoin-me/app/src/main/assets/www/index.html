@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src blob: data:; connect-src 'none'">
+<title>Qoin.me</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="mark">Qoin.me</div>
+  <p class="sub">One sound key for Finux</p>
+</header>
+
+<main>
+  <!-- home -->
+  <section id="home" class="card">
+    <h1>Your Finux key is four seconds of sound</h1>
+    <p>Qoin.me makes one key sound, locked with 25 words. The same key opens your Finux services:</p>
+    <ul class="svc">
+      <li><b>Frosted</b> and <b>Frosted SMS</b>: your fOTR ID</li>
+      <li><b>qoin.me</b> and <b>My.Qoin</b>: your quantum-resistant wallet (ML-DSA-87)</li>
+      <li><b>LibreTY</b>: sign-in, coming later</li>
+    </ul>
+    <p id="home-err" class="err" hidden></p>
+    <button class="gold" id="go-make">Make my key</button>
+    <button class="ghost" id="go-check">Check a key sound I have</button>
+    <p class="fine">Works fully offline. This app has no internet access, so nothing you make here leaves your phone unless you save or share it.</p>
+  </section>
+
+  <!-- make 1: tone -->
+  <section id="tone" class="card" hidden>
+    <h2>Pick your key's tone</h2>
+    <p>Your key sound opens with this solfeggio tone. It only names the key; the key itself comes from your phone's random generator.</p>
+    <div id="tones" class="tones"></div>
+    <button class="ghost back">Back</button>
+  </section>
+
+  <!-- make 2: phrase -->
+  <section id="phrase" class="card" hidden>
+    <h2>Write down these 25 words</h2>
+    <p class="warn">Use paper, not a screenshot. The words and the sound together open everything. Keep them in different places.</p>
+    <ol id="words" class="words"></ol>
+    <label class="tick"><input type="checkbox" id="wrote"> I wrote all 25 words down</label>
+    <button class="gold" id="go-confirm" disabled>Next</button>
+    <button class="ghost back">Start over</button>
+  </section>
+
+  <!-- make 3: confirm -->
+  <section id="confirm" class="card" hidden>
+    <h2>Check three words</h2>
+    <p>Type these words from your paper.</p>
+    <div id="asks"></div>
+    <p id="confirm-err" class="err" hidden></p>
+    <button class="gold" id="go-lock">Make my key sound</button>
+    <button class="ghost" id="go-phrase">Show the words again</button>
+  </section>
+
+  <!-- working -->
+  <section id="busy" class="card" hidden>
+    <h2 id="busy-title">Locking your key</h2>
+    <div class="spin"></div>
+    <p>This takes a few seconds on purpose, so nobody can guess your words quickly.</p>
+  </section>
+
+  <!-- make 4: done -->
+  <section id="done" class="card" hidden>
+    <h2>Your key sound is ready</h2>
+    <audio id="player" controls></audio>
+    <button class="gold" id="save">Save key sound</button>
+    <p id="saved" class="ok" hidden></p>
+    <div class="ids" id="ids-made"></div>
+    <p class="fine">Save a second copy somewhere else, like a USB stick or your own cloud folder. If you lose the sound, the 25 words alone can't bring it back.</p>
+    <button class="ghost" id="finish">Done</button>
+  </section>
+
+  <!-- check -->
+  <section id="check" class="card" hidden>
+    <h2>Check a key sound</h2>
+    <p>Pick a Qoin.me or mQoin key sound (.wav) and type its 25 words.</p>
+    <input type="file" id="file" accept="audio/wav,audio/x-wav,audio/*,.wav">
+    <p id="file-info" class="fine"></p>
+    <textarea id="check-words" rows="4" placeholder="25 words, separated by spaces" autocomplete="off" autocapitalize="none" spellcheck="false"></textarea>
+    <p id="check-err" class="err" hidden></p>
+    <button class="gold" id="go-open">Open key</button>
+    <div class="ids" id="ids-checked"></div>
+    <button class="ghost back">Back</button>
+  </section>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,35 @@
+plugins { id 'com.android.application' }
+
+android {
+    namespace 'tech.finux.qoinme'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'tech.finux.qoinme'
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName '1.0.0'
+    }
+    signingConfigs {
+        release {
+            storeFile file(System.getenv('QOINME_KEYSTORE') ?: 'qoinme-release.jks')
+            storePassword System.getenv('QOINME_KEYSTORE_PASSWORD') ?: ''
+            keyAlias 'qoinme'
+            keyPassword System.getenv('QOINME_KEYSTORE_PASSWORD') ?: ''
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.release
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'androidx.webkit:webkit:1.12.1'
+}

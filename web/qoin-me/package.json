@@ -1,0 +1,12 @@
+{
+  "name": "qoin-me-web",
+  "private": true,
+  "type": "module",
+  "description": "Qoin.me key maker page, bundled into the Android app's assets/www",
+  "scripts": {
+    "build": "esbuild app.js --bundle --format=iife --target=es2020,chrome80 --minify --legal-comments=inline --outfile=../../android/qoin-me/app/src/main/assets/www/app.js && cp index.html style.css ../../android/qoin-me/app/src/main/assets/www/",
+    "test": "node --test test.mjs"
+  },
+  "devDependencies": { "esbuild": "0.25.12", "jsdom": "25.0.1" },
+  "dependencies": { "@noble/hashes": "2.0.1", "@noble/curves": "2.0.1" }
+}
