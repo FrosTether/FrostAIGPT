@@ -55,7 +55,7 @@ dependencies {
     compile 'com.github.bumptech.glide:glide:3.7.0'
     compile 'com.makeramen:roundedimageview:2.1.0'
     compile 'com.pnikosis:materialish-progress:1.5'
-    compile project (':org.greenrobot.eventbus')
+    compile 'org.greenrobot:eventbus:3.0.0'
     compile 'pl.tajchert:waitingdots:0.1.0'
     compile 'com.melnykov:floatingactionbutton:1.3.0'
     compile 'com.google.zxing:android-integration:3.1.0'
@@ -71,9 +71,9 @@ dependencies {
         exclude group: 'com.android.support', module: 'support-v4'
     }
 
-    compile project (path: ':org.whispersystems.jobmanager')
-    compile project (path: ':org.whispersystems.libpastelog')
-    compile project (path: ':org.whispersystems.libsignal')
+    compile 'org.whispersystems:jobmanager:1.0.2'
+    compile 'org.whispersystems:libpastelog:1.1.2'
+    compile 'org.whispersystems:signal-protocol-android:2.4.0'
 
     compile 'com.annimon:stream:1.2.1'
     compile ('com.takisoft.fix:colorpicker:0.9.1') {
@@ -86,7 +86,7 @@ dependencies {
     compile 'com.fasterxml.jackson.core:jackson-databind:2.8.7'
     compile 'com.googlecode.libphonenumber:libphonenumber:8.3.3'
 
-    compile project (':com.amulyakhare.textdrawable')
+    compile 'com.amulyakhare:com.amulyakhare.textdrawable:1.0.1'
 
     compile ('com.klinkerapps:android-smsmms:5.1.4')
 
