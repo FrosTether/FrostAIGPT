@@ -123,8 +123,10 @@ android {
     useLibrary 'org.apache.http.legacy'
 
     defaultConfig {
-        versionCode 212
-        versionName "0.15.16"
+        // Frosted SMS: own app id so it installs beside Silence.
+        applicationId "tech.finux.frosted.sms"
+        versionCode 213
+        versionName "0.15.16-frosted1"
 
         minSdkVersion 14
         targetSdkVersion 26
