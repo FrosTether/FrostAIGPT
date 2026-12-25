@@ -106,10 +106,16 @@ export function stripeEvent(evt: any, env?: PayEnv): PayEvent {
     const userId = s.client_reference_id;
     const externalRef = id(s.subscription);
     const link = id(s.payment_link);
-    // Which plan this Payment Link sells. Without env (tests of parsing alone) the amount decides.
-    const plan: PaidPlanId | null = env
-      ? (link && link === env.STRIPE_PAYMENT_LINK_ID ? "pro" : link && link === env.STRIPE_LIGHT_LINK_ID ? "light" : null)
-      : planForAmount(s.amount_subtotal);
+    // Which plan this Payment Link sells: a configured plink_ id decides when it matches,
+    // otherwise the exact amount paid does (Jacob, Dec 25: "Go by amount"), so with no ids set
+    // any of his $5 links gives Light and any $13 link gives Pro.
+    const byId: PaidPlanId | null = env && link
+      ? (env.STRIPE_PAYMENT_LINK_ID && link === env.STRIPE_PAYMENT_LINK_ID ? "pro" : env.STRIPE_LIGHT_LINK_ID && link === env.STRIPE_LIGHT_LINK_ID ? "light" : null)
+      : null;
+    // A plan whose plink_ id is configured only sells through that link.
+    const byAmount = planForAmount(s.amount_subtotal);
+    const idFor = (p: PaidPlanId) => (p === "pro" ? env?.STRIPE_PAYMENT_LINK_ID : env?.STRIPE_LIGHT_LINK_ID);
+    const plan: PaidPlanId | null = byId ?? (byAmount && !idFor(byAmount) ? byAmount : null);
     if (api || !plan || s.mode !== "subscription" || typeof userId !== "string" || !USER_ID_RE.test(userId) ||
         typeof externalRef !== "string" || !externalRef || s.payment_status !== "paid" ||
         s.currency !== "usd" || s.amount_subtotal !== PLANS[plan].priceCents ||
@@ -271,7 +277,9 @@ function paymentLink(env: PayEnv, plan: PaidPlanId = "pro"): string | null {
   const [url, linkId] = plan === "pro" ? [env.STRIPE_PAYMENT_LINK, env.STRIPE_PAYMENT_LINK_ID] : [env.STRIPE_LIGHT_LINK, env.STRIPE_LIGHT_LINK_ID];
   try {
     const u = new URL(url ?? "");
-    return u.protocol === "https:" && u.host === "buy.stripe.com" && !u.username && !u.password && /^plink_[A-Za-z0-9]+$/.test(linkId ?? "") ? u.toString() : null;
+    // The plink_ id is optional: without it the webhook matches the plan by amount.
+    const idOk = !linkId || /^plink_[A-Za-z0-9]+$/.test(linkId);
+    return u.protocol === "https:" && u.host === "buy.stripe.com" && !u.username && !u.password && idOk ? u.toString() : null;
   } catch { return null; }
 }
 

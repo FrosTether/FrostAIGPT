@@ -52,7 +52,8 @@ FrozenGPT is an installable web app: it has a manifest, icons, a service worker 
 | `MODEL_PRICES` | var | JSON, cents per million tokens: `{"openai:<model>":[in,out]}` |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `XAI_API_KEY`, `GEMINI_API_KEY`, `META_API_KEY` | secrets, optional | owner only; customers always use their own keys |
 | `STRIPE_WEBHOOK_SECRET` | secret | required for either Stripe mode |
-| `STRIPE_PAYMENT_LINK`, `STRIPE_PAYMENT_LINK_ID` | vars | Pro buy.stripe.com URL and its matching plink_ identifier |
+| `STRIPE_PAYMENT_LINK`, `STRIPE_PAYMENT_LINK_ID` | vars | Pro buy.stripe.com URL; the plink_ id is optional. Without ids the exact amount paid picks the plan ($5 Light, $13 Pro) |
+| `STRIPE_LIGHT_LINK`, `STRIPE_LIGHT_LINK_ID` | vars | Light buy.stripe.com URL; plink_ id optional, as above |
 | `STRIPE_PORTAL_LINK` | var | Stripe portal login URL for Payment Link customers |
 | `STRIPE_SECRET_KEY`, `STRIPE_PRICE_PRO` | secret and var | optional API checkout mode takes precedence when both are set |
 | `PUBLIC_URL` | var | e.g. `https://frozengpt.finux.tech` |

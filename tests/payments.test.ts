@@ -295,3 +295,27 @@ test("Light plan: its own Payment Link sells Light, a portal switch to the Pro p
   await deliver(db, s("evp", 1300, 102), env);
   assert.equal(resolvePlan(FK, env, asSub(sub(raw, FK))).id, "pro");
 });
+
+test("Payment Links without plink_ ids: the exact amount paid picks the plan (Jacob, Dec 25)", async () => {
+  const env: PayEnv = { OWNER_USER_IDS: "jacob", STRIPE_WEBHOOK_SECRET: "whsec_test", STRIPE_PAYMENT_LINK: "https://buy.stripe.com/test_pro", STRIPE_LIGHT_LINK: "https://buy.stripe.com/test_light" };
+  const opts = await (await handleBilling(new Request("https://x/api/billing/options"), env, d1().db, FK)).json();
+  assert.deepEqual(opts.stripePlans, ["light", "pro"]);
+  const c = await handleBilling(new Request("https://x/api/billing/checkout", { method: "POST", body: '{"processor":"stripe","plan":"light"}' }), env, d1().db, FK);
+  assert.equal(new URL((await c.json()).url).pathname, "/test_light");
+
+  // $13 through any of his links gives Pro.
+  const pro = d1();
+  await deliver(pro.db, checkout({ payment_link: "plink_any13" }), env);
+  assert.equal(pro.raw.prepare(`SELECT plan FROM stripe_state WHERE subscription_id='sub_1'`).get()?.plan, "pro");
+
+  // $5 through another link gives Light.
+  const light = d1();
+  await deliver(light.db, checkout({ payment_link: "plink_other5", amount_subtotal: 500, amount_total: 500 }), env);
+  assert.equal(light.raw.prepare(`SELECT plan FROM stripe_state WHERE subscription_id='sub_1'`).get()?.plan, "light");
+
+  // $12.99 isn't a plan price, and a checkout that didn't come from a Payment Link counts for nothing.
+  const odd = d1();
+  await deliver(odd.db, checkout({ payment_link: "plink_1299", amount_subtotal: 1299, amount_total: 1299 }), env);
+  await deliver(odd.db, { ...checkout({ payment_link: null }), id: "evt_nolink" }, env);
+  assert.equal(odd.raw.prepare(`SELECT * FROM stripe_state`).get(), undefined);
+});
