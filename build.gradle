@@ -72,7 +72,7 @@ dependencies {
 
     compile 'org.whispersystems:jobmanager:1.0.2'
     compile 'org.whispersystems:libpastelog:1.1.2'
-    compile 'org.whispersystems:signal-protocol-android:2.6.2'
+    compile 'org.whispersystems:signal-protocol-android:2.8.1'
 
     compile 'com.annimon:stream:1.2.1'
 
