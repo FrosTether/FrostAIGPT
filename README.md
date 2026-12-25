@@ -1,7 +1,7 @@
 # Qoin.me
 
-A small Android app with one job: make your 4-second quantum-resistant key sound, locked with
-25 words, which Finux services (Frosted, Frosted SMS, qoin.me, My.Qoin, later LibreTY) use as
+A small Android app with one job: make your 4-second quantum-resistant key sound and a
+password-locked backup (save it to Google Drive), which Finux services (Frosted, Frosted SMS, qoin.me, My.Qoin, later LibreTY) use as
 their one master key. See `KEY-FORMAT.md`.
 
 - `android/qoin-me`: the app (Java + a bundled page in `assets/www`). No internet permission,

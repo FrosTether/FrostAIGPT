@@ -22,7 +22,7 @@ import java.io.OutputStream;
 
 /**
  * Qoin.me: makes the one Finux master key, an mQoin SINE4 v3 key sound (four seconds of sine
- * tones) locked with 25 words. All the key work happens in the bundled page (assets/www).
+ * tones), and a backup file locked with the user's password that they can save to Google Drive. All the key work happens in the bundled page (assets/www).
  * The app has no internet permission, keeps nothing on the phone, and blocks screenshots so
  * the 25 words can't end up in a screenshot or the recent-apps preview.
  */
@@ -90,9 +90,10 @@ public class MainActivity extends Activity {
     }
 
     private class Bridge {
-        /** Asks where to save the key sound, then writes it there. Calls qoinSaved(ok) when done. */
+        /** Asks where to save a file (the key sound or the backup), then writes it there. Calls qoinSaved(ok). */
         @JavascriptInterface
-        public void saveFile(final String name, final String base64) {
+        public void saveFile(final String name, final String base64, final String mime) {
+            final String type = "application/json".equals(mime) ? "application/json" : "audio/wav";
             final byte[] bytes;
             try {
                 bytes = Base64.decode(base64, Base64.DEFAULT);
@@ -104,7 +105,7 @@ public class MainActivity extends Activity {
                 pendingSave = bytes;
                 Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT)
                         .addCategory(Intent.CATEGORY_OPENABLE)
-                        .setType("audio/wav")
+                        .setType(type)
                         .putExtra(Intent.EXTRA_TITLE, name);
                 try {
                     startActivityForResult(i, SAVE_FILE);

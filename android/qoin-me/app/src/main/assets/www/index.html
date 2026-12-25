@@ -17,7 +17,7 @@
   <!-- home -->
   <section id="home" class="card">
     <h1>Your Finux key is four seconds of sound</h1>
-    <p>Qoin.me makes one key sound, locked with 25 words. The same key opens your Finux services:</p>
+    <p>Qoin.me makes one key sound and a backup locked with your password. The same key opens your Finux services:</p>
     <ul class="svc">
       <li><b>Frosted</b> and <b>Frosted SMS</b>: your fOTR ID</li>
       <li><b>qoin.me</b> and <b>My.Qoin</b>: your quantum-resistant wallet (ML-DSA-87)</li>
@@ -25,8 +25,8 @@
     </ul>
     <p id="home-err" class="err" hidden></p>
     <button class="gold" id="go-make">Make my key</button>
-    <button class="ghost" id="go-check">Check a key sound I have</button>
-    <p class="fine">Works fully offline. This app has no internet access, so nothing you make here leaves your phone unless you save or share it.</p>
+    <button class="ghost" id="go-check">Restore or check a key</button>
+    <p class="fine">Works fully offline. This app has no internet access, so nothing leaves your phone unless you save it, for example to your Google Drive.</p>
   </section>
 
   <!-- make 1: tone -->
@@ -37,7 +37,20 @@
     <button class="ghost back">Back</button>
   </section>
 
-  <!-- make 2: phrase -->
+  <!-- make 2: password -->
+  <section id="pw" class="card" hidden>
+    <h2>Pick a backup password</h2>
+    <p>Your backup file is locked with this password, so you can bring your key back from Google Drive on any phone. Nothing to write down.</p>
+    <input type="password" id="pw1" placeholder="Password, 12 or more characters" autocomplete="new-password">
+    <input type="password" id="pw2" placeholder="Same password again" autocomplete="new-password">
+    <p class="fine">Make it one you won't forget. Nobody, not even Finux, can reset it. A short sentence works well.</p>
+    <p id="pw-err" class="err" hidden></p>
+    <button class="gold" id="go-make-pw">Make my key</button>
+    <button class="ghost" id="go-words">Use 25 words on paper instead</button>
+    <button class="ghost back">Back</button>
+  </section>
+
+  <!-- make 2b: phrase (paper option) -->
   <section id="phrase" class="card" hidden>
     <h2>Write down these 25 words</h2>
     <p class="warn">Use paper, not a screenshot. The words and the sound together open everything. Keep them in different places.</p>
@@ -61,30 +74,47 @@
   <section id="busy" class="card" hidden>
     <h2 id="busy-title">Locking your key</h2>
     <div class="spin"></div>
-    <p>This takes a few seconds on purpose, so nobody can guess your words quickly.</p>
+    <p>This can take up to a minute on purpose, so nobody can guess your key or password quickly.</p>
   </section>
 
   <!-- make 4: done -->
   <section id="done" class="card" hidden>
-    <h2>Your key sound is ready</h2>
+    <h2>Your key is ready</h2>
     <audio id="player" controls></audio>
+    <div id="backup-box">
+      <button class="gold" id="save-backup">Save backup to Google Drive</button>
+      <p class="fine">In the save screen, open the menu and pick Drive. Then save the key sound too.</p>
+      <p id="saved-backup" class="ok" hidden></p>
+    </div>
     <button class="gold" id="save">Save key sound</button>
     <p id="saved" class="ok" hidden></p>
     <div class="ids" id="ids-made"></div>
-    <p class="fine">Save a second copy somewhere else, like a USB stick or your own cloud folder. If you lose the sound, the 25 words alone can't bring it back.</p>
+    <button class="ghost" id="show-words">Show my 25 words (optional)</button>
+    <ol id="done-words" class="words" hidden></ol>
     <button class="ghost" id="finish">Done</button>
   </section>
 
   <!-- check -->
   <section id="check" class="card" hidden>
-    <h2>Check a key sound</h2>
-    <p>Pick a Qoin.me or mQoin key sound (.wav) and type its 25 words.</p>
-    <input type="file" id="file" accept="audio/wav,audio/x-wav,audio/*,.wav">
-    <p id="file-info" class="fine"></p>
-    <textarea id="check-words" rows="4" placeholder="25 words, separated by spaces" autocomplete="off" autocapitalize="none" spellcheck="false"></textarea>
+    <h2>Restore or check a key</h2>
+    <div class="seg"><button id="mode-backup" class="on">Backup + password</button><button id="mode-words">Key sound + words</button></div>
+    <div id="by-backup">
+      <p>Pick your Qoin.me backup file (from Google Drive or anywhere) and type its password.</p>
+      <input type="file" id="bfile" accept="application/json,.json,*/*">
+      <p id="bfile-info" class="fine"></p>
+      <input type="password" id="bpw" placeholder="Backup password" autocomplete="current-password">
+    </div>
+    <div id="by-words" hidden>
+      <p>Pick a Qoin.me or mQoin key sound (.wav) and type its 25 words.</p>
+      <input type="file" id="file" accept="audio/wav,audio/x-wav,audio/*,.wav">
+      <p id="file-info" class="fine"></p>
+      <textarea id="check-words" rows="4" placeholder="25 words, separated by spaces" autocomplete="off" autocapitalize="none" spellcheck="false"></textarea>
+    </div>
     <p id="check-err" class="err" hidden></p>
     <button class="gold" id="go-open">Open key</button>
     <div class="ids" id="ids-checked"></div>
+    <button class="gold" id="save-restored" hidden>Save key sound</button>
+    <p id="saved-restored" class="ok" hidden></p>
     <button class="ghost back">Back</button>
   </section>
 </main>

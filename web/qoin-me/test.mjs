@@ -21,3 +21,16 @@ test('make, save, read back, unlock', async () => {
   assert.deepEqual(back, seed);
   assert.equal(M.fotrId(back), M.fotrId(seed));
 });
+import * as B from './backup.js';
+test('backup file: password opens it, wrong password and edits are refused', async () => {
+  const seed = S.newSeed(), phrase = S.newPhrase();
+  const body = await S.lockSeed(seed, phrase, 1);
+  const file = await B.seal({ phrase, body, seed }, 'correct horse battery');
+  assert.ok(!file.includes(phrase.split(' ')[0] + ' '));
+  const back = await B.open(file, 'correct horse battery');
+  assert.deepEqual(back.seed, seed); assert.equal(back.phrase, phrase); assert.deepEqual(back.body, body);
+  await assert.rejects(B.open(file, 'wrong horse battery'), /does not open/);
+  const doc = JSON.parse(file); doc.address = doc.address.replace(/^./, (c) => (c === 'a' ? 'b' : 'a'));
+  await assert.rejects(B.open(JSON.stringify(doc), 'correct horse battery'), /does not open/);
+  await assert.rejects(B.seal({ phrase, body, seed }, 'short'), /12 characters/);
+});
