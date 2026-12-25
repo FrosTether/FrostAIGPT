@@ -74,15 +74,23 @@ export async function keyIdCode(spkiBytes) {
   return 'FR-' + s;
 }
 
-/** Makes a new fOTR identity and seals it with the XMPP login into a sound key WAV. */
-export async function makeSoundKey({ jid, password, passphrase }) {
-  const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
-  const spki = await crypto.subtle.exportKey('spki', pair.publicKey);
-  const pkcs8 = await crypto.subtle.exportKey('pkcs8', pair.privateKey);
-  const payload = new TextEncoder().encode(JSON.stringify({
-    v: 1, app: 'Frosted', jid, password, fotr: { alg: 'ECDSA-P256', spki: b64(spki), pkcs8: b64(pkcs8) },
-    made: new Date().toISOString()
-  }));
+/**
+ * Seals the XMPP login and an fOTR identity into a sound key WAV. One file works in both Frosted
+ * apps: pass `existing` (an opened sound key) to keep its Frosted SMS key and its fOTR identity.
+ */
+export async function makeSoundKey({ jid, password, passphrase, existing }) {
+  let fotr = existing && existing.fotr && existing.fotr.spki && existing.fotr.pkcs8 ? existing.fotr : null;
+  if (!fotr) {
+    const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+    fotr = {
+      alg: 'ECDSA-P256',
+      spki: b64(await crypto.subtle.exportKey('spki', pair.publicKey)),
+      pkcs8: b64(await crypto.subtle.exportKey('pkcs8', pair.privateKey))
+    };
+  }
+  const data = { v: 2, app: 'Frosted', jid, password, fotr, made: new Date().toISOString() };
+  if (existing && existing.sms) data.sms = existing.sms;
+  const payload = new TextEncoder().encode(JSON.stringify(data));
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const nonce = crypto.getRandomValues(new Uint8Array(12));
   const header = new Uint8Array([...MAGIC, ALG, ...salt]);
@@ -90,7 +98,7 @@ export async function makeSoundKey({ jid, password, passphrase }) {
   const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce, additionalData: header }, key, payload));
   const packet = new Uint8Array(header.length + nonce.length + ct.length);
   packet.set(header); packet.set(nonce, header.length); packet.set(ct, header.length + nonce.length);
-  return { wav: bytesToWav(packet), id: await keyIdCode(spki) };
+  return { wav: bytesToWav(packet), id: await keyIdCode(unb64(fotr.spki)), hasSms: !!data.sms };
 }
 
 /** Opens a sound key WAV with its passphrase. Throws on a wrong passphrase or a damaged file. */
@@ -111,9 +119,16 @@ export async function openSoundKey(wavBuffer, passphrase) {
   } catch {
     throw new Error('Wrong passphrase, or the sound key file was changed.');
   }
+  return readSealed(plain);
+}
+
+async function readSealed(plain) {
   const data = JSON.parse(new TextDecoder().decode(plain));
-  if (!data || !data.jid || !data.fotr || !data.fotr.spki) throw new Error('This sound key is missing its account.');
-  return { jid: data.jid, password: data.password, id: await keyIdCode(unb64(data.fotr.spki)) };
+  if (!data || typeof data !== 'object') throw new Error('This isn\u2019t a Frosted fOTR sound key.');
+  const id = data.fotr && data.fotr.spki ? await keyIdCode(unb64(data.fotr.spki)) : '';
+  // Frosted SMS keeps its key under "sms" (or "identity" in its first version).
+  const sms = data.sms || (data.app === 'Frosted SMS' && data.identity ? { identity: data.identity } : null);
+  return { jid: data.jid || '', password: data.password, id, fotr: data.fotr || null, sms };
 }
 
 export function wavToBase64(buf) {

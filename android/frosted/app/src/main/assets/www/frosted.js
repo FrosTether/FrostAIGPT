@@ -100,6 +100,10 @@ function openSignIn() {
     c.status('Opening your sound key…');
     try {
       const key = await openSoundKey(await file.files[0].arrayBuffer(), pass.value);
+      if (!key.jid) {
+        throw new Error('This sound key only has your Frosted SMS key so far. Sign in with your chat account, ' +
+          'then use Save sound key and pick this file to add your account to it.');
+      }
       localStorage.setItem('fotr_id:' + bare(key.jid), key.id);
       if (api.connection.connected()) await api.user.logout();
       c.status('Signing in as ' + key.jid + '…');
@@ -119,10 +123,15 @@ function openSave() {
   const pw = field('Your account password', 'password', 'current-password');
   const p1 = field('New passphrase (8+ characters)', 'password', 'new-password');
   const p2 = field('Passphrase again', 'password', 'new-password');
+  const existingLabel = el('div', { className: 'fk-note', textContent:
+    'Optional: pick your Frosted SMS sound key to put both in one file. Then use that file\u2019s passphrase above.' });
+  const existingFile = el('input', { type: 'file', accept: 'audio/wav,audio/x-wav,.wav', className: 'fk-file' });
   const go = el('button', { className: 'fk-gold', textContent: 'Make sound key' });
   const c = card('Save your fOTR sound key',
-    'This seals ' + jid + ' and a new fOTR identity into a sound file, locked with your passphrase. ' +
-    'Keep it somewhere safe: anyone with the file and passphrase can sign in as you.', pw, p1, p2, go);
+    'This seals ' + jid + ' and your fOTR identity into a sound file, locked with your passphrase. ' +
+    'The same file also works in Frosted SMS. ' +
+    'Keep it somewhere safe: anyone with the file and passphrase can sign in as you.',
+    pw, p1, p2, existingLabel, existingFile, go);
   go.onclick = async () => {
     const live = api.connection.get();
     if (!pw.value) return c.status('Type your account password.', true);
@@ -134,7 +143,15 @@ function openSave() {
     go.disabled = true;
     c.status('Making your sound key…');
     try {
-      const { wav, id } = await makeSoundKey({ jid, password: pw.value, passphrase: p1.value });
+      let existing = null;
+      if (existingFile.files[0]) {
+        try {
+          existing = await openSoundKey(await existingFile.files[0].arrayBuffer(), p1.value);
+        } catch (e) {
+          throw new Error('Couldn\u2019t open that sound key with this passphrase. Use the passphrase it was made with.');
+        }
+      }
+      const { wav, id } = await makeSoundKey({ jid, password: pw.value, passphrase: p1.value, existing });
       const name = 'Frosted-key-' + jid.split('@')[0].replace(/[^a-z0-9._-]/gi, '') + '.wav';
       if (!bridge) throw new Error('Saving files works in the Frosted app.');
       bridge.saveFile(name, wavToBase64(wav), 'audio/wav');
