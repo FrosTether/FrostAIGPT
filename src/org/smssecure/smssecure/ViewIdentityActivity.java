@@ -45,10 +45,12 @@ public class ViewIdentityActivity extends KeyScanningActivity {
   private IdentityKey identityKey;
   private FotrKeyFlow fotrKeyFlow;
   private int         subscriptionId;
+  private MasterSecret masterSecret;
 
   @Override
   protected void onCreate(Bundle icicle, @NonNull MasterSecret masterSecret) {
     subscriptionId = getIntent().getIntExtra("subscription_id", SubscriptionManagerCompat.getDefaultMessagingSubscriptionId().or(-1));
+    this.masterSecret = masterSecret;
     fotrKeyFlow    = new FotrKeyFlow(this, masterSecret, subscriptionId);
 
     getIntent().putExtra(ViewIdentityActivity.IDENTITY_KEY,
