@@ -61,6 +61,25 @@ async function wrappingKey(passphrase, salt) {
 const b64 = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes)));
 const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 
+// A display ID alone cannot establish that the backup contains its matching private key.
+// Verify a local challenge without exporting key material or signing any peer input.
+async function validateIdentity(identity) {
+  const alg = { name: 'ECDSA', namedCurve: 'P-256' };
+  const signAlg = { name: 'ECDSA', hash: 'SHA-256' };
+  try {
+    if (identity.alg !== 'ECDSA-P256' || typeof identity.spki !== 'string' ||
+        typeof identity.pkcs8 !== 'string' || identity.spki.length > 1024 ||
+        identity.pkcs8.length > 4096) throw new Error();
+    const pub = await crypto.subtle.importKey('spki', unb64(identity.spki), alg, false, ['verify']);
+    const priv = await crypto.subtle.importKey('pkcs8', unb64(identity.pkcs8), alg, false, ['sign']);
+    const challenge = crypto.getRandomValues(new Uint8Array(32));
+    const signature = await crypto.subtle.sign(signAlg, priv, challenge);
+    if (!await crypto.subtle.verify(signAlg, pub, signature, challenge)) throw new Error();
+  } catch {
+    throw new Error('Invalid or mismatched fOTR identity. Keep your original backup.');
+  }
+}
+
 /** fOTR key ID shown as FR-XXXX-XXXX: first 40 bits of SHA-256 of the public key (SPKI). */
 export async function keyIdCode(spkiBytes) {
   const h = new Uint8Array(await crypto.subtle.digest('SHA-256', spkiBytes));
@@ -79,7 +98,8 @@ export async function keyIdCode(spkiBytes) {
  * apps: pass `existing` (an opened sound key) to keep its Frosted SMS key and its fOTR identity.
  */
 export async function makeSoundKey({ jid, password, passphrase, existing }) {
-  let fotr = existing && existing.fotr && existing.fotr.spki && existing.fotr.pkcs8 ? existing.fotr : null;
+  let fotr = existing?.fotr ?? null;
+  if (fotr !== null) await validateIdentity(fotr);
   if (!fotr) {
     const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
     fotr = {
@@ -125,7 +145,8 @@ export async function openSoundKey(wavBuffer, passphrase) {
 async function readSealed(plain) {
   const data = JSON.parse(new TextDecoder().decode(plain));
   if (!data || typeof data !== 'object') throw new Error('This isn\u2019t a Frosted fOTR sound key.');
-  const id = data.fotr && data.fotr.spki ? await keyIdCode(unb64(data.fotr.spki)) : '';
+  if (data.fotr != null) await validateIdentity(data.fotr);
+  const id = data.fotr ? await keyIdCode(unb64(data.fotr.spki)) : '';
   // Frosted SMS keeps its key under "sms" (or "identity" in its first version).
   const sms = data.sms || (data.app === 'Frosted SMS' && data.identity ? { identity: data.identity } : null);
   return { jid: data.jid || '', password: data.password, id, fotr: data.fotr || null, sms };
@@ -136,4 +157,47 @@ export function wavToBase64(buf) {
   let s = '';
   for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(s);
+}
+
+
+// Internal experimental transport. Never pass credentials, backup WAVs or plaintext.
+// The session adapter must authenticate the protocol context inside its encrypted
+// payload, enforce replay policy and verify the peer. No network or automatic fallback.
+const MESSAGE_CONTEXT = 'finux/fotr/message/1';
+const MESSAGE_MAGIC = [70, 77, 83, 71, 1]; // FMSG + version, separate from FOTR1
+const MAX_PACKET = 8192;
+const STRIDE = SAMPLES_PER_BIT * 8 * 2;
+function checkPacket(bytes) {
+  if (!(bytes instanceof Uint8Array) || bytes.length < 16 || bytes.length > MAX_PACKET ||
+      MAGIC.every((b, i) => bytes[i] === b)) throw new Error('Invalid sealed message.');
+}
+
+export async function sealWaveMessage(session, message) {
+  const sealed = await session.seal(MESSAGE_CONTEXT, message);
+  checkPacket(sealed);
+  const frame = new Uint8Array(7 + sealed.length);
+  frame.set(MESSAGE_MAGIC);
+  new DataView(frame.buffer).setUint16(5, sealed.length);
+  frame.set(sealed, 7);
+  return bytesToWav(frame);
+}
+
+export async function openWaveMessage(session, wav) {
+  // Accept only the canonical lossless PCM file. Reject transcoding and partial frames.
+  const n = wav.byteLength - 44;
+  if (n < 23 * STRIDE || n > (MAX_PACKET + 7) * STRIDE || n % STRIDE)
+    throw new Error('Invalid message size.');
+  const header = new Uint8Array(bytesToWav(new Uint8Array(0)));
+  const view = new DataView(header.buffer);
+  view.setUint32(4, 36 + n, true);
+  view.setUint32(40, n, true);
+  const actual = new Uint8Array(wav, 0, 44);
+  if (!header.every((v, i) => actual[i] === v)) throw new Error('Invalid message WAV.');
+  const frame = wavToBytes(wav);
+  if (!MESSAGE_MAGIC.every((v, i) => frame[i] === v) ||
+      new DataView(frame.buffer).getUint16(5) !== frame.length - 7)
+    throw new Error('Invalid message frame.');
+  const sealed = frame.slice(7);
+  checkPacket(sealed);
+  return session.open(MESSAGE_CONTEXT, sealed);
 }
