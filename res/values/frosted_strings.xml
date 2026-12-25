@@ -4,7 +4,7 @@
     <string name="FotrKey_menu_restore">Restore from fOTR sound key</string>
     <string name="FotrKey_id">fOTR ID %s</string>
     <string name="FotrKey_save_title">Save your fOTR sound key</string>
-    <string name="FotrKey_save_message">This saves your identity key as a sound file, locked with a passphrase. Anyone with the file and the passphrase could pretend to be you, so keep both safe.</string>
+    <string name="FotrKey_save_message">This saves your identity key as a sound file, locked with a passphrase. The same file also works in the Frosted chat app. Anyone with the file and the passphrase could pretend to be you, so keep both safe.</string>
     <string name="FotrKey_new_passphrase">New passphrase (8+ characters)</string>
     <string name="FotrKey_passphrase_again">Passphrase again</string>
     <string name="FotrKey_passphrase">Passphrase</string>
@@ -17,7 +17,7 @@
     <string name="FotrKey_failed">Something went wrong with the sound key.</string>
     <string name="FotrKey_restore_title">Open your fOTR sound key</string>
     <string name="FotrKey_wrong_passphrase">Wrong passphrase, or the sound key file was changed.</string>
-    <string name="FotrKey_not_frosted_sms">This sound key isn\'t from Frosted SMS.</string>
+    <string name="FotrKey_not_frosted_sms">This isn\'t a Frosted sound key.</string>
     <string name="FotrKey_replace_title">Replace your identity key?</string>
     <string name="FotrKey_replace_message">Your identity key will become the one in this sound key (fOTR ID %s). Encrypted chats may need to start again.</string>
     <string name="FotrKey_replace">Replace</string>
@@ -26,4 +26,7 @@
     <string name="FotrKey_later">Later</string>
     <string name="FotrKey_open_key_screen">Save it now</string>
     <string name="frosted_quantum_resistant">quantum-resistant</string>
+    <string name="FotrKey_add_title">Add Frosted SMS to this sound key?</string>
+    <string name="FotrKey_add_message">This sound key has your Frosted chat account but no Frosted SMS key yet. Add your Frosted SMS key, so one file and one passphrase work in both apps. You\'ll save it as a new file.</string>
+    <string name="FotrKey_add">Add</string>
 </resources>
