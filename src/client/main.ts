@@ -14,7 +14,9 @@ const PROVIDERS: { id: ProviderId; label: string; color: string }[] = [
   { id: "gemini", label: "Gemini", color: "var(--gemini)" },
   { id: "meta", label: "Muse", color: "var(--meta)" },
 ];
-const LABEL_COLOR: Record<string, string> = { ...Object.fromEntries(PROVIDERS.map((p) => [p.label, p.color])), FrostWAIV: "var(--waiv)" };
+const LABEL_COLOR: Record<string, string> = { ...Object.fromEntries(PROVIDERS.map((p) => [p.label, p.color])), FrostWAIV: "var(--waiv)", "Frozen AI": "#9fe8ff" };
+/** Frozen AI's merged answer: the question's final word, built from the other AIs' answers. */
+const isFrozenLabel = (label: string) => label.split(" · ")[0] === "Frozen AI";
 // FrostWAIV, Jacob's own model, is the sixth AI: it answers from the owner's lesson pack, free.
 let waivOn = localStorage.getItem("fz_waiv") !== "0";
 let waivLessons = 0;
@@ -98,21 +100,30 @@ const closeModal = () => ($("modal") as HTMLDialogElement).close();
 // ---------- state ----------
 interface Me {
   user: { id: string; name: string }; member: boolean; owner: boolean;
-  plan: { id: string; label: string; maxProvidersPerAsk: number; crossReview: boolean; maxOwnedTeamRooms: number | null; asksPerHour: number | null; historyDays: number | null; sponsoredCentsPerMonth: number | null; images?: boolean };
+  plan: { id: string; label: string; pickModels?: boolean; maxProvidersPerAsk: number; crossReview: boolean; maxOwnedTeamRooms: number | null; asksPerHour: number | null; historyDays: number | null; sponsoredCentsPerMonth: number | null; images?: boolean };
   subscription: { status: string; current_period_end: number; provider: string } | null;
   usage: { sponsoredSpentCents: number; sponsoredLimitCents: number | null; asksLastHour: number };
   keys: string[]; serverKeys: string[]; processors: string[]; stripePlans?: ("light" | "pro")[]; wallet?: string | null;
   plans: { free: any; light: any; pro: any };
 }
 let me: Me | null = null;
+/** Free accounts use Auto (Frozen AI picks). Choosing the AIs is part of Light and Pro. */
+const canPick = () => !!me && (me.owner || me.plan.pickModels !== false);
+function needsPlan(): boolean {
+  if (canPick()) return false;
+  askMode = "auto"; saveChain();
+  toast(`On Free, Frozen AI picks the AIs for you. Choosing them yourself is part of ${APP} Light and Pro.`, true);
+  planModal();
+  return true;
+}
 let room = "private";
 const modelChoice: Partial<Record<ProviderId, string>> = JSON.parse(localStorage.getItem("fz_models") ?? "{}");
 const enabled: Partial<Record<ProviderId, boolean>> = JSON.parse(localStorage.getItem("fz_enabled") ?? '{"gemini":true,"openai":true,"anthropic":true}');
 // Pass-off builder (FrostAIGPT network): models answer one after another, each building on the last.
-// Systems: FrostWAIV picks one AI per question, one model on its own, the team side by side,
+// Systems: Auto (Frozen AI picks the AIs for each question and merges their answers), one model on its own, the team side by side,
 // a pass-off chain, or Runner (Claude plans, GPT runs it, Claude checks).
 type AskMode = "auto" | "solo" | "team" | "chain" | "runner";
-// Frost.It (the companion app on its own address) always opens on FrostWAIV picks.
+// Frost.It (the companion app on its own address) always opens on Auto.
 const FROSTIT = isFrostItHost(location.host);
 /** The app's name as people see it: Frost.It on its own address, LibreTY everywhere else. */
 const APP = FROSTIT ? "Frost.It" : "LibreTY";
@@ -125,7 +136,7 @@ if (FROSTIT) {
   document.getElementById("libre-link")?.removeAttribute("hidden");
   document.getElementById("btn-chain")?.removeAttribute("hidden");
 }
-// FrostWAIV picks first: everyone starts on it once, then their own choice sticks.
+// Auto first: everyone starts on it once, then their own choice sticks (Free stays on Auto).
 if (localStorage.getItem("fz_mode_v") !== "2") { localStorage.setItem("fz_mode", "auto"); localStorage.setItem("fz_mode_v", "2"); }
 let askMode: AskMode = (["auto", "solo", "team", "chain", "runner"] as const).find((x) => x === localStorage.getItem("fz_mode")) ?? "auto";
 let soloId: ProviderId = (PROVIDERS.find((p) => p.id === localStorage.getItem("fz_solo"))?.id) ?? "anthropic";
@@ -186,23 +197,6 @@ function setEasy(on: boolean) {
   document.body.classList.toggle("easy", on);
   $("btn-easy").textContent = on ? "Easy mode: on" : "Easy mode: off";
 }
-/** FrostWAIV picks one AI for this question from the ticked, connected ones, using its local
- * task presets. No AI is asked to choose, so picking costs nothing. */
-async function waivPick(text: string): Promise<{ pick: { id: ProviderId; model: string }; reason: string } | null> {
-  const connected = PROVIDERS.filter((p) => me!.keys.includes(p.id) || me!.serverKeys.includes(p.id));
-  const ticked = connected.filter((p) => enabled[p.id]);
-  const pool = ticked.length ? ticked : connected;
-  const rows = await Promise.all(pool.map((p) => {
-    const chosen = modelChoice[p.id]?.trim();
-    return chosen ? { id: p.id, state: "listed" as const, model: chosen }
-      : check(p.id, true, undefined, async (id) => modelCache[id] ?? (modelCache[id] = (await api<{ models: string[] }>(`/api/models/${id}`)).models));
-  }));
-  const out = recommend(rows, text, pending.some((x) => x.mime?.startsWith("image/")), intent === "build");
-  const row = rows.find((r) => r.id === out.pick);
-  if (!row?.model) return null;
-  if (!modelChoice[row.id]) { modelChoice[row.id] = row.model; localStorage.setItem("fz_models", JSON.stringify(modelChoice)); }
-  return { pick: { id: row.id, model: row.model }, reason: out.reason };
-}
 /** One AI the person can use, with a model picked for them. */
 async function easyPick(): Promise<{ id: ProviderId; model: string } | null> {
   const usable = EASY_ORDER.filter((id) => me!.keys.includes(id) || me!.serverKeys.includes(id));
@@ -237,7 +231,7 @@ $("btn-governor").onclick = () => {
   closeDrawer();
   modal(h("h2", {}, "API governor"), h("p", {}, "Auto and Save may omit older messages from each API call. Build keeps the full reply limit. Your saved chat stays intact."), h("div", { className: "drawer-foot" }, ...choices));
 };
-let lastAsk: { prompt: string; requestId: string; providers: { id: ProviderId; model: string; role?: string }[]; crossReview: boolean; attachments: Att[]; waiv?: boolean; mode?: "chain" | "runner"; admins?: ProviderId[]; intent?: "chat" | "build" } | null = null;
+let lastAsk: { prompt: string; requestId: string; providers: { id: ProviderId; model: string; role?: string }[]; crossReview: boolean; attachments: Att[]; waiv?: boolean; mode?: "chain" | "runner" | "frozen" | "team"; admins?: ProviderId[]; intent?: "chat" | "build" } | null = null;
 let pending: Att[] = [];
 
 // ---------- Android "Open with" ----------
@@ -449,6 +443,7 @@ function openDrawer() {
 /** The slide-out system picker: one model, the team side by side, or a pass-off chain. */
 function renderSystems() {
   const pick = (mode: typeof askMode, id?: ProviderId) => {
+    if (mode !== "auto" && needsPlan()) { closeDrawer(); return; }
     askMode = mode; if (id) { soloId = id; localStorage.setItem("fz_solo", id); }
     saveChain(); closeDrawer(); workspace();
   };
@@ -460,7 +455,7 @@ function renderSystems() {
   };
   const has = (id: ProviderId) => !!me && (me.keys.includes(id) || me.serverKeys.includes(id));
   $("system-list").replaceChildren(
-    row("FrostWAIV picks", "best AI for each question", askMode === "auto", "#7fd1ff", () => pick("auto")),
+    row("Auto", "Frozen AI picks the AIs and merges their answers", askMode === "auto", "#7fd1ff", () => pick("auto")),
     ...PROVIDERS.map((p) => row(p.label, has(p.id) ? "on its own" : "no key yet", askMode === "solo" && soloId === p.id, p.color, () => pick("solo", p.id))),
     row("Team", "side by side", askMode === "team", "var(--ice)", () => pick("team")),
     row("Pass-off chain", "FrostAIGPT network", askMode === "chain", "#c99bff", () => pick("chain")),
@@ -640,7 +635,7 @@ function checkWAIV(){
         if(!current())return;
         modelChoice[p.id]=model;
         localStorage.setItem("fz_models",JSON.stringify(modelChoice));
-        askMode="solo";soloId=p.id;localStorage.setItem("fz_solo",p.id);saveChain();
+        if(needsPlan())return;askMode="solo";soloId=p.id;localStorage.setItem("fz_solo",p.id);saveChain();
         if(easy)setEasy(false);
         closeModal();workspace();
         toast(p.label+" selected. Review your draft before sending.");
@@ -672,13 +667,13 @@ function modelSheet() {
   else if (me!.plan.id === "pro" && u.sponsoredLimitCents) usage.append(`Included usage: ${money(u.sponsoredSpentCents)} of ${money(u.sponsoredLimitCents)} this month`, h("div", { className: "meter" }, h("i", { style: `width:${Math.min(100, (u.sponsoredSpentCents / u.sponsoredLimitCents) * 100)}%` })));
   else usage.textContent = `Free plan: up to ${me!.plan.maxProvidersPerAsk} models per question, with your own keys.`;
   const toggle = h("div", { className: "seg", role: "tablist" },
-    ...([["auto", "FrostWAIV picks"], ["team", "Side by side"], ["chain", "Pass-off chain"], ["runner", "Runner"]] as const).map(([id, label]) => {
+    ...([["auto", "Auto"], ["team", "Side by side"], ["chain", "Pass-off chain"], ["runner", "Runner"]] as const).map(([id, label]) => {
       const b = h("button", { type: "button", role: "tab", "aria-selected": String(askMode === id || (id === "team" && askMode === "solo")) }, label);
-      b.onclick = () => { askMode = id; saveChain(); $("model-names").textContent = modelSummary(); modelSheet(); };
+      b.onclick = () => { if (id !== "auto" && needsPlan()) return; askMode = id; saveChain(); $("model-names").textContent = modelSummary(); modelSheet(); };
       return b;
     }));
   const team = askMode === "team" || askMode === "solo";
-  const help = askMode === "auto" ? "FrostWAIV reads your question and sends it to the one ticked AI that suits it best. Tick the AIs it can choose from."
+  const help = askMode === "auto" ? "Frozen AI reads each question, sends it to the ticked AIs that suit it best, and merges their answers into one. Rate answers with 👍 or 👎 and it learns which AI you like for what."
     : askMode === "runner" ? "Runner: Claude plans the work, GPT does it, then Claude checks it and gives the final answer. Needs Claude and GPT connected."
     : team ? "Tick the AIs that should answer. Each one replies in its own tab."
     : "The FrostAIGPT network: each AI does its job, then passes its work to the next. The last one gives the final answer.";
@@ -858,7 +853,7 @@ function githubModal() {
 
 function modelSummary(): string {
   if (askMode === "solo") return PROVIDERS.find((p) => p.id === soloId)!.label;
-  if (askMode === "auto") return "FrostWAIV picks";
+  if (askMode === "auto") return "Auto · Frozen AI";
   if (askMode === "runner") return "Claude → GPT → Claude";
   if (askMode === "chain") return chainSteps.map((s) => PROVIDERS.find((p) => p.id === s.id)!.label).join(" → ") || "build a chain";
   const on = [...PROVIDERS.filter((p) => enabled[p.id]).map((p) => p.label + (askMode === "team" && extraModels(p.id).length ? ` ×${extraModels(p.id).length + 1}` : "")), ...(waivActive() ? ["FrostWAIV"] : [])];
@@ -870,6 +865,7 @@ const SUGGESTIONS = ["Review this code for bugs", "Explain this error", "Write a
 const FLAKE = '<svg class="flake" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M4.9 6l14.2 12M19.1 6L4.9 18M12 2l-2 2m2-2l2 2M12 22l-2-2m2 2l2-2M4.9 6l.4 2.7M4.9 6l2.7-.4M19.1 18l-.4-2.7m.4 2.7l-2.7.4M19.1 6l-2.7-.4m2.7.4l-.4 2.7M4.9 18l2.7.4M4.9 18l.4-2.7"/></svg>';
 
 function workspace() {
+  if (me && !canPick() && askMode !== "auto") { askMode = "auto"; saveChain(); }
   // Frost.It Pro: Pro subscribers (and the owner) see it in the name, with image making unlocked.
   if (FROSTIT && me) for (const el of document.querySelectorAll(".logo")) el.innerHTML = me.owner || me.plan.id === "pro" ? 'Frost<b>.It</b> <small class="pro-tag">Pro</small>' : "Frost<b>.It</b>";
   const draft = $<HTMLTextAreaElement>("prompt");
@@ -923,7 +919,7 @@ function workspace() {
       if (!pick) { settingsModal(); return toast("Add one AI key first. Ask the person who set this up for you.", true); }
       const sig = JSON.stringify([room, text, pick, "easy", pending.map((a) => [a.name, a.size])]);
       if (!lastAsk || (lastAsk as any).sig !== sig) {
-        lastAsk = { prompt: text, requestId: crypto.randomUUID(), providers: [pick], crossReview: false, attachments: [...pending], admins: [], intent: "chat" };
+        lastAsk = { prompt: text, requestId: crypto.randomUUID(), providers: [pick], crossReview: false, attachments: [...pending], admins: [], intent: "chat", mode: "frozen" };
         (lastAsk as any).sig = sig;
       }
       return runAsk(lastAsk, send, () => { prompt.value = ""; grow(); pending = []; renderChips(); });
@@ -941,10 +937,13 @@ function workspace() {
             ...(askMode === "team" ? extraModels(p.id).map((model) => ({ id: p.id, model })) : []),
           ]);
     if (askMode === "auto") {
-      const w = await waivPick(text);
-      if (!w) { modelSheet(); return toast("Connect an AI first, then FrostWAIV can pick one for each question.", true); }
-      providers = [w.pick];
-      toast(`FrostWAIV picked ${PROVIDERS.find((p) => p.id === w.pick.id)!.label} (${w.reason}).`);
+      // Frozen AI is the engine here: it gets every ticked, connected AI and picks on the server.
+      const connected = PROVIDERS.filter((p) => me!.keys.includes(p.id) || me!.serverKeys.includes(p.id));
+      const ticked = connected.filter((p) => enabled[p.id]);
+      providers = (ticked.length ? ticked : connected).map((p) => ({ id: p.id, model: (modelChoice[p.id] ?? "").trim() }));
+      for (const p of providers) if (!p.model) p.model = await ensureModel(p.id);
+      providers = providers.filter((p) => p.model);
+      if (!providers.length) { modelSheet(); return toast("Connect an AI first, then Frozen AI can pick for each question.", true); }
     }
     // Fill in any AI that has no model picked yet with its recommended one.
     for (const p of providers) if (!p.model) p.model = await ensureModel(p.id);
@@ -953,7 +952,7 @@ function workspace() {
     if ((!providers.length && !waivOnly) || providers.some((p) => !p.model)) { modelSheet(); return toast(providers.length ? (chain ? "Add a key and pick a model version for each step." : "Choose a model for each AI you ticked.") : "Pick at least one model.", true); }
     const sig = JSON.stringify([room, text, providers, chain, intent, crossReview, adminIds, pending.map((a) => [a.name, a.size])]);
     if (!lastAsk || (lastAsk as any).sig !== sig) {
-      lastAsk = { prompt: text, requestId: crypto.randomUUID(), providers, crossReview: askMode === "team" && crossReview && me!.plan.crossReview, attachments: [...pending], admins: [...adminIds], intent, waiv: !chain && !runner && waivActive(), ...(chain ? { mode: "chain" as const } : runner ? { mode: "runner" as const } : {}) };
+      lastAsk = { prompt: text, requestId: crypto.randomUUID(), providers, crossReview: askMode === "team" && crossReview && me!.plan.crossReview, attachments: [...pending], admins: [...adminIds], intent, waiv: !chain && !runner && waivActive(), ...(chain ? { mode: "chain" as const } : runner ? { mode: "runner" as const } : askMode === "auto" ? { mode: "frozen" as const } : {}) };
       (lastAsk as any).sig = sig;
     }
     await runAsk(lastAsk, send, () => { prompt.value = ""; grow(); pending = []; renderChips(); });
@@ -1174,7 +1173,7 @@ async function runAsk(a: NonNullable<typeof lastAsk>, btn: HTMLButtonElement | n
   const askRoom = room;
   const stop = new AbortController();
   try {
-    const askP = api<{ results: any[]; reviews: any[]; governor?: { omitted: number; level: string; output: number } }>("/api/ask", {
+    const askP = api<{ results: any[]; reviews: any[]; governor?: { omitted: number; level: string; output: number }; frozen?: { by: string; reason: string; picked: ProviderId[] } }>("/api/ask", {
       body: { room, governor, prompt: a.prompt, requestId: a.requestId, providers: a.providers, crossReview: a.crossReview, retry, mode: a.mode ?? (askMode === "team" ? "team" : askMode), waiv: a.waiv, admins: a.admins, intent: a.intent, attachments: a.attachments.map(({ name, mime, data }) => ({ name, mime, data })) },
     });
     // Phones often drop a long request when the screen locks or the app is switched,
@@ -1185,6 +1184,7 @@ async function runAsk(a: NonNullable<typeof lastAsk>, btn: HTMLButtonElement | n
     if (lastAsk === a) lastAsk = null;
     done();
     if (r) {
+      if (r.frozen && !retry) toast(`Frozen AI sent this to ${r.frozen.picked.map((id) => PROVIDERS.find((p) => p.id === id)?.label ?? id).join(" and ")} (${r.frozen.reason}).`);
       if (r.governor?.omitted) toast(`API governor · ${r.governor.omitted} earlier messages omitted. Choose Full to include more history.`);
       await loadFeed(r.results.filter((x) => !x.ok), a);
       emitAnswered(a, [...r.results, ...r.reviews].filter((x) => x.ok).map((x) => ({ label: x.label ?? (x.provider === "frostwaiv" ? "FrostWAIV" : PROVIDERS.find((p) => p.id === x.provider)?.label ?? x.provider), text: x.text, review: r.reviews.includes(x), final: a.mode === "chain" && x === r.results[r.results.length - 1] })));
@@ -1240,6 +1240,24 @@ function answersView(items: HTMLElement[], labels: { label: string; color: strin
   return h("div", { className: "turn-a" }, tabs, ...panes);
 }
 
+/** 👍 / 👎 on one AI's answer. Frozen AI learns from these which AI suits which kind of question, for this person only. */
+function voteButtons(a: any): HTMLElement[] {
+  if (!a.id || (a.kind !== "answer" && a.kind !== "pass") || !PROVIDERS.some((p) => p.id === a.provider)) return [];
+  const send = async (vote: "up" | "down", b: HTMLButtonElement, other: HTMLButtonElement) => {
+    b.disabled = other.disabled = true;
+    try {
+      await api("/api/frozen/vote", { body: { postId: a.id, vote } });
+      b.setAttribute("aria-pressed", "true"); other.setAttribute("aria-pressed", "false");
+      toast(vote === "up" ? `Frozen AI will lean on ${a.author} more for questions like this.` : `Frozen AI will lean on ${a.author} less for questions like this.`);
+    } catch (e: any) { toast(e.message, true); } finally { b.disabled = other.disabled = false; }
+  };
+  const up = h("button", { type: "button", title: "Good answer", "aria-label": `Good answer from ${a.author}`, "aria-pressed": "false" }, "👍");
+  const down = h("button", { type: "button", title: "Not this one", "aria-label": `Not a good answer from ${a.author}`, "aria-pressed": "false" }, "👎");
+  up.onclick = () => send("up", up, down);
+  down.onclick = () => send("down", down, up);
+  return [up, down];
+}
+
 async function loadFeed(failures: any[] = [], ask: typeof lastAsk = null) {
   const feed = $("feed");
   if (!feed) return;
@@ -1263,21 +1281,22 @@ async function loadFeed(failures: any[] = [], ask: typeof lastAsk = null) {
     const labels: { label: string; color: string }[] = [];
     const passes = g.answers.filter((a) => a.kind === "pass");
     const items = g.answers.map((a) => {
-      const verdict = a.kind === "review" && isAdminLabel(a.author);
+      const merged = a.kind === "review" && isFrozenLabel(a.author);
+      const verdict = a.kind === "review" && (merged || isAdminLabel(a.author));
       const step = a.kind === "pass" ? passes.indexOf(a) + 1 : 0;
-      const label = step ? `${step}. ${a.author}${step === passes.length ? " ✓" : ""}` : a.kind === "review" ? (verdict ? `${a.author} verdict` : `${a.author} review`) : a.author;
+      const label = step ? `${step}. ${a.author}${step === passes.length ? " ✓" : ""}` : merged ? `❄ ${a.author}` : a.kind === "review" ? (verdict ? `${a.author} verdict` : `${a.author} review`) : a.author;
       const color = LABEL_COLOR[a.author] ?? LABEL_COLOR[a.author.split(" · ")[0]] ?? "var(--ice)";
       labels.push({ label, color });
       const copy = h("button", { type: "button" }, "Copy");
       copy.onclick = () => copyText(a.body);
       return h("div", { className: "answer" + (a.kind === "review" ? " review" : "") + (verdict ? " verdict" : "") + (step && step === passes.length ? " final" : ""), style: `--c:${color}` },
-        h("div", { className: "who" }, h("span", { className: "dot" }), label, verdict ? h("em", { className: "admin" }, "final word") : step ? h("em", { className: "admin" }, step === passes.length ? "final answer" : `step ${step} of ${passes.length}`) : a.kind !== "review" && isAdminLabel(a.author) ? h("em", { className: "admin" }, "admin") : null, h("small", {}, a.model ?? "")),
-        ...renderText(a.body), h("div", { className: "actions" }, copy));
+        h("div", { className: "who" }, h("span", { className: "dot" }), label, merged ? h("em", { className: "admin" }, "best of all") : verdict ? h("em", { className: "admin" }, "final word") : step ? h("em", { className: "admin" }, step === passes.length ? "final answer" : `step ${step} of ${passes.length}`) : a.kind !== "review" && isAdminLabel(a.author) ? h("em", { className: "admin" }, "admin") : null, h("small", {}, a.model ?? "")),
+        ...renderText(a.body), h("div", { className: "actions" }, copy, ...voteButtons(a)));
     });
     if (last) for (const f of failures) {
       const pr = PROVIDERS.find((p) => p.id === f.provider);
       const retry = h("button", { className: "danger tiny", style: "margin-top:6px" }, "Retry");
-      retry.onclick = () => runAsk(ask!.mode === "chain" || ask!.mode === "runner" ? ask! : { ...ask!, providers: ask!.providers.filter((p) => p.id === f.provider), crossReview: false }, retry, () => {}, true);
+      retry.onclick = () => runAsk(ask!.mode === "chain" || ask!.mode === "runner" ? ask! : { ...ask!, providers: ask!.providers.filter((p) => p.id === f.provider), crossReview: false, ...(ask!.mode === "frozen" ? { mode: "team" as const } : {}) }, retry, () => {}, true);
       labels.push({ label: `${f.label ?? pr?.label ?? f.provider} ⚠`, color: "var(--red)" });
       items.push(h("div", { className: "answer fail" }, h("div", { className: "who" }, `${f.label ?? pr?.label ?? f.provider} couldn't answer`), h("div", { className: "txt" }, h("p", {}, ...inline(f.message))), retry));
     }

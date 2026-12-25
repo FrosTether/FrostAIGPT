@@ -164,7 +164,7 @@ test("invite-only: no invite means waiting for approval; invites work once; owne
 test("Free accounts never spend the owner's server keys", async () => {
   const s = await setup();
   const alice = await member(s, 2, "Alice");
-  const r = await alice.req("/api/ask", { body: { room: "private", prompt: "hi", requestId: uuid(), providers: [{ id: "openai", model: "m1" }] } });
+  const r = await alice.req("/api/ask", { body: { room: "private", prompt: "hi", requestId: uuid(), providers: [{ id: "openai", model: "m1" }], mode: "frozen" } });
   assert.equal(r.status, 200);
   assert.equal(r.json.results[0].ok, false);
   assert.equal(r.json.results[0].code, "no_key");
@@ -181,7 +181,11 @@ test("BYO keys: tested, sealed, used for the user's own calls, never returned; p
   const keys = await alice.req("/api/keys");
   assert.deepEqual(keys.json.keys.sort(), ["anthropic", "openai"]);
   assert.doesNotMatch(JSON.stringify(keys.json), /sk-alice/);
-  const r = await alice.req("/api/ask", { body: { room: "private", prompt: "hello", requestId: uuid(), providers: [{ id: "openai", model: "m1" }, { id: "anthropic", model: "m1" }] } });
+  // On Free, Frozen AI picks the AIs; choosing them yourself needs Light or Pro.
+  const manual = await alice.req("/api/ask", { body: { room: "private", prompt: "hello", requestId: uuid(), providers: [{ id: "openai", model: "m1" }, { id: "anthropic", model: "m1" }] } });
+  assert.equal(manual.status, 402);
+  assert.equal(manual.json.code, "upgrade_required");
+  const r = await alice.req("/api/ask", { body: { room: "private", prompt: "debug this python code", requestId: uuid(), providers: [{ id: "openai", model: "m1" }, { id: "anthropic", model: "m1" }], mode: "frozen" } });
   assert.deepEqual(r.json.results.map((x: any) => x.ok), [true, true]);
   assert.ok(s.calls.some((c) => c.url.includes("/responses") && c.key === "sk-alice-openai-123456"));
   assert.equal(s.calls.filter((c) => c.key === "sk-owner-openai-key" || c.key === "sk-ant-owner-key").length, 0);
@@ -842,10 +846,13 @@ test("images: Pro and owner make an image that's saved in the chat; Free is aske
 test("FrostWAIV: the owner's lesson pack answers as a sixth AI, free, alongside the others", async () => {
   const s = await setup();
   const alice = await member(s, 2, "Alice");
-  // Before any lessons, the team sees that FrostWAIV has none.
+  // Before any lessons, the team sees that FrostWAIV has none. FrostWAIV on its own is free on any plan.
   const empty = await alice.req("/api/ask", { body: { room: "private", prompt: "hi", requestId: uuid(), providers: [], waiv: true, mode: "team" } });
   assert.equal(empty.status, 200);
   assert.equal(empty.json.results[0].code, "no_lessons");
+  // Choosing the AIs (side by side, solo, chains) is part of Light and Pro.
+  await s.env.DB.prepare(`INSERT INTO subscriptions (user_id, plan, status, current_period_end, provider, updated) VALUES (?, 'light', 'active', ?, 'stripe', ?)`)
+    .bind((await identity(2)).userId, Date.now() + 86_400_000, Date.now()).run();
   // Only the owner uploads lessons.
   const pack = JSON.stringify({ format: "frostwaiv/1", lessons: [
     { q: "What is Finux?", a: "Finux is Jacob's open source ecosystem." },
@@ -866,9 +873,9 @@ test("FrostWAIV: the owner's lesson pack answers as a sixth AI, free, alongside 
   assert.equal(waiv.costCents, 0);
   const posts = (await alice.req("/api/posts?room=private")).json.posts;
   assert.ok(posts.some((p: any) => p.request_id === requestId && p.author === "FrostWAIV" && p.provider === "frostwaiv"));
-  // It doesn't count toward Free's two-model limit.
-  const two = await alice.req("/api/ask", { body: { room: "private", prompt: "x", requestId: uuid(), providers: [{ id: "openai", model: "m1" }, { id: "anthropic", model: "m1" }], waiv: true } });
-  assert.notEqual(two.status, 402);
+  // It doesn't count toward Light's three-model limit.
+  const three = await alice.req("/api/ask", { body: { room: "private", prompt: "x", requestId: uuid(), providers: [{ id: "openai", model: "m1" }, { id: "anthropic", model: "m1" }, { id: "xai", model: "m1" }], waiv: true, mode: "team" } });
+  assert.notEqual(three.status, 402);
   // Outside side by side, no lesson means FrostWAIV stays quiet.
   const quiet = await alice.req("/api/ask", { body: { room: "private", prompt: "what's the weather", requestId: uuid(), providers: [{ id: "openai", model: "m1" }], waiv: true, mode: "solo" } });
   assert.deepEqual(quiet.json.results.map((x: any) => x.provider), ["openai"]);
@@ -955,4 +962,94 @@ test("invites carry the name of who they're for, shown in the invite list", asyn
   await s.ob.req("/api/invites", { body: { days: 7 } });
   const list = (await s.ob.req("/api/invites")).json.invites;
   assert.deepEqual(list.map((i: any) => i.label).sort(), ["", "Track's End crew b"]);
+});
+
+// ---------- Frozen AI: the engine that picks the AIs and merges their answers ----------
+test("Frozen AI (stand-in): picks the AIs for each question and merges their answers", async () => {
+  const s = await setup();
+  const all = [{ id: "openai", model: "m1" }, { id: "anthropic", model: "m1" }, { id: "gemini", model: "m1" }];
+  // An easy question goes to one AI only, and nothing is merged.
+  const easy = await s.ob.req("/api/ask", { body: { room: "private", prompt: "hi there", requestId: uuid(), providers: all, mode: "frozen" } });
+  assert.equal(easy.status, 200);
+  assert.equal(easy.json.results.length, 1);
+  assert.equal(easy.json.frozen.by, "stand-in");
+  assert.deepEqual(easy.json.reviews, []);
+  // A code question goes to two, and Frozen AI's merged answer is the final word.
+  // Gemini has no key on this account, so Frozen AI passes over it.
+  const requestId = uuid();
+  const code = await s.ob.req("/api/ask", { body: { room: "private", prompt: "debug this python code", requestId, providers: all, mode: "frozen" } });
+  assert.deepEqual(code.json.frozen.picked, ["openai", "anthropic"]);
+  assert.deepEqual(code.json.results.map((x: any) => [x.provider, x.ok]), [["openai", true], ["anthropic", true]]);
+  assert.equal(code.json.reviews.length, 1);
+  assert.equal(code.json.reviews[0].label, "Frozen AI · via GPT");
+  const posts = (await s.ob.req("/api/posts?room=private")).json.posts;
+  assert.ok(posts.some((p: any) => p.request_id === `${requestId}:review` && p.author === "Frozen AI · via GPT" && p.kind === "review"));
+  // The same question again goes to the same AIs and isn't paid twice.
+  const before = s.calls.length;
+  const again = await s.ob.req("/api/ask", { body: { room: "private", prompt: "debug this python code", requestId, providers: all, mode: "frozen" } });
+  assert.deepEqual(again.json.frozen.picked, ["openai", "anthropic"]);
+  assert.equal(s.calls.length, before);
+});
+
+test("Frozen AI learns from each person's own 👍 and 👎, sealed and private", async () => {
+  const s = await setup();
+  const all = [{ id: "openai", model: "m1" }, { id: "anthropic", model: "m1" }];
+  const ask = (prompt: string) => s.ob.req("/api/ask", { body: { room: "private", prompt, requestId: uuid(), providers: all, mode: "frozen" } });
+  // Writing goes to Claude first out of the box.
+  const first = await ask("rewrite my message");
+  assert.deepEqual(first.json.frozen.picked, ["anthropic"]);
+  // Two 👎 on Claude's writing and a 👍 on GPT's move writing over to GPT.
+  const solo = (id: string, prompt: string) => s.ob.req("/api/ask", { body: { room: "private", prompt, requestId: uuid(), providers: [{ id, model: "m1" }] } });
+  const c1 = (await solo("anthropic", "rewrite my message")).json.results[0].postId;
+  const c2 = (await solo("anthropic", "edit this email")).json.results[0].postId;
+  const g1 = (await solo("openai", "rewrite my message")).json.results[0].postId;
+  assert.equal((await s.ob.req("/api/frozen/vote", { body: { postId: c1, vote: "down" } })).json.intent, "writing");
+  await s.ob.req("/api/frozen/vote", { body: { postId: c2, vote: "down" } });
+  await s.ob.req("/api/frozen/vote", { body: { postId: g1, vote: "up" } });
+  await s.ob.req("/api/frozen/vote", { body: { postId: g1, vote: "up" } }); // voting twice counts once
+  const learned = (await s.ob.req("/api/frozen")).json;
+  assert.deepEqual(learned.learned.writing, { anthropic: [0, 2], openai: [1, 0] });
+  const next = await ask("rewrite my message");
+  assert.deepEqual(next.json.frozen.picked, ["openai"]);
+  assert.match(next.json.frozen.reason, /your 👍 and 👎/);
+  // Sealed at rest, and nobody else can vote on (or read) someone's private answers.
+  const row = await s.env.DB.prepare(`SELECT sealed FROM frozen_learn WHERE owner=?`).bind(s.owner.userId).first<{ sealed: string }>();
+  assert.ok(row && !/anthropic|writing/.test(row.sealed));
+  const alice = await member(s, 2, "Alice");
+  assert.equal((await alice.req("/api/frozen/vote", { body: { postId: g1, vote: "up" } })).status, 404);
+  assert.deepEqual((await alice.req("/api/frozen")).json.learned, {});
+  // Forget wipes it.
+  await s.ob.req("/api/frozen", { method: "DELETE" });
+  assert.deepEqual((await s.ob.req("/api/frozen")).json.learned, {});
+});
+
+test("Frozen AI (real server): routes and merges when FROZEN_AI_URL is set, and falls back when it's down", async () => {
+  const s = await setup({ FROZEN_AI_URL: "https://ai.example.test/v1", FROZEN_AI_KEY: "frozen-secret-1234" });
+  const inner = s.deps.fetchImpl;
+  const seen: any[] = [];
+  let down = false;
+  s.deps.fetchImpl = (async (url: string, init: any) => {
+    if (!url.startsWith("https://ai.example.test/")) return inner(url, init);
+    const b = JSON.parse(init.body);
+    seen.push({ url, headers: init.headers, body: b });
+    if (down) return new Response("{}", { status: 502 });
+    const routing = b.messages[0].content.includes("router");
+    // The router answers with one AI it shouldn't pick (not connected) and two it can.
+    const content = routing ? 'Sure: {"use":["xai","anthropic","openai"],"reason":"needs a second view"}' : "merged by frozen";
+    return Response.json({ choices: [{ message: { content } }] });
+  }) as typeof fetch;
+  const all = [{ id: "openai", model: "m1" }, { id: "anthropic", model: "m1" }];
+  const r = await s.ob.req("/api/ask", { body: { room: "private", prompt: "hi", requestId: uuid(), providers: all, mode: "frozen" } });
+  assert.equal(r.json.frozen.by, "frozen-ai");
+  assert.deepEqual(r.json.frozen.picked, ["anthropic", "openai"]);
+  assert.equal(r.json.reviews[0].label, "Frozen AI");
+  assert.equal(r.json.reviews[0].text, "merged by frozen");
+  assert.equal(seen[0].url, "https://ai.example.test/v1/chat/completions");
+  assert.equal(seen[0].headers["x-frozen-user"], `liberty-${s.owner.userId}`);
+  assert.equal(seen[0].body.frozen_no_learn, true);
+  // Down: the stand-in routes, and the first picked AI writes the merge.
+  down = true;
+  const fallback = await s.ob.req("/api/ask", { body: { room: "private", prompt: "debug this python code", requestId: uuid(), providers: all, mode: "frozen" } });
+  assert.equal(fallback.json.frozen.by, "stand-in");
+  assert.match(fallback.json.reviews[0].label, /^Frozen AI · via /);
 });
