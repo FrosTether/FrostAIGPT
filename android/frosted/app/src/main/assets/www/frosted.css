@@ -32,3 +32,48 @@ body.frosted {
 }
 .conversejs .modal-content, .conversejs .card { border-radius: 24px !important; }
 .conversejs a { color: #ffe27a; }
+
+/* ---- Clean, Signal-style chat layout in Frosted colors ---- */
+.conversejs .chat-msg { padding: 2px 12px !important; }
+.conversejs .chat-msg__content { max-width: 80%; }
+.conversejs .chat-msg__body { display: inline-block; padding: 8px 12px; border-radius: 18px; line-height: 1.35; }
+.conversejs .chat-msg__content--them .chat-msg__body { background: #26262a; color: #f2f2f2; border-bottom-left-radius: 6px; }
+.conversejs .chat-msg__content--me .chat-msg__body {
+  background: linear-gradient(180deg, #ffd84d 0%, #f2b705 100%); color: #111; border-bottom-right-radius: 6px;
+}
+.conversejs .chat-msg__content--me .chat-msg__body a { color: #4a3300; }
+.conversejs .chat-msg:has(.chat-msg__content--me) { flex-direction: row-reverse; }
+.conversejs .chat-msg:has(.chat-msg__content--me) .chat-msg__content { margin-left: auto; text-align: right; }
+.conversejs .chat-msg:has(.chat-msg__content--me) .chat-msg__heading { justify-content: flex-end; }
+.conversejs .chat-msg__heading { font-size: .78em; opacity: .75; }
+.conversejs .chat-msg__time { color: #9a9488 !important; }
+.conversejs .chat-msg .fa-lock { color: #ffcc1a; }
+.conversejs converse-avatar img, .conversejs converse-avatar svg, .conversejs .avatar { border-radius: 50% !important; }
+.conversejs .chat-textarea, .conversejs textarea.chat-textarea {
+  background: #1a1a1c !important; color: #f2f2f2 !important; border-radius: 22px !important;
+  border: 1px solid #2c2c2e !important; padding: 10px 14px !important;
+}
+.conversejs .chat-head { border-bottom: 1px solid #1f1f1f !important; }
+.conversejs .list-container .list-item, .conversejs .items-list .list-item { border-radius: 14px; }
+
+/* ---- fOTR sound key panel ---- */
+.fk-backdrop { position: fixed; inset: 0; z-index: 100000; display: flex; align-items: center; justify-content: center;
+  background: rgba(0,0,0,.7); padding: 16px; }
+.fk-backdrop[hidden] { display: none; }
+.fk-card { width: 100%; max-width: 420px; background: rgba(18,18,18,.97); border: 1px solid #2a2a2a; border-radius: 28px;
+  padding: 22px 20px; color: #f2f2f2; font-family: Inter, Roboto, "Segoe UI", Helvetica, Arial, sans-serif;
+  display: flex; flex-direction: column; gap: 10px; box-shadow: 0 0 40px rgba(255,204,26,.12); }
+.fk-mark { align-self: center; font: bold 22px Georgia, "Times New Roman", serif; color: #ffe066;
+  border: 1px solid #b8901a; border-radius: 999px; padding: 4px 18px; }
+.fk-card h2 { margin: 4px 0 0; text-align: center; font-size: 18px; }
+.fk-text { margin: 0; text-align: center; color: #cfcab8; font-size: 14px; }
+.fk-input, .fk-file { background: #121212; color: #f2f2f2; border: 1px solid #2a2a2a; border-radius: 22px; padding: 12px 16px; font-size: 15px; }
+.fk-input:focus { outline: none; border-color: #ffcc1a; }
+.fk-gold, .fk-outline { border-radius: 999px; padding: 12px; font-weight: 700; font-size: 15px; }
+.fk-gold { border: none; color: #111; background: linear-gradient(180deg, #ffe066 0%, #ffcc1a 45%, #e6a800 100%);
+  box-shadow: 0 0 18px rgba(255,204,26,.35); }
+.fk-gold:disabled { opacity: .6; }
+.fk-outline { background: transparent; color: #ffd23f; border: 1px solid rgba(255,210,63,.5); }
+.fk-link { background: none; border: none; color: #ffd23f; text-decoration: underline; font-size: 14px; }
+.fk-status { margin: 0; min-height: 1.2em; text-align: center; font-size: 13px; color: #ffe27a; word-break: break-word; }
+.fk-status.fk-bad { color: #ff8a7a; }

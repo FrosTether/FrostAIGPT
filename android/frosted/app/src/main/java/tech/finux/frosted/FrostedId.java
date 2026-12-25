@@ -13,6 +13,18 @@ final class FrostedId {
 
     private FrostedId() {}
 
+    private static final java.util.regex.Pattern FOTR_ID = java.util.regex.Pattern.compile("FR-[2-9A-HJ-NP-Z]{4}-[2-9A-HJ-NP-Z]{4}");
+
+    /** Prefers the fOTR key ID from a sound key; falls back to one worked out from the address. */
+    static String forJid(String jid, String fotrId) {
+        String base = forJid(jid);
+        if (base == null) return null;
+        if (fotrId != null && FOTR_ID.matcher(fotrId).matches()) {
+            return base.substring(0, base.indexOf(" \u00B7 ")) + " \u00B7 " + fotrId;
+        }
+        return base;
+    }
+
     /** Returns null when the address doesn't look like name@server. */
     static String forJid(String jid) {
         if (jid == null) return null;

@@ -24,10 +24,13 @@ public class MainActivity extends Activity {
     private static final String APP_HOST = "appassets.androidplatform.net";
     private static final String START_URL = "https://" + APP_HOST + "/assets/www/index.html";
     private static final int PICK_FILE = 41;
+    private static final int SAVE_FILE = 42;
+    private static final int MAX_SAVE_BYTES = 4 * 1024 * 1024;
 
     private WebView web;
     private TextView idBadge;
     private ValueCallback<Uri[]> pendingFiles;
+    private byte[] pendingSave;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -42,9 +45,12 @@ public class MainActivity extends Activity {
         bar.addView(Ui.spacer(this));
         idBadge = Ui.outlinePill(this, "");
         idBadge.setVisibility(View.GONE);
-        idBadge.setMaxWidth(Ui.dp(this, 170));
+        idBadge.setMaxWidth(Ui.dp(this, 150));
         idBadge.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
         bar.addView(idBadge, Ui.wrap(this, 8));
+        TextView key = Ui.outlinePill(this, "fOTR");
+        key.setOnClickListener(v -> web.evaluateJavascript("window.frostedKeys && window.frostedKeys.open()", null));
+        bar.addView(key, Ui.wrap(this, 8));
         TextView fb = Ui.goldButton(this, "Facebook");
         fb.setOnClickListener(v -> openFacebook());
         bar.addView(fb, Ui.wrap(this, 8));
@@ -118,8 +124,8 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void showIdentity(String jid) {
-        String id = FrostedId.forJid(jid);
+    private void showIdentity(String jid, String fotrId) {
+        String id = FrostedId.forJid(jid, fotrId);
         if (id == null) {
             idBadge.setVisibility(View.GONE);
         } else {
@@ -137,13 +143,58 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void setIdentity(String jid) {
-            final String value = jid == null ? "" : jid;
-            runOnUiThread(() -> showIdentity(value));
+            setIdentity(jid, "");
+        }
+
+        @JavascriptInterface
+        public void setIdentity(String jid, String fotrId) {
+            final String j = jid == null ? "" : jid;
+            final String f = fotrId == null ? "" : fotrId;
+            runOnUiThread(() -> showIdentity(j, f));
+        }
+
+        /** Saves a file the page made (the fOTR sound key) where the person chooses. */
+        @JavascriptInterface
+        public void saveFile(String name, String base64, String mime) {
+            if (base64 == null || base64.length() > MAX_SAVE_BYTES * 4 / 3 + 4) return;
+            final byte[] bytes;
+            try {
+                bytes = android.util.Base64.decode(base64, android.util.Base64.DEFAULT);
+            } catch (IllegalArgumentException e) {
+                return;
+            }
+            final String safeName = (name == null ? "Frosted-key.wav" : name).replaceAll("[^A-Za-z0-9._-]", "_");
+            final String type = "audio/wav".equals(mime) ? "audio/wav" : "application/octet-stream";
+            runOnUiThread(() -> {
+                pendingSave = bytes;
+                Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                        .addCategory(Intent.CATEGORY_OPENABLE)
+                        .setType(type)
+                        .putExtra(Intent.EXTRA_TITLE, safeName);
+                try {
+                    startActivityForResult(i, SAVE_FILE);
+                } catch (ActivityNotFoundException e) {
+                    pendingSave = null;
+                }
+            });
         }
     }
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == SAVE_FILE) {
+            byte[] bytes = pendingSave;
+            pendingSave = null;
+            if (resultCode == RESULT_OK && data != null && data.getData() != null && bytes != null) {
+                try (java.io.OutputStream out = getContentResolver().openOutputStream(data.getData())) {
+                    if (out != null) out.write(bytes);
+                    android.widget.Toast.makeText(this, "Sound key saved", android.widget.Toast.LENGTH_SHORT).show();
+                } catch (java.io.IOException e) {
+                    android.widget.Toast.makeText(this, "Couldn't save the sound key", android.widget.Toast.LENGTH_LONG).show();
+                }
+            }
+            return;
+        }
         if (requestCode == PICK_FILE && pendingFiles != null) {
             pendingFiles.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(resultCode, data));
             pendingFiles = null;

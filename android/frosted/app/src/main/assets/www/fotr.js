@@ -1,0 +1,124 @@
+// fOTR (Fresh Off the Record) sound keys for Frosted.
+// Waveform matches fOTR v0.1.0: PCM16 mono 48 kHz, 1000 Hz BPSK, 48 samples per bit,
+// MSB first, bit 1 = inverted sine. The key file packet is
+//   "FOTR1" | alg (1 = PBKDF2-SHA256 600k + AES-256-GCM) | salt (16) | nonce (12) | ciphertext+tag
+// and its plaintext is JSON with the XMPP login and the fOTR identity key pair.
+// Chat messages themselves stay on OMEMO's double ratchet (per-message keys).
+
+const MAGIC = [0x46, 0x4f, 0x54, 0x52, 0x31]; // "FOTR1"
+const ALG = 1;
+const ITERATIONS = 600000;
+const SAMPLES_PER_BIT = 48;
+const ID_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+
+export function bytesToWav(bytes) {
+  const n = bytes.length * 8 * SAMPLES_PER_BIT;
+  const buf = new ArrayBuffer(44 + n * 2);
+  const v = new DataView(buf);
+  const str = (p, t) => { for (let i = 0; i < t.length; i++) v.setUint8(p + i, t.charCodeAt(i)); };
+  str(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); str(8, 'WAVE'); str(12, 'fmt ');
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, 48000, true); v.setUint32(28, 96000, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  str(36, 'data'); v.setUint32(40, n * 2, true);
+  for (let j = 0; j < bytes.length * 8; j++) {
+    const bit = (bytes[j >> 3] >> (7 - (j % 8))) & 1;
+    for (let i = 0; i < SAMPLES_PER_BIT; i++) {
+      v.setInt16(44 + 2 * (j * SAMPLES_PER_BIT + i),
+        Math.round(16000 * Math.sin(i * Math.PI / 24) * (bit ? -1 : 1)), true);
+    }
+  }
+  return buf;
+}
+
+/** Finds the "data" chunk instead of assuming a 44-byte header, then correlates each bit. */
+export function wavToBytes(buf) {
+  const v = new DataView(buf);
+  const tag = (p) => String.fromCharCode(v.getUint8(p), v.getUint8(p + 1), v.getUint8(p + 2), v.getUint8(p + 3));
+  if (buf.byteLength < 44 || tag(0) !== 'RIFF' || tag(8) !== 'WAVE') throw new Error('This file is not a WAV recording.');
+  let p = 12, start = -1, size = 0;
+  while (p + 8 <= buf.byteLength) {
+    const id = tag(p), len = v.getUint32(p + 4, true);
+    if (id === 'data') { start = p + 8; size = Math.min(len, buf.byteLength - start); break; }
+    p += 8 + len + (len % 2);
+  }
+  if (start < 0) throw new Error('This WAV has no sound data.');
+  const bitBytes = SAMPLES_PER_BIT * 2;
+  const out = new Uint8Array(Math.floor(size / (bitBytes * 8)));
+  for (let j = 0; j < out.length * 8; j++) {
+    let sum = 0;
+    for (let i = 0; i < SAMPLES_PER_BIT; i++) sum += v.getInt16(start + 2 * (j * SAMPLES_PER_BIT + i), true) * Math.sin(i * Math.PI / 24);
+    if (sum < 0) out[j >> 3] |= 1 << (7 - (j % 8));
+  }
+  return out;
+}
+
+async function wrappingKey(passphrase, salt) {
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(passphrase), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: ITERATIONS },
+    base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+}
+
+const b64 = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes)));
+const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+
+/** fOTR key ID shown as FR-XXXX-XXXX: first 40 bits of SHA-256 of the public key (SPKI). */
+export async function keyIdCode(spkiBytes) {
+  const h = new Uint8Array(await crypto.subtle.digest('SHA-256', spkiBytes));
+  let bits = 0n;
+  for (let i = 0; i < 5; i++) bits = (bits << 8n) | BigInt(h[i]);
+  let s = '';
+  for (let i = 7; i >= 0; i--) {
+    s += ID_ALPHABET[Number((bits >> BigInt(i * 5)) & 31n)];
+    if (i === 4) s += '-';
+  }
+  return 'FR-' + s;
+}
+
+/** Makes a new fOTR identity and seals it with the XMPP login into a sound key WAV. */
+export async function makeSoundKey({ jid, password, passphrase }) {
+  const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+  const spki = await crypto.subtle.exportKey('spki', pair.publicKey);
+  const pkcs8 = await crypto.subtle.exportKey('pkcs8', pair.privateKey);
+  const payload = new TextEncoder().encode(JSON.stringify({
+    v: 1, app: 'Frosted', jid, password, fotr: { alg: 'ECDSA-P256', spki: b64(spki), pkcs8: b64(pkcs8) },
+    made: new Date().toISOString()
+  }));
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const nonce = crypto.getRandomValues(new Uint8Array(12));
+  const header = new Uint8Array([...MAGIC, ALG, ...salt]);
+  const key = await wrappingKey(passphrase, salt);
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce, additionalData: header }, key, payload));
+  const packet = new Uint8Array(header.length + nonce.length + ct.length);
+  packet.set(header); packet.set(nonce, header.length); packet.set(ct, header.length + nonce.length);
+  return { wav: bytesToWav(packet), id: await keyIdCode(spki) };
+}
+
+/** Opens a sound key WAV with its passphrase. Throws on a wrong passphrase or a damaged file. */
+export async function openSoundKey(wavBuffer, passphrase) {
+  const packet = wavToBytes(wavBuffer);
+  if (packet.length < 5 + 1 + 16 + 12 + 16 || MAGIC.some((b, i) => packet[i] !== b)) {
+    throw new Error('This isn\u2019t a Frosted fOTR sound key.');
+  }
+  if (packet[5] !== ALG) throw new Error('This sound key was made by a newer version of Frosted.');
+  const header = packet.slice(0, 22);
+  const salt = packet.slice(6, 22);
+  const nonce = packet.slice(22, 34);
+  const ct = packet.slice(34);
+  const key = await wrappingKey(passphrase, salt);
+  let plain;
+  try {
+    plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: nonce, additionalData: header }, key, ct);
+  } catch {
+    throw new Error('Wrong passphrase, or the sound key file was changed.');
+  }
+  const data = JSON.parse(new TextDecoder().decode(plain));
+  if (!data || !data.jid || !data.fotr || !data.fotr.spki) throw new Error('This sound key is missing its account.');
+  return { jid: data.jid, password: data.password, id: await keyIdCode(unb64(data.fotr.spki)) };
+}
+
+export function wavToBase64(buf) {
+  const bytes = new Uint8Array(buf);
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+}
