@@ -1,6 +1,6 @@
 // Frosted: private messenger on XMPP. Chats use OMEMO (the Signal Protocol's double ratchet);
 // your account and identity live in an fOTR sound key you can sign in with.
-import { makeSoundKey, openSoundKey, wavToBase64 } from './fotr.js';
+import { makeSoundKey, openSoundKey, wavToBase64, keyIdCode } from './fotr.js';
 
 const converse = window.converse;
 const bridge = window.FrostedBridge;
@@ -167,14 +167,51 @@ function openSave() {
   show(c);
 }
 
+let sine4Card = null;
+
+function openSine4() {
+  const file = el('input', { type: 'file', accept: 'audio/wav,audio/x-wav,.wav,audio/*', className: 'fk-file' });
+  const phrase = el('textarea', { className: 'fk-input fk-phrase', rows: 3, placeholder: '25-word phrase',
+    autocomplete: 'off', autocapitalize: 'none', spellcheck: false });
+  const go = el('button', { className: 'fk-gold', textContent: 'Use this key sound' });
+  const c = card('Your mQoin key sound',
+    'Pick your 4-second mQoin key sound and type its 25-word phrase. Frosted makes your fOTR ID from it, ' +
+    'the same one Frosted SMS shows, and your wallet\u2019s key never leaves the sound.', file, phrase, go);
+  go.onclick = async () => {
+    if (!file.files[0]) return c.status('Pick your key sound first.', true);
+    if (!phrase.value.trim()) return c.status('Type the 25-word phrase.', true);
+    if (!bridge || !bridge.openSine4) return c.status('This works in the Frosted app.', true);
+    go.disabled = true;
+    c.status('Unlocking your key sound\u2026');
+    sine4Card = { c, go, phrase };
+    bridge.openSine4(wavToBase64(await file.files[0].arrayBuffer()), phrase.value);
+  };
+  show(c);
+}
+
+async function sine4Result(ok, value) {
+  const s = sine4Card;
+  sine4Card = null;
+  if (!s) return;
+  s.phrase.value = '';
+  if (!ok) { s.go.disabled = false; return s.c.status(value, true); }
+  const pub = Uint8Array.from(value.match(/../g), (h) => parseInt(h, 16));
+  const id = await keyIdCode(Uint8Array.of(5, ...pub));
+  const jid = bare(api.user.jid());
+  localStorage.setItem('fotr_id:' + jid, id);
+  tellApp();
+  s.c.status('Your fOTR ID is now ' + id + ', made from your mQoin key sound.');
+}
+
 function openMenu() {
   const signedIn = api && api.connection.connected();
   const rows = [el('button', { className: 'fk-gold', textContent: 'Sign in with sound key', onclick: openSignIn })];
   if (signedIn) rows.push(el('button', { className: 'fk-outline', textContent: 'Save my sound key', onclick: openSave }));
+  if (signedIn) rows.push(el('button', { className: 'fk-outline', textContent: 'Use my mQoin key sound', onclick: openSine4 }));
   const id = signedIn ? idFor(api.user.jid()) : '';
   show(card('fOTR sound keys',
     id ? 'Your fOTR ID is ' + id + '. Compare it with a friend\u2019s to check you have the right person.'
        : 'Your account and fOTR identity, saved as a sound file you can sign in with.', ...rows));
 }
 
-window.frostedKeys = { open: openMenu };
+window.frostedKeys = { open: openMenu, sine4Result };

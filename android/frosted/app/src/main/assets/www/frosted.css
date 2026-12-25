@@ -79,3 +79,5 @@ body.frosted {
 .fk-status.fk-bad { color: #ff8a7a; }
 
 .fk-note { font-size: 13px; opacity: .75; margin: 10px 0 4px; }
+
+.fk-phrase { min-height: 72px; resize: vertical; font-family: inherit; }

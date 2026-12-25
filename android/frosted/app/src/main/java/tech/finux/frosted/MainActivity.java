@@ -154,6 +154,42 @@ public class MainActivity extends Activity {
         }
 
         /** Saves a file the page made (the fOTR sound key) where the person chooses. */
+        /** Reads an mQoin key sound off the UI thread; answers window.frostedKeys.sine4Result. */
+        @JavascriptInterface
+        public void openSine4(final String base64, final String phrase) {
+            new Thread(() -> {
+                String ok = "false", value;
+                byte[] seed = null;
+                try {
+                    byte[] wav = android.util.Base64.decode(base64, android.util.Base64.DEFAULT);
+                    Sine4.Audio audio = Sine4.fromWav(wav);
+                    byte[] body = Sine4.decodeKey(audio.samples, audio.rate);
+                    java.util.List<String> words = new java.util.ArrayList<>();
+                    try (java.io.BufferedReader r = new java.io.BufferedReader(new java.io.InputStreamReader(
+                            getAssets().open("bip39_english.txt"), "UTF-8"))) {
+                        String line;
+                        while ((line = r.readLine()) != null) if (!line.trim().isEmpty()) words.add(line.trim());
+                    }
+                    seed = Sine4.unlockSeed(body, phrase == null ? "" : phrase, words);
+                    byte[][] id = FrostedMaster.identity(seed);
+                    java.util.Arrays.fill(id[0], (byte) 0);
+                    StringBuilder hex = new StringBuilder();
+                    for (byte b : id[1]) hex.append(String.format("%02x", b & 0xff));
+                    ok = "true";
+                    value = hex.toString();
+                } catch (Sine4.Sine4Exception e) {
+                    value = e.getMessage();
+                } catch (Throwable e) {
+                    value = "Couldn\u2019t read that key sound.";
+                } finally {
+                    if (seed != null) java.util.Arrays.fill(seed, (byte) 0);
+                }
+                final String js = "window.frostedKeys && window.frostedKeys.sine4Result(" + ok + ", "
+                        + org.json.JSONObject.quote(value) + ")";
+                runOnUiThread(() -> web.evaluateJavascript(js, null));
+            }, "FrostedSine4").start();
+        }
+
         @JavascriptInterface
         public void saveFile(String name, String base64, String mime) {
             if (base64 == null || base64.length() > MAX_SAVE_BYTES * 4 / 3 + 4) return;
