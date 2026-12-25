@@ -30,7 +30,7 @@ public final class FotrSoundKey {
   }
 
   public static final class NotASoundKeyException extends Exception {
-    NotASoundKeyException(String why) { super(why); }
+    public NotASoundKeyException(String why) { super(why); }
   }
 
   private static final byte[] MAGIC          = {0x46, 0x4f, 0x54, 0x52, 0x31}; // "FOTR1"
