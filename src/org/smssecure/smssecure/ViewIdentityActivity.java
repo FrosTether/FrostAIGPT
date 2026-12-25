@@ -43,10 +43,13 @@ public class ViewIdentityActivity extends KeyScanningActivity {
 
   private TextView    identityFingerprint;
   private IdentityKey identityKey;
+  private FotrKeyFlow fotrKeyFlow;
+  private int         subscriptionId;
 
   @Override
   protected void onCreate(Bundle icicle, @NonNull MasterSecret masterSecret) {
-    int subscriptionId = getIntent().getIntExtra("subscription_id", SubscriptionManagerCompat.getDefaultMessagingSubscriptionId().or(-1));
+    subscriptionId = getIntent().getIntExtra("subscription_id", SubscriptionManagerCompat.getDefaultMessagingSubscriptionId().or(-1));
+    fotrKeyFlow    = new FotrKeyFlow(this, masterSecret, subscriptionId);
 
     getIntent().putExtra(ViewIdentityActivity.IDENTITY_KEY,
                          new IdentityKeyParcelable(IdentityKeyUtil.getIdentityKey(this, subscriptionId)));
@@ -75,6 +78,8 @@ public class ViewIdentityActivity extends KeyScanningActivity {
 
     switch (item.getItemId()) {
         case android.R.id.home:finish(); return true;
+        case R.id.menu_fotr_save:    fotrKeyFlow.startSave();    return true;
+        case R.id.menu_fotr_restore: fotrKeyFlow.startRestore(); return true;
     }
 
     return false;
@@ -83,6 +88,14 @@ public class ViewIdentityActivity extends KeyScanningActivity {
   protected void initialize() {
     initializeResources();
     initializeFingerprint();
+    String fotrId = FotrKeyFlow.fotrId(this, subscriptionId);
+    if (fotrId != null) getSupportActionBar().setSubtitle(getString(R.string.FotrKey_id, fotrId));
+  }
+
+  @Override
+  public void onActivityResult(int requestCode, int resultCode, android.content.Intent intent) {
+    if (fotrKeyFlow != null && fotrKeyFlow.onActivityResult(requestCode, resultCode, intent)) return;
+    super.onActivityResult(requestCode, resultCode, intent);
   }
 
   private void initializeFingerprint() {
