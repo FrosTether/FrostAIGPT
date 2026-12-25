@@ -39,10 +39,15 @@ public class KeyExchangeMessage {
   static final int PQ_KEY_FIELD           = 20;
   static final int PQ_KEY_SIGNATURE_FIELD = 21;
   static final int PQ_CIPHERTEXT_FIELD    = 22;
+  // Frosted SMS: 16-byte references to the same parts on the Frosted key server (shorter texts).
+  static final int PQ_KEY_REF_FIELD        = 23;
+  static final int PQ_CIPHERTEXT_REF_FIELD = 24;
 
   private final byte[] pqKey;
   private final byte[] pqKeySignature;
   private final byte[] pqCiphertext;
+  private final byte[] pqKeyRef;
+  private final byte[] pqCiphertextRef;
 
   public KeyExchangeMessage(int messageVersion, int sequence, int flags,
                             ECPublicKey baseKey, byte[] baseKeySignature,
@@ -58,6 +63,19 @@ public class KeyExchangeMessage {
                             IdentityKey identityKey,
                             byte[] pqKey, byte[] pqKeySignature, byte[] pqCiphertext)
   {
+    this(messageVersion, sequence, flags, baseKey, baseKeySignature, ratchetKey, identityKey,
+         pqKey, pqKeySignature, pqCiphertext, null, null);
+  }
+
+  public KeyExchangeMessage(int messageVersion, int sequence, int flags,
+                            ECPublicKey baseKey, byte[] baseKeySignature,
+                            ECPublicKey ratchetKey,
+                            IdentityKey identityKey,
+                            byte[] pqKey, byte[] pqKeySignature, byte[] pqCiphertext,
+                            byte[] pqKeyRef, byte[] pqCiphertextRef)
+  {
+    this.pqKeyRef         = pqKeyRef;
+    this.pqCiphertextRef  = pqCiphertextRef;
     this.pqKey            = pqKey;
     this.pqKeySignature   = pqKeySignature;
     this.pqCiphertext     = pqCiphertext;
@@ -86,6 +104,8 @@ public class KeyExchangeMessage {
     body = appendField(body, PQ_KEY_FIELD, pqKey);
     body = appendField(body, PQ_KEY_SIGNATURE_FIELD, pqKeySignature);
     body = appendField(body, PQ_CIPHERTEXT_FIELD, pqCiphertext);
+    body = appendField(body, PQ_KEY_REF_FIELD, pqKeyRef);
+    body = appendField(body, PQ_CIPHERTEXT_REF_FIELD, pqCiphertextRef);
     this.serialized = ByteUtil.combine(version, body);
   }
 
@@ -124,6 +144,8 @@ public class KeyExchangeMessage {
       this.pqKey            = readField(parts[1], PQ_KEY_FIELD);
       this.pqKeySignature   = readField(parts[1], PQ_KEY_SIGNATURE_FIELD);
       this.pqCiphertext     = readField(parts[1], PQ_CIPHERTEXT_FIELD);
+      this.pqKeyRef         = readField(parts[1], PQ_KEY_REF_FIELD);
+      this.pqCiphertextRef  = readField(parts[1], PQ_CIPHERTEXT_REF_FIELD);
     } catch (InvalidKeyException | IOException e) {
       throw new InvalidMessageException(e);
     }
@@ -184,6 +206,8 @@ public class KeyExchangeMessage {
   public byte[] getPqKey()          { return pqKey; }
   public byte[] getPqKeySignature() { return pqKeySignature; }
   public byte[] getPqCiphertext()   { return pqCiphertext; }
+  public byte[] getPqKeyRef()       { return pqKeyRef; }
+  public byte[] getPqCiphertextRef(){ return pqCiphertextRef; }
 
   /** Appends one length-delimited protobuf field (wire type 2). */
   static byte[] appendField(byte[] body, int field, byte[] value) {

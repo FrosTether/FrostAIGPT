@@ -17,13 +17,26 @@ public class PqTest {
     public void markQuantumResistant(String a, boolean q) { qr.put(a, q); }
   }
 
-  static void run(String name, boolean alicePq, boolean bobPq) throws Throwable {
+  static class MemRelay implements PqRelay {
+    static Map<String, byte[]> server = new HashMap<>();
+    boolean online = true;
+    MemRelay(boolean online) { this.online = online; }
+    static byte[] ref(byte[] b) throws Exception { return Arrays.copyOf(java.security.MessageDigest.getInstance("SHA-256").digest(b), 16); }
+    public byte[] upload(byte[] blob) { if (!online) return null; try { byte[] r = ref(blob); server.put(Arrays.toString(r), blob.clone()); return r; } catch (Exception e) { return null; } }
+    public byte[] fetch(byte[] r) { if (!online) return null; byte[] b = server.get(Arrays.toString(r)); try { return (b != null && Arrays.equals(ref(b), r)) ? b : null; } catch (Exception e) { return null; } }
+  }
+
+  static void run(String name, boolean alicePq, boolean bobPq) throws Throwable { run(name, alicePq, bobPq, null, null); }
+
+  static void run(String name, boolean alicePq, boolean bobPq, PqRelay aRelay, PqRelay bRelay) throws Throwable {
     InMemorySignalProtocolStore aStore = new InMemorySignalProtocolStore(KeyHelper.generateIdentityKeyPair(), 1);
     InMemorySignalProtocolStore bStore = new InMemorySignalProtocolStore(KeyHelper.generateIdentityKeyPair(), 2);
     SignalProtocolAddress A = new SignalProtocolAddress("+1alice", 1), B = new SignalProtocolAddress("+1bob", 1);
     MemPq aPq = new MemPq(), bPq = new MemPq();
     SessionBuilder aB = new SessionBuilder(aStore, B); if (alicePq) aB.setPqStore(aPq);
     SessionBuilder bB = new SessionBuilder(bStore, A); if (bobPq) bB.setPqStore(bPq);
+    if (aRelay != null) aB.setPqRelay(aRelay);
+    if (bRelay != null) bB.setPqRelay(bRelay);
 
     byte[] init = aB.process().serialize();
     KeyExchangeMessage initParsed = new KeyExchangeMessage(init);
@@ -40,8 +53,9 @@ public class PqTest {
       if (!p1.equals("hi bob " + i) || !p2.equals("hi alice " + i)) throw new AssertionError("mismatch");
     }
     boolean pqUsed = Boolean.TRUE.equals(aPq.qr.get("+1bob")) || Boolean.TRUE.equals(bPq.qr.get("+1alice"));
-    System.out.printf("%-34s ok  initiate=%4dB response=%4dB  pqKey=%s pqCt=%s  quantum-resistant(A,B)=%s,%s  pendingLeft=%d%n",
-        name, init.length, respBytes.length, initParsed.getPqKey() != null, new KeyExchangeMessage(respBytes).getPqCiphertext() != null,
+    int smsInit = (int) Math.ceil((Math.ceil(init.length * 4 / 3.0) + 4) / 153.0), smsResp = (int) Math.ceil((Math.ceil(respBytes.length * 4 / 3.0) + 4) / 153.0);
+    System.out.printf("%-40s ok  texts=%2d+%-2d initiate=%4dB response=%4dB  pqKey=%s pqCt=%s  quantum-resistant(A,B)=%s,%s  pendingLeft=%d%n",
+        name, smsInit, smsResp, init.length, respBytes.length, initParsed.getPqKey() != null, new KeyExchangeMessage(respBytes).getPqCiphertext() != null,
         aPq.qr.get("+1bob"), bPq.qr.get("+1alice"), aPq.m.size());
   }
 
@@ -50,6 +64,10 @@ public class PqTest {
     run("Frosted -> Silence (classic)", true, false);
     run("Silence -> Frosted (classic)", false, true);
     run("both Silence (classic)", false, false);
+    run("both Frosted, online (key server)", true, true, new MemRelay(true), new MemRelay(true));
+    run("both Frosted, starter offline", true, true, new MemRelay(false), new MemRelay(true));
+    run("both Frosted, answerer offline", true, true, new MemRelay(true), new MemRelay(false));
+    run("Frosted online -> Silence", true, false, new MemRelay(true), null);
     // tampered PQ key signature must be rejected
     InMemorySignalProtocolStore aStore = new InMemorySignalProtocolStore(KeyHelper.generateIdentityKeyPair(), 1);
     InMemorySignalProtocolStore bStore = new InMemorySignalProtocolStore(KeyHelper.generateIdentityKeyPair(), 2);

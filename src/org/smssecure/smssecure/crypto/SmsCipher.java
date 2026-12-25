@@ -116,6 +116,7 @@ public class SmsCipher {
       SessionBuilder        sessionBuilder        = new SessionBuilder(signalProtocolStore, signalProtocolAddress);
       if (signalProtocolStore instanceof org.smssecure.smssecure.crypto.storage.SilenceSignalProtocolStore) {
         sessionBuilder.setPqStore(((org.smssecure.smssecure.crypto.storage.SilenceSignalProtocolStore) signalProtocolStore).getPqStore());
+        sessionBuilder.setPqRelay(new FrostedKeyRelay());
       }
 
       KeyExchangeMessage response        = sessionBuilder.process(exchangeMessage);

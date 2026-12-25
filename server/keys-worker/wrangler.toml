@@ -1,0 +1,8 @@
+name = "frosted-keys"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+
+# Create the namespace with: wrangler kv namespace create KEYS, then paste its id here.
+[[kv_namespaces]]
+binding = "KEYS"
+id = "REPLACE_WITH_KV_NAMESPACE_ID"

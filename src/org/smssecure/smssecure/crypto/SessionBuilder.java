@@ -49,6 +49,17 @@ public class SessionBuilder {
     return this;
   }
 
+  // Frosted SMS: when set, the big post-quantum parts go over the internet and the texts carry
+  // only a 16-byte reference; when the internet isn't reachable they go inline in the texts.
+  private PqRelay pqRelay;
+
+  public SessionBuilder setPqRelay(PqRelay pqRelay) {
+    this.pqRelay = pqRelay;
+    return this;
+  }
+
+  private static final int PQ_SIGNATURE_LENGTH = 64;
+
   /**
    * Constructs a SessionBuilder.
    *
@@ -267,12 +278,22 @@ public class SessionBuilder {
     byte[] pqSecret     = null;
     byte[] pqCiphertext = null;
     boolean simultaneous = (flags & KeyExchangeMessage.SIMULTAENOUS_INITIATE_FLAG) != 0;
-    if (pqStore != null && !simultaneous && message.getPqKey() != null && message.getPqKeySignature() != null) {
-      if (!Curve.verifySignature(message.getIdentityKey().getPublicKey(), message.getPqKey(), message.getPqKeySignature())) {
+    byte[] offeredPqKey          = message.getPqKey();
+    byte[] offeredPqKeySignature = message.getPqKeySignature();
+    if (pqStore != null && !simultaneous && offeredPqKey == null && message.getPqKeyRef() != null && pqRelay != null) {
+      byte[] blob = pqRelay.fetch(message.getPqKeyRef());
+      if (blob != null && blob.length == FrostedPq.PUBLIC_KEY_LENGTH + PQ_SIGNATURE_LENGTH) {
+        offeredPqKey          = java.util.Arrays.copyOfRange(blob, 0, FrostedPq.PUBLIC_KEY_LENGTH);
+        offeredPqKeySignature = java.util.Arrays.copyOfRange(blob, FrostedPq.PUBLIC_KEY_LENGTH, blob.length);
+      }
+      // If it can't be fetched, answer with the classic exchange; the other side handles that.
+    }
+    if (pqStore != null && !simultaneous && offeredPqKey != null && offeredPqKeySignature != null) {
+      if (!Curve.verifySignature(message.getIdentityKey().getPublicKey(), offeredPqKey, offeredPqKeySignature)) {
         throw new InvalidKeyException("Bad post-quantum key signature!");
       }
       try {
-        byte[][] encapsulated = FrostedPq.encapsulate(message.getPqKey());
+        byte[][] encapsulated = FrostedPq.encapsulate(offeredPqKey);
         pqSecret     = encapsulated[0];
         pqCiphertext = encapsulated[1];
       } catch (IllegalArgumentException e) {
@@ -285,6 +306,11 @@ public class SessionBuilder {
     FrostedRatchetingSession.initializeSession(sessionRecord.getSessionState(), parameters, pqSecret);
     if (pqStore != null) pqStore.markQuantumResistant(remoteAddress.getName(), pqSecret != null);
 
+    // Reply through the key server only if the starter used it too, so an offline starter can still finish.
+    boolean starterUsedRelay  = message.getPqKey() == null && message.getPqKeyRef() != null;
+    byte[] pqCiphertextRef    = (pqCiphertext != null && pqRelay != null && starterUsedRelay) ? pqRelay.upload(pqCiphertext) : null;
+    byte[] pqCiphertextInline = (pqCiphertextRef == null) ? pqCiphertext : null;
+
     identityKeyStore.saveIdentity(remoteAddress, message.getIdentityKey());
     sessionStore.storeSession(remoteAddress, sessionRecord);
 
@@ -296,7 +322,7 @@ public class SessionBuilder {
                                   parameters.getOurBaseKey().getPublicKey(),
                                   baseKeySignature, parameters.getOurRatchetKey().getPublicKey(),
                                   parameters.getOurIdentityKey().getPublicKey(),
-                                  null, null, pqCiphertext);
+                                  null, null, pqCiphertextInline, null, pqCiphertextRef);
   }
 
   private void processResponse(KeyExchangeMessage message)
@@ -326,10 +352,16 @@ public class SessionBuilder {
     byte[] pqSecret = null;
     if (pqStore != null) {
       byte[] pending = pqStore.loadPending(remoteAddress.getName(), message.getSequence());
-      if (message.getPqCiphertext() != null) {
+      byte[] ciphertext = message.getPqCiphertext();
+      if (ciphertext == null && message.getPqCiphertextRef() != null) {
+        if (pqRelay == null) throw new InvalidKeyException("Post-quantum reply needs the internet");
+        ciphertext = pqRelay.fetch(message.getPqCiphertextRef());
+        if (ciphertext == null) throw new InvalidKeyException("Couldn't fetch the post-quantum reply");
+      }
+      if (ciphertext != null) {
         if (pending == null) throw new InvalidKeyException("Post-quantum reply without a matching key");
         try {
-          pqSecret = FrostedPq.decapsulate(pending, message.getPqCiphertext());
+          pqSecret = FrostedPq.decapsulate(pending, ciphertext);
         } catch (IllegalArgumentException e) {
           throw new InvalidKeyException(e);
         }
@@ -381,10 +413,16 @@ public class SessionBuilder {
           pqKeySignature = Curve.calculateSignature(identityKey.getPrivateKey(), pqKey);
         }
 
+        byte[] pqKeyRef = null;
+        if (pqKey != null && pqRelay != null) {
+          pqKeyRef = pqRelay.upload(org.whispersystems.libsignal.util.ByteUtil.combine(pqKey, pqKeySignature));
+          if (pqKeyRef != null) { pqKey = null; pqKeySignature = null; }
+        }
+
         return new KeyExchangeMessage(CiphertextMessage.CURRENT_VERSION,
                                       sequence, flags, baseKey.getPublicKey(), baseKeySignature,
                                       ratchetKey.getPublicKey(), identityKey.getPublicKey(),
-                                      pqKey, pqKeySignature, null);
+                                      pqKey, pqKeySignature, null, pqKeyRef, null);
       } catch (InvalidKeyException e) {
         throw new AssertionError(e);
       }

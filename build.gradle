@@ -121,8 +121,8 @@ android {
     defaultConfig {
         // Frosted SMS: own app id so it installs beside Silence.
         applicationId "tech.finux.frosted.sms"
-        versionCode 216
-        versionName "0.15.16-frosted4"
+        versionCode 217
+        versionName "0.15.16-frosted5"
 
         minSdkVersion 19
         targetSdkVersion 26

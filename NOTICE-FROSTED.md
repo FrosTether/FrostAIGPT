@@ -32,4 +32,6 @@ Protocol's per-message keys.
   with the ML-KEM secret appended to the Curve25519 secrets, as Signal's PQXDH does.
 - `tools/pqtest/PqTest.java` is a desktop test of all four cases (Frosted↔Frosted hybrid,
   Frosted↔Silence classic both ways, Silence↔Silence) and a forged-key rejection.
-- Key exchange texts grow from about 2 SMS parts to about 13 (start) and 12 (reply).
+- Key exchange texts: about 2 SMS parts each way when both phones reach the Frosted key server
+  (server/keys-worker), which holds the big ML-KEM parts for 7 days by their SHA-256 reference.
+  Without the internet they go in the texts instead: about 13 (start) and 12 (reply).

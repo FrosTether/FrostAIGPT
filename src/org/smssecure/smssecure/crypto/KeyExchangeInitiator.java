@@ -75,23 +75,31 @@ public class KeyExchangeInitiator {
     }
   }
 
-  public static void initiateKeyExchange(Context context, MasterSecret masterSecret, Recipients recipients, int subscriptionId) {
+  public static void initiateKeyExchange(Context context, final MasterSecret masterSecret, final Recipients recipients, final int subscriptionId) {
     Recipient         recipient         = recipients.getPrimaryRecipient();
     SessionStore      sessionStore      = new SilenceSessionStore(context, masterSecret, subscriptionId);
     PreKeyStore       preKeyStore       = new SilencePreKeyStore(context, masterSecret, subscriptionId);
     SignedPreKeyStore signedPreKeyStore = new SilencePreKeyStore(context, masterSecret, subscriptionId);
     IdentityKeyStore  identityKeyStore  = new SilenceIdentityKeyStore(context, masterSecret, subscriptionId);
 
-    SessionBuilder    sessionBuilder    = new SessionBuilder(sessionStore, preKeyStore, signedPreKeyStore,
+    final SessionBuilder sessionBuilder = new SessionBuilder(sessionStore, preKeyStore, signedPreKeyStore,
                                                              identityKeyStore, new SignalProtocolAddress(recipient.getNumber(), 1));
     sessionBuilder.setPqStore(new org.smssecure.smssecure.crypto.storage.SilencePqStore(context, masterSecret, subscriptionId));
+    sessionBuilder.setPqRelay(new FrostedKeyRelay());
 
     if (identityKeyStore.getIdentityKeyPair() != null) {
-      KeyExchangeMessage         keyExchangeMessage = sessionBuilder.process();
-      String                     serializedMessage  = Base64.encodeBytesWithoutPadding(keyExchangeMessage.serialize());
-      OutgoingKeyExchangeMessage textMessage        = new OutgoingKeyExchangeMessage(recipients, serializedMessage, subscriptionId);
+      final Context appContext = context.getApplicationContext();
+      // Frosted SMS: the post-quantum key goes to the key server first, so this runs off the UI thread.
+      new Thread(new Runnable() {
+        @Override
+        public void run() {
+          KeyExchangeMessage         keyExchangeMessage = sessionBuilder.process();
+          String                     serializedMessage  = Base64.encodeBytesWithoutPadding(keyExchangeMessage.serialize());
+          OutgoingKeyExchangeMessage textMessage        = new OutgoingKeyExchangeMessage(recipients, serializedMessage, subscriptionId);
 
-      MessageSender.send(context, masterSecret, textMessage, -1, false);
+          MessageSender.send(appContext, masterSecret, textMessage, -1, false);
+        }
+      }, "FrostedKeyExchange").start();
     } else {
       Toast.makeText(context, R.string.VerifyIdentityActivity_you_do_not_have_an_identity_key,
               Toast.LENGTH_LONG).show();

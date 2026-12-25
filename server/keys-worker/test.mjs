@@ -1,0 +1,15 @@
+import worker from './worker.js';
+import { createHash } from 'node:crypto';
+const store = new Map();
+const env = { KEYS: { async put(k, v) { store.set(k, Buffer.from(v)); }, async get(k) { const v = store.get(k); return v ? v.buffer.slice(v.byteOffset, v.byteOffset + v.length) : null; } } };
+const ref = b => createHash('sha256').update(b).digest().subarray(0, 16).toString('hex');
+const blob = Buffer.alloc(1248, 7); const r = ref(blob);
+const call = (method, path, body) => worker.fetch(new Request('https://k.test' + path, { method, body, headers: body ? { 'content-length': String(body.length) } : {} }), env);
+const ok = (c, m) => { if (!c) { console.log('FAIL', m); process.exit(1); } console.log('ok', m); };
+ok((await call('PUT', '/v1/' + r, blob)).status === 204, 'store blob');
+const got = Buffer.from(await (await call('GET', '/v1/' + r)).arrayBuffer());
+ok(got.equals(blob), 'fetch same blob');
+ok((await call('PUT', '/v1/' + r, Buffer.alloc(1248, 8))).status === 400, 'swap rejected');
+ok((await call('PUT', '/v1/' + ref(Buffer.alloc(3000)), Buffer.alloc(3000))).status === 413, 'too large rejected');
+ok((await call('GET', '/v1/' + '0'.repeat(32))).status === 404, 'missing is 404');
+ok((await call('GET', '/v1/xyz')).status === 404, 'bad path 404');
