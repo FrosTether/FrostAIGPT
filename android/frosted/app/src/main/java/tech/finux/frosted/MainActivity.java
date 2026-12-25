@@ -173,10 +173,13 @@ public class MainActivity extends Activity {
                     seed = Sine4.unlockSeed(body, phrase == null ? "" : phrase, words);
                     byte[][] id = FrostedMaster.identity(seed);
                     java.util.Arrays.fill(id[0], (byte) 0);
-                    StringBuilder hex = new StringBuilder();
-                    for (byte b : id[1]) hex.append(String.format("%02x", b & 0xff));
+                    byte[] curve = new byte[33];
+                    curve[0] = 0x05;
+                    System.arraycopy(id[1], 0, curve, 1, 32);
+                    byte[] pqSeed = FrostedPqIdentity.seedFromMaster(seed);
                     ok = "true";
-                    value = hex.toString();
+                    value = FrostedPqIdentity.fotrId(curve, FrostedPqIdentity.publicKey(pqSeed));
+                    java.util.Arrays.fill(pqSeed, (byte) 0);
                 } catch (Sine4.Sine4Exception e) {
                     value = e.getMessage();
                 } catch (Throwable e) {

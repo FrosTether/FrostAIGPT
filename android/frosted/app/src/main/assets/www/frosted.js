@@ -195,12 +195,11 @@ async function sine4Result(ok, value) {
   if (!s) return;
   s.phrase.value = '';
   if (!ok) { s.go.disabled = false; return s.c.status(value, true); }
-  const pub = Uint8Array.from(value.match(/../g), (h) => parseInt(h, 16));
-  const id = await keyIdCode(Uint8Array.of(5, ...pub));
+  const id = value; // the quantum-resistant fOTR ID, made in Java
   const jid = bare(api.user.jid());
   localStorage.setItem('fotr_id:' + jid, id);
   tellApp();
-  s.c.status('Your fOTR ID is now ' + id + ', made from your Qoin.me key sound.');
+  s.c.status('Your quantum-resistant fOTR ID is now ' + id + ', made from your Qoin.me key sound. Frosted SMS shows the same one.');
 }
 
 function openMenu() {
