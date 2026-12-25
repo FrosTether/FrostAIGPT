@@ -174,8 +174,8 @@ function openSine4() {
   const phrase = el('textarea', { className: 'fk-input fk-phrase', rows: 3, placeholder: '25-word phrase',
     autocomplete: 'off', autocapitalize: 'none', spellcheck: false });
   const go = el('button', { className: 'fk-gold', textContent: 'Use this key sound' });
-  const c = card('Your mQoin key sound',
-    'Pick your 4-second mQoin key sound and type its 25-word phrase. Frosted makes your fOTR ID from it, ' +
+  const c = card('Your Qoin.me key sound',
+    'Pick your 4-second Qoin.me key sound and type its 25-word phrase. Frosted makes your fOTR ID from it, ' +
     'the same one Frosted SMS shows, and your wallet\u2019s key never leaves the sound.', file, phrase, go);
   go.onclick = async () => {
     if (!file.files[0]) return c.status('Pick your key sound first.', true);
@@ -200,14 +200,14 @@ async function sine4Result(ok, value) {
   const jid = bare(api.user.jid());
   localStorage.setItem('fotr_id:' + jid, id);
   tellApp();
-  s.c.status('Your fOTR ID is now ' + id + ', made from your mQoin key sound.');
+  s.c.status('Your fOTR ID is now ' + id + ', made from your Qoin.me key sound.');
 }
 
 function openMenu() {
   const signedIn = api && api.connection.connected();
   const rows = [el('button', { className: 'fk-gold', textContent: 'Sign in with sound key', onclick: openSignIn })];
   if (signedIn) rows.push(el('button', { className: 'fk-outline', textContent: 'Save my sound key', onclick: openSave }));
-  if (signedIn) rows.push(el('button', { className: 'fk-outline', textContent: 'Use my mQoin key sound', onclick: openSine4 }));
+  if (signedIn) rows.push(el('button', { className: 'fk-outline', textContent: 'Use my Qoin.me key sound', onclick: openSine4 }));
   const id = signedIn ? idFor(api.user.jid()) : '';
   show(card('fOTR sound keys',
     id ? 'Your fOTR ID is ' + id + '. Compare it with a friend\u2019s to check you have the right person.'
