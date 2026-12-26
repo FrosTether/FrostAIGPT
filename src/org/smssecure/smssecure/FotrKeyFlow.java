@@ -130,7 +130,7 @@ final class FotrKeyFlow {
         }
       }, "FrostedBackup").start();
     }));
-    dialog.show();
+    BaseActionBarActivity.showWithoutScreenshots(dialog);
   }
 
   private JSONObject smsSection(IdentityKeyPair pair) throws org.json.JSONException {
@@ -231,7 +231,7 @@ final class FotrKeyFlow {
 
   private void askPassphraseAndRestore(final byte[] wav) {
     final EditText pass = passwordField(R.string.FotrKey_passphrase);
-    new AlertDialog.Builder(activity)
+    BaseActionBarActivity.showWithoutScreenshots(new AlertDialog.Builder(activity)
         .setTitle(R.string.FotrKey_restore_title)
         .setView(column(pass))
         .setNegativeButton(android.R.string.cancel, null)
@@ -268,7 +268,7 @@ final class FotrKeyFlow {
             }
           }).start();
         })
-        .show();
+        .create());
   }
 
   // ---- Master key: the mQoin 4-second key sound ----
@@ -296,7 +296,7 @@ final class FotrKeyFlow {
     phrase.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
                         | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
     phrase.setMinLines(3);
-    new AlertDialog.Builder(activity)
+    BaseActionBarActivity.showWithoutScreenshots(new AlertDialog.Builder(activity)
         .setTitle(R.string.FotrKey_sine4_title)
         .setMessage(R.string.FotrKey_sine4_message)
         .setView(column(phrase))
@@ -329,7 +329,7 @@ final class FotrKeyFlow {
             }
           }).start();
         })
-        .show();
+        .create());
   }
 
   private void offerToAddSmsKey(final JSONObject json, final char[] passphrase) {

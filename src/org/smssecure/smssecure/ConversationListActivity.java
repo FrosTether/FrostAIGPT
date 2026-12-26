@@ -319,6 +319,17 @@ public class ConversationListActivity extends PassphraseRequiredActionBarActivit
     return defaultPhone() && org.smssecure.smssecure.permissions.Permissions.hasAll(this, PHONE_REQUIRED);
   }
 
+  /** The missing permissions by the names Android's settings use, such as "SMS, Contacts". */
+  String missingPhonePermissions() {
+    java.util.Set<String> missing = new java.util.LinkedHashSet<>();
+    for (String permission : PHONE_REQUIRED) {
+      if (!org.smssecure.smssecure.permissions.Permissions.hasAll(this, permission)) {
+        missing.add(permission.endsWith("CONTACTS") ? "Contacts" : permission.endsWith("PHONE_STATE") ? "Phone" : "SMS");
+      }
+    }
+    return android.text.TextUtils.join(", ", missing);
+  }
+
   void optInPhone() {
     if (!defaultPhone()) {
       try {

@@ -116,8 +116,7 @@ if ask_for_role():
 else:
     dismiss=find(is_text('OK','Close','Cancel','Got it'))
     if dismiss is not None:click(dismiss)
-    if find(is_text('Open app settings')) is None:adb('shell','input','keyevent','4');time.sleep(1.5)
-    click(wait_for(is_text('Open app settings'),'App settings button missing'))
+    click(wait_for(is_text('Open app settings'),'App settings button missing or off screen'))
     screen('Android app settings')
     click(wait_for(lambda n:n.get('content-desc','').casefold()=='more options','No menu in app settings'))
     click(wait_for(is_text('Allow restricted settings'),'Allow restricted settings missing'))
@@ -127,6 +126,17 @@ else:
 conversation()
 check_crash()
 print('Browser install: the steps shown in the app turned SMS on.')
+
+print('=== SMS app chosen, but a permission turned off in Android settings')
+adb('shell','pm','revoke',P,'android.permission.READ_CONTACTS')
+adb('shell','pm','revoke',P,'android.permission.WRITE_CONTACTS')
+adb('shell','monkey','-p',P,'-c','android.intent.category.LAUNCHER','1')
+click(wait_for(is_text('phone'),'Phone tab'))
+wait_for(lambda n:text(n).endswith('android still has to allow: contacts.'),'Setup screen does not name the missing permission')
+wait_for(is_text('Grant Phone permissions'),'Grant button missing')
+wait_for(is_text('Open app settings'),'App settings button missing or off screen')
+check_crash()
+print('Missing permission: the setup screen names it.')
 
 print('=== Two phones text each other')
 def use(port):os.environ['ANDROID_SERIAL']='emulator-'+port
