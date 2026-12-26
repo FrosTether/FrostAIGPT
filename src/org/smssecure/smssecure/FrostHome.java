@@ -26,6 +26,7 @@ final class FrostHome {
   private static final int OPEN=0x3E10, SAVE=0x3E11, CHAT_PICK=0x3E12, CHAT_SAVE=0x3E13, CHAT_CONTACT=0x3E14;
   private static final int MAX_CHAT_BACKUP=4*1024*1024;
   private static final int GOLD=0xffffcc1a;
+  private static final int ICE=0xffa9dfff;
   private static final String NAMES="https://me.finux.tech";
   private static final String HOST="appassets.androidplatform.net";
   private final ConversationListActivity a;
@@ -66,7 +67,7 @@ final class FrostHome {
   private LinearLayout column(){ LinearLayout l=new LinearLayout(a); l.setOrientation(LinearLayout.VERTICAL); return l; }
   private TextView label(String s){TextView t=new TextView(a); t.setText(s); t.setTextSize(16); t.setTextColor(0xfff2efe6); t.setPadding(dp(16),dp(12),dp(16),dp(12));return t;}
   private void action(LinearLayout box,String title,View.OnClickListener listener){
-    TextView t=label(title); t.setTextColor(GOLD); t.setMinHeight(dp(52)); t.setOnClickListener(listener);
+    TextView t=label(title); t.setTextColor(ICE); t.setMinHeight(dp(52)); t.setOnClickListener(listener);
     t.setFocusable(true); box.addView(t,-1,-2);
   }
   private void note(String s){if(!closed)Toast.makeText(a,s,Toast.LENGTH_LONG).show();}
@@ -119,8 +120,9 @@ final class FrostHome {
       }
       return;
     }
+    if(index==2) box.addView(label("Frozen Messenger · "+BuildConfig.VERSION_NAME));
     if(!unlocked){
-      box.addView(label("froZen Off the Record\n\nCreate your password-protected WAV or open your existing encrypted WAV. Legacy 25-word keys still work."));
+      box.addView(label("Frozen Off the Record\n\nCreate your password-protected WAV or open your existing encrypted WAV. Legacy 25-word keys still work."));
       action(box,"Create Qoin.me / Frost.me WAV",v->keyFlow.startNamedSave());
       action(box,"Open private WAV (device or Drive)",v->pick());
       action(box,"Restore identity from another phone’s WAV",v->keyFlow.startRestore());
@@ -144,7 +146,7 @@ final class FrostHome {
       });
       action(box,"Open gateway contact",v->prompt(false));
     }else{
-      box.addView(label("XMPP providers\n\nSign in with your provider’s address. Check the encryption indicator and verify the other device before sharing private information."));
+      box.addView(label("Chat uses an XMPP account. Sign in with your full address or restore a Chat backup. Create an account is for an XMPP provider. Phone number lookup is optional after sign-in."));
       action(box,"Open XMPP chat",v->chat(null));
       action(box,"Find by username",v->prompt(false));
       action(box,"Export public Frost.me contact card",v->prompt(true));
@@ -341,8 +343,15 @@ final class FrostHome {
     removeWeb();
     if(gateway!=null && selected==1)online.addView(label("Gateway · Messages may be readable by the bridge."));
     if(selected==2){
-      action(online,"fOTR · Chat backup",v->{
-        if(web!=null)web.evaluateJavascript("window.frostedKeys && window.frostedKeys.open()",null);
+      LinearLayout controls=column();
+      controls.setOrientation(LinearLayout.HORIZONTAL);
+      online.addView(controls,-1,-2);
+      // Native controls stay usable when provider registration stalls in WebView.
+      nativeChatAction(controls,"Back to Chat",v->select(2));
+      nativeChatAction(controls,"Reload sign-in",v->chat(null));
+      nativeChatAction(controls,"Chat backup",v->{
+        if(web!=null)web.evaluateJavascript("!!window.frostedKeys && (window.frostedKeys.open(),true)",
+          result->{if(!"true".equals(result))note("Chat is still loading. Try Reload sign-in.");});
       });
       action(online,"Phone number · Find people",v->{
         if(web!=null)web.evaluateJavascript("window.frostedPhone && window.frostedPhone.open()",null);
@@ -390,6 +399,11 @@ final class FrostHome {
     }
     online.addView(web,new LinearLayout.LayoutParams(-1,0,1));
     web.loadUrl("https://"+HOST+"/index.html"+(gateway==null?"":"?gateway="+Uri.encode(gateway)));
+  }
+  private void nativeChatAction(LinearLayout row,String title,View.OnClickListener listener){
+    TextView t=label(title); t.setTextColor(ICE); t.setGravity(17); t.setMinHeight(dp(48)); t.setFocusable(true);
+    t.setPadding(dp(4),dp(6),dp(4),dp(6));t.setTextSize(14);t.setOnClickListener(listener);
+    row.addView(t,new LinearLayout.LayoutParams(0,-2,1));
   }
   private void chatAction(LinearLayout row,String title,String script){
     TextView t=label(title); t.setTextColor(GOLD); t.setGravity(17); t.setMinHeight(dp(48)); t.setFocusable(true);
