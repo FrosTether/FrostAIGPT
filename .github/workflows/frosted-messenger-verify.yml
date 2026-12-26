@@ -115,7 +115,6 @@ jobs:
           target: google_apis
           arch: x86_64
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -feature -ModemSimulator
           script: python3 tools/frosted-messenger/android-sms-setup.py "$RUNNER_TEMP/frosted-messenger/Frosted-Messenger-internal.apk"
       - name: Save screenshots of the emulator run
         if: always()
