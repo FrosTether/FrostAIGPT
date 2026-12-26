@@ -2,7 +2,7 @@
 
 Carries sealed messages between phones, one to one and in PIN rooms. It replaces XMPP. There are no accounts, names or numbers: a phone is known by the public key it signs with. **Not deployed yet.**
 
-Test: `npm ci --ignore-scripts && npm test` in this folder. The tests run in Cloudflare's own runtime.
+Test: `npm ci --ignore-scripts && npm test` in this folder. The tests run in Cloudflare's own runtime. `tools/relay/relay-test.mjs` runs the app's Java code against the same relay.
 
 ## What the relay can and can't see
 
@@ -80,6 +80,10 @@ card key  = derive(stretched, "card")       never sent; seals the room's name an
 ```
 
 The relay never gets the code, so it can't work out the PIN from the proof. Someone who has the code but not the PIN gets five tries, then waits 15 minutes, doubling with every five more up to a day. If someone with the code also controlled the relay, they could guess a short PIN offline, so share the code privately. A lock also holds back people with the right PIN, until it ends or the owner sets a new PIN.
+
+### What goes through a room
+
+`src/org/smssecure/smssecure/relay/RoomSeal.java` seals room messages with AES-256-GCM under the room key, bound to the room and message id. Inside is the writer's public key and signature, so nobody else in the room, nor the relay, can write in their name. The room key changes only when someone is removed; until then, a stolen key opens every message in the room. The code is written as 26 letters and digits in groups of four.
 
 ## Limits
 

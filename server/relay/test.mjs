@@ -1,25 +1,11 @@
 // Runs the relay in Cloudflare's own runtime (workerd) and drives it with several phones at once.
 import assert from 'node:assert/strict';
-import { createHash, createSign, generateKeyPairSync, hkdfSync, randomBytes, scryptSync } from 'node:crypto';
+import { createHash, createSign, generateKeyPairSync, randomBytes } from 'node:crypto';
 import { after, before, test } from 'node:test';
-import { fileURLToPath } from 'node:url';
-import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
+import { Miniflare } from 'miniflare';
+import { options, roomKeys } from './testing.mjs';
 
 const HOST = 'relay.test';
-const files = ['worker.js', 'inbox.js', 'room.js', 'common.js'];
-const options = (bindings = {}, limits = {}, persist = {}) => convertV4MiniflareOptions({
-  ...persist,
-  rootPath: fileURLToPath(new URL('.', import.meta.url)),
-  modules: files.map((path) => ({ type: 'ESModule', path })),
-  compatibilityDate: '2026-12-01',
-  bindings,
-  durableObjects: { INBOX: { className: 'Inbox', useSQLite: true }, ROOM: { className: 'Room', useSQLite: true } },
-  ratelimits: {
-    REQUESTS: { namespace_id: '1', simple: { limit: limits.requests ?? 100000, period: 60 } },
-    NEW_ROOMS: { namespace_id: '2', simple: { limit: limits.rooms ?? 1000, period: 60 } },
-  },
-});
-
 let relay;
 before(async () => { relay = new Miniflare(options()); await relay.ready; });
 after(() => relay.dispose());
@@ -103,13 +89,6 @@ async function send(to, token, text, { ttl = 3600, id = secret(16), server = rel
   });
   await response.text();
   return response.status;
-}
-
-// What the app will do with a room code and PIN (PROTOCOL.md, "Room codes").
-function roomKeys(code, pin) {
-  const derive = (key, label) => Buffer.from(hkdfSync('sha256', key, Buffer.alloc(0), 'frosted-room-v1 ' + label, 32));
-  const stretched = scryptSync(pin, code, 32, { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 });
-  return { id: derive(code, 'id').subarray(0, 16).toString('hex'), proof: derive(stretched, 'proof').toString('hex') };
 }
 
 async function newRoom(owner, pin = '4821') {
