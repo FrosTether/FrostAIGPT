@@ -41,6 +41,19 @@ public class AudioTest {
     byte[] aliceSeed = random(32), bobSeed = random(32), eveSeed = random(32);
     FrostAudio.Address alice = FrostAudio.own(aliceSeed, identityKey()), bob = FrostAudio.own(bobSeed, identityKey());
     FrostAudio.Address eve = FrostAudio.own(eveSeed, identityKey());
+    org.smssecure.smssecure.crypto.FrostOpus carrier=new org.smssecure.smssecure.crypto.FrostOpus(
+        Files.readAllBytes(Paths.get("assets/frostopus/carrier.opus")),Files.readAllBytes(Paths.get("assets/frostopus/carrier.wav")));
+    FrostAudio.Address directBob=FrostAudio.Address.parse(carrier.unwrap(carrier.wrap(bob.encode())));
+    FrostAudio.Address directAlice=FrostAudio.Address.parse(carrier.unwrap(carrier.wrap(alice.encode())));
+    byte[] directBody="FROZEN-DIRECT-1\na@example.org\nb@example.org\nhello".getBytes("UTF-8");
+    byte[] sealedDirect=FrostAudio.seal(aliceSeed,alice,directBob,3,1234,directBody);
+    FrostAudio.Message directReceived=FrostAudio.open(bobSeed,bob,Collections.singletonList(directAlice),sealedDirect);
+    check(directReceived.sender==directAlice && directReceived.kind==3 && Arrays.equals(directReceived.body,directBody),"signed direct chat");
+    check(FrostAudio.open(bobSeed,bob,Collections.singletonList(eve),sealedDirect).sender==null,"unknown peer not verified");
+    rejects(FrostAudio.NotForYouException.class,"wrong direct recipient",()->FrostAudio.open(eveSeed,eve,Collections.singletonList(directAlice),sealedDirect));
+    byte[] brokenAddress=alice.encode(); brokenAddress[brokenAddress.length-1]^=1;
+    rejects(IllegalArgumentException.class,"changed public key signature",()->FrostAudio.Address.parse(carrier.unwrap(carrier.wrap(brokenAddress))));
+
     List<FrostAudio.Address> none = Collections.emptyList();
 
     // An address survives being sent as recompressed audio, and shows the same FR code.

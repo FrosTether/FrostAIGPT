@@ -38,6 +38,9 @@ final class FrostHome {
   private final LinearLayout root,bar,online;
   private final FrameLayout phone;
   private WebView web;
+  private DirectChat direct;
+  private final LinearLayout inbox;
+  private boolean menu;
   private View phoneButton;
   private byte[] pending, pendingChatBackup;
   private ValueCallback<Uri[]> pendingChatFile;
@@ -50,10 +53,12 @@ final class FrostHome {
     audio=new FrostAudioFlow(a,master,sub);
     root=column(); bar=column(); bar.setOrientation(LinearLayout.HORIZONTAL);
     phone=new FrameLayout(a); phone.setId(R.id.frozen_phone);
-    online=column(); online.setBackgroundColor(0xff0a0a0a);
+    inbox=column(); online=column(); online.setBackgroundColor(0xff0a0a0a);
     root.addView(bar,-1,dp(52));
     root.addView(phone,new LinearLayout.LayoutParams(-1,0,1));
     root.addView(online,new LinearLayout.LayoutParams(-1,0,1));
+    root.addView(inbox,new LinearLayout.LayoutParams(-1,0,1));
+    inbox.setVisibility(View.GONE);
     String[] names={"Phone","Meta","Chat"};
     for(int i=0;i<names.length;i++){
       final int index=i;
@@ -61,7 +66,7 @@ final class FrostHome {
       tab.setOnClickListener(v->select(index));
       bar.addView(tab,new LinearLayout.LayoutParams(0,-1,1));
     }
-    a.setContentView(root); select(a.phoneReady() ? 0 : 2);
+    a.setContentView(root); select(2);
   }
   private int dp(int n){return Math.round(n*a.getResources().getDisplayMetrics().density);}
   private LinearLayout column(){ LinearLayout l=new LinearLayout(a); l.setOrientation(LinearLayout.VERTICAL); return l; }
@@ -73,9 +78,9 @@ final class FrostHome {
   private void note(String s){if(!closed)Toast.makeText(a,s,Toast.LENGTH_LONG).show();}
   /** Back closes an open chat, then returns to the start tab, and never leads to SMS setup. */
   boolean back(){
-    int start=a.phoneReady()?0:2;
-    if(web==null&&selected==start)return false;
-    select(web!=null?selected:start); return true;
+    if(selected!=2){select(2);return true;}
+    if(menu){select(2);return true;}
+    return false;
   }
   boolean phoneVisible(){return selected==0 && a.phoneReady();}
   void refreshPhone(){
@@ -86,15 +91,21 @@ final class FrostHome {
   }
   void close(){audio.close(); closed=true; unlocked=false; pending=null; removeWeb();}
   private void removeWeb(){
+    if(direct!=null){direct.close();direct=null;}
+    inbox.removeAllViews();
     online.removeAllViews();
     phoneButton=null;
     if(pendingChatFile!=null){pendingChatFile.onReceiveValue(null);pendingChatFile=null;}
     wipe(pendingChatBackup);pendingChatBackup=null;
     if(web!=null){web.stopLoading();web.destroy();web=null;}
   }
-  private void select(int index){
+  private void select(int index){showTab(index,false);}
+  private void showTab(int index,boolean settings){
     if(closed)return;
-    selected=index; removeWeb();
+    if(!unlocked||(selected==1 && direct==null))removeWeb();
+    selected=index; menu=settings;
+    online.removeAllViews();
+    inbox.setVisibility(View.GONE);
     boolean phoneReady=a.phoneReady();
     boolean showPhone=index==0 && phoneReady;
     phone.setVisibility(showPhone?View.VISIBLE:View.GONE);
@@ -118,6 +129,12 @@ final class FrostHome {
         box.addView(label("If Android says the app was denied access to SMS: open the app settings below, tap the ⋮ menu, choose “Allow restricted settings”, then come back and try again. Android asks for this when an app wasn’t installed from a store."));
         action(box,"Open app settings",v->a.openAppSettings());
       }
+      return;
+    }
+    if(index==2&&unlocked&&!settings&&Build.VERSION.SDK_INT>=28){
+      online.setVisibility(View.GONE);
+      inbox.setVisibility(View.VISIBLE);
+      if(web==null)chat(null);
       return;
     }
     if(index==2) box.addView(label("Frozen Messenger · "+BuildConfig.VERSION_NAME));
@@ -147,8 +164,11 @@ final class FrostHome {
       action(box,"Open gateway contact",v->prompt(false));
     }else{
       box.addView(label("Chat uses an XMPP account. Sign in with your full address or restore a Chat backup. Create an account is for an XMPP provider. Phone number lookup is optional after sign-in."));
-      action(box,"Open XMPP chat",v->chat(null));
-      action(box,"Find by username",v->prompt(false));
+      action(box,"Open XMPP chat",v->select(2));
+      action(box,"Reload sign-in",v->{removeWeb();select(2);});
+      action(box,"Share my FrostOpus key",v->audio.shareOpus());
+      action(box,"Import FrostOpus key",v->audio.pickOpus());
+      action(box,"Remove a trusted contact",v->{removeWeb();showTab(2,true);audio.removeContact();});
       action(box,"Export public Frost.me contact card",v->prompt(true));
     }
     action(box,"Lock online tabs",v->{unlocked=false;localAlias=null;address=null;select(selected);});
@@ -341,33 +361,30 @@ final class FrostHome {
     if(!unlocked)return;
     if(Build.VERSION.SDK_INT<28){note("Online chat requires Android 9 or newer.");return;}
     removeWeb();
-    if(gateway!=null && selected==1)online.addView(label("Gateway · Messages may be readable by the bridge."));
+    LinearLayout surface=selected==2?inbox:online;
+    if(gateway!=null && selected==1)surface.addView(label("Gateway · Messages may be readable by the bridge."));
     if(selected==2){
       LinearLayout controls=column();
       controls.setOrientation(LinearLayout.HORIZONTAL);
-      online.addView(controls,-1,-2);
-      // Native controls stay usable when provider registration stalls in WebView.
-      nativeChatAction(controls,"Back to Chat",v->select(2));
-      nativeChatAction(controls,"Reload sign-in",v->chat(null));
-      nativeChatAction(controls,"Chat backup",v->{
-        if(web!=null)web.evaluateJavascript("!!window.frostedKeys && (window.frostedKeys.open(),true)",
-          result->{if(!"true".equals(result))note("Chat is still loading. Try Reload sign-in.");});
-      });
-      action(online,"Phone number · Find people",v->{
+      surface.addView(controls,-1,-2);
+      nativeChatAction(controls,"New chat",v->web.evaluateJavascript("window.newConversation && window.newConversation()",null));
+      nativeChatAction(controls,"Quantum",v->{if(direct!=null)direct.open();});
+      nativeChatAction(controls,"Account",v->showTab(2,true));
+      action(surface,"Phone number · Find people",v->{
         if(web!=null)web.evaluateJavascript("window.frostedPhone && window.frostedPhone.open()",null);
       });
-      // Hidden until the page hears from the phone directory that sign-up is switched on.
-      phoneButton=online.getChildAt(online.getChildCount()-1);
+      phoneButton=surface.getChildAt(surface.getChildCount()-1);
       phoneButton.setVisibility(View.GONE);
     }
     web=new WebView(a);
+    if(selected==2)direct=new DirectChat(a,audio,master,sub,web);
     WebSettings settings=web.getSettings();
     settings.setAllowFileAccess(false); settings.setAllowContentAccess(false);
     settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
     settings.setDomStorageEnabled(true);settings.setJavaScriptEnabled(true);
     settings.setGeolocationEnabled(false);
     settings.setMediaPlaybackRequiresUserGesture(true);
-    // The only bridge writes a user-selected backup through Android SAF and
+    // The bridge receives bounded ciphertext for native verification, writes a user-selected backup through Android SAF and
     // opens the system contact picker, which returns one number the user taps.
     // It also signs phone directory requests with a key that stays in Android's keystore.
     // It does not expose SMS, private keys, paths or account credentials.
@@ -395,9 +412,10 @@ final class FrostHome {
       LinearLayout row=column(); row.setOrientation(LinearLayout.HORIZONTAL);
       chatAction(row,"Rooms","window.frostedRooms && window.frostedRooms.open()");
       chatAction(row,"My socials","window.frostedSocials && window.frostedSocials.open()");
-      online.addView(row,-1,-2);
+      nativeChatAction(row,"Backup",v->web.evaluateJavascript("window.frostedKeys && window.frostedKeys.open()",null));
+      surface.addView(row,-1,-2);
     }
-    online.addView(web,new LinearLayout.LayoutParams(-1,0,1));
+    surface.addView(web,new LinearLayout.LayoutParams(-1,0,1));
     web.loadUrl("https://"+HOST+"/index.html"+(gateway==null?"":"?gateway="+Uri.encode(gateway)));
   }
   private void nativeChatAction(LinearLayout row,String title,View.OnClickListener listener){
@@ -428,6 +446,12 @@ final class FrostHome {
   private final class ChatBackupBridge{
     private final WebView sender;
     ChatBackupBridge(WebView sender){this.sender=sender;}
+    @JavascriptInterface public void receiveDirect(String me,String peer,String packet){
+      if(packet==null||packet.length()>16000||me==null||peer==null||me.length()>320||peer.length()>320)return;
+      a.runOnUiThread(()->{
+        if(!closed&&unlocked&&web==sender&&direct!=null&&localChatPage(sender.getUrl()))direct.receive(me,peer,packet);
+      });
+    }
     @JavascriptInterface public void phoneSignUpReady(){
       a.runOnUiThread(()->{if(!closed&&web==sender&&phoneButton!=null)phoneButton.setVisibility(View.VISIBLE);});
     }
