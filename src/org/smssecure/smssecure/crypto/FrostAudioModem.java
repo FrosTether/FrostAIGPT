@@ -11,8 +11,8 @@ import java.util.zip.CRC32;
  * Carries bytes as sound that still decodes after a chat app has recompressed it.
  *
  * Unlike FrostOpus and fOTR WAVs, which need the exact original file, this puts the data in the
- * sound itself: 48 tones between 0.59 and 3.89 kHz, DQPSK between neighbouring symbols, and
- * Reed-Solomon (255,127) across the whole recording. The tones are spaced apart on purpose:
+ * sound itself: 60 tones between 0.8 and 4.9 kHz, DQPSK between neighbouring symbols, and
+ * Reed-Solomon (255,159) across the whole recording. The tones are spaced apart on purpose:
  * packed closer they sound like noise, which AAC and Opus throw away and replace with their own. It offers no secrecy; see FrostAudio.
  *
  *   sound   = silence | rising chirp | reference symbol | header symbols | data symbols | silence
@@ -38,9 +38,9 @@ public final class FrostAudioModem {
   public static final int MAX_PAYLOAD = 32 * 1024;
 
   private static final int FFT = 2048, PREFIX = 256, SYMBOL = FFT + PREFIX;
-  private static final int FIRST_BIN = 25, SPACING = 3, CARRIERS = 48, SYMBOL_BITS = CARRIERS * 2;
+  private static final int FIRST_BIN = 33, SPACING = 3, CARRIERS = 60, SYMBOL_BITS = CARRIERS * 2;
   private static final int CHIRP = 5760, GAP = 960, EDGE = 4800;
-  private static final int CODE = 255, PARITY = 128, DATA = CODE - PARITY;
+  private static final int CODE = 255, PARITY = 96, DATA = CODE - PARITY;
   private static final int HEADER = 8, HEADER_CODE = 48;
   private static final int HEADER_SYMBOLS = (HEADER_CODE * 8 + SYMBOL_BITS - 1) / SYMBOL_BITS;
   private static final int SEARCH = 1 << 19;       // the chirp must start in the first ~10 seconds
@@ -287,7 +287,7 @@ public final class FrostAudioModem {
 
   private static double[] chirp() {
     double[] out = new double[CHIRP];
-    double length = CHIRP / (double) RATE, from = 600, to = 3900;
+    double length = CHIRP / (double) RATE, from = 800, to = 5400;
     for (int i = 0; i < CHIRP; i++) {
       double t = i / (double) RATE, fade = Math.min(1, Math.min(i, CHIRP - 1 - i) / 240.0);
       out[i] = fade * Math.sin(2 * Math.PI * (from * t + (to - from) * t * t / (2 * length)));
