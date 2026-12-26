@@ -118,7 +118,7 @@ for perm in ['READ_PHONE_STATE','RECEIVE_SMS','RECEIVE_MMS','READ_SMS','SEND_SMS
     adb('shell','pm','grant',P,'android.permission.'+perm)
 click(wait_for(is_text('Phone'),'Phone tab',handle=dismiss_known))
 click(wait_for(lambda n:n.get('content-desc','').casefold()=='more options' and n.get('package')==P,'Phone conversations did not open',handle=dismiss_known))
-click(wait_for(is_text('Your identity key'),'Identity menu item missing'))
+click(wait_for(is_text('Identity & fOTR sound key'),'Identity menu item missing'))
 phone_id=shown_id()
 if phone_id!=online_id:raise RuntimeError('Phone made a different identity from the backed-up one: '+online_id+' / '+phone_id)
 crash=adb('logcat','-d','-s','AndroidRuntime:E')
