@@ -31,6 +31,7 @@ final class FrostHome {
   private final MasterSecret master;
   private final int sub;
   private final FotrKeyFlow keyFlow;
+  private final FrostAudioFlow audio;
   private String localAlias;
   private final LinearLayout root,bar,online;
   private final FrameLayout phone;
@@ -44,6 +45,7 @@ final class FrostHome {
   FrostHome(ConversationListActivity activity, MasterSecret secret, int subscription) {
     a=activity; master=secret; sub=subscription;
     keyFlow=new FotrKeyFlow(a,master,sub);
+    audio=new FrostAudioFlow(a,master,sub);
     root=column(); bar=column(); bar.setOrientation(LinearLayout.HORIZONTAL);
     phone=new FrameLayout(a); phone.setId(R.id.frozen_phone);
     online=column(); online.setBackgroundColor(0xff0a0a0a);
@@ -75,7 +77,7 @@ final class FrostHome {
     if(!now) a.disablePhoneFragment();
     if(selected==0) select(0);
   }
-  void close(){closed=true; unlocked=false; pending=null; removeWeb();}
+  void close(){audio.close(); closed=true; unlocked=false; pending=null; removeWeb();}
   private void removeWeb(){
     online.removeAllViews();
     phoneButton=null;
@@ -121,7 +123,12 @@ final class FrostHome {
     }
     if(localAlias!=null) box.addView(label(localAlias+".qoin.me  /  "+localAlias+".frost.me\nLocal aliases · registry not verified"));
     if(index==1){
-      box.addView(label("Meta · Messenger\n\nUse Facebook via Tor Browser or choose ordinary Messenger explicitly. A Tor connection does not make Meta chats encrypted by Frozen Messenger; the current onion login is unverified. An XMPP gateway can read relayed messages. Keep your Facebook password out of XMPP."));
+      box.addView(label("Meta · Encrypted audio\n\nTurn a message into a sound file and send it in Messenger like any other audio. Facebook can hear it, but only the person you made it for can open it. Swap audio addresses first."));
+      action(box,"Send encrypted audio",v->audio.compose());
+      action(box,"Open audio from Messenger",v->audio.pick());
+      action(box,"Share my audio address",v->audio.shareAddress());
+      action(box,"Remove an audio contact",v->audio.removeContact());
+      box.addView(label("Meta · Messenger\n\nUse Facebook via Tor Browser or choose ordinary Messenger explicitly. Neither one encrypts what you type there; the current onion login is unverified. An XMPP gateway can read relayed messages. Keep your Facebook password out of XMPP."));
       action(box,"Facebook via Tor Browser",v->openFacebookTor());
       action(box,"Open Messenger normally",v->{
         try{a.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://www.messenger.com/")));}
@@ -188,7 +195,7 @@ final class FrostHome {
   }
   private static void wipe(byte[] value){if(value!=null)Arrays.fill(value,(byte)0);}
   boolean result(int request,int result,Intent data){
-    if(keyFlow.onActivityResult(request,result,data))return true;
+    if(keyFlow.onActivityResult(request,result,data)||audio.onActivityResult(request,result,data))return true;
     if(request==CHAT_PICK){
       ValueCallback<Uri[]> cb=pendingChatFile;pendingChatFile=null;
       if(cb!=null){
@@ -322,10 +329,35 @@ final class FrostHome {
     });
     web.setWebViewClient(new WebViewClient(){
       @Override public WebResourceResponse shouldInterceptRequest(WebView v,String url){return resource(url);}
-      @Override public boolean shouldOverrideUrlLoading(WebView v,String url){return true;}
+      @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest request){
+        // The page itself never navigates. A tapped web link may open outside the app.
+        if(v==web&&request.isForMainFrame()&&request.hasGesture())confirmLink(request.getUrl());
+        return true;
+      }
     });
+    if(selected==2){
+      LinearLayout row=column(); row.setOrientation(LinearLayout.HORIZONTAL);
+      chatAction(row,"Rooms","window.frostedRooms && window.frostedRooms.open()");
+      chatAction(row,"My socials","window.frostedSocials && window.frostedSocials.open()");
+      online.addView(row,-1,-2);
+    }
     online.addView(web,new LinearLayout.LayoutParams(-1,0,1));
     web.loadUrl("https://"+HOST+"/index.html"+(gateway==null?"":"?gateway="+Uri.encode(gateway)));
+  }
+  private void chatAction(LinearLayout row,String title,String script){
+    TextView t=label(title); t.setTextColor(GOLD); t.setGravity(17); t.setMinHeight(dp(48)); t.setFocusable(true);
+    t.setOnClickListener(v->{if(web!=null)web.evaluateJavascript(script,null);});
+    row.addView(t,new LinearLayout.LayoutParams(0,-2,1));
+  }
+  /** Links come from other people, so show where one leads before leaving the app. */
+  private void confirmLink(Uri link){
+    if(closed||!unlocked||link.getHost()==null||HOST.equals(link.getHost())||!"https".equals(link.getScheme()))return;
+    new AlertDialog.Builder(a).setTitle("Open "+link.getHost()+"?").setMessage(link.toString())
+      .setNegativeButton(android.R.string.cancel,null)
+      .setPositiveButton("Open",(d,w)->{
+        try{a.startActivity(new Intent(Intent.ACTION_VIEW,link).addCategory(Intent.CATEGORY_BROWSABLE));}
+        catch(Exception e){note("No app can open this link.");}
+      }).show();
   }
   private static boolean localChatPage(String url){
     if(url==null)return false;

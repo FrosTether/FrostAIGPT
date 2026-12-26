@@ -1,3 +1,5 @@
+import { roomsPanel } from './rooms.js';
+import { socialsPanel } from './socials.js';
 import converse from './converse/converse.min.js';
 import { makeSoundKey, openSoundKey, wavToBase64 } from './fotr.js';
 import { directory, phonePanel } from './phone.js';
@@ -7,9 +9,40 @@ const bare = jid => String(jid || '').split('/')[0].toLowerCase();
 const idFor = jid => localStorage.getItem('fotr_id:' + bare(jid)) || '';
 const tellApp = () => {};
 const status = document.getElementById('status');
+// Rooms are not end-to-end encrypted, so their cards don't carry the fOTR mark.
+const plainCard = (...args) => { const c = card(...args); c.querySelector('.fk-mark').remove(); return c; };
+const ui = { el, field, card: plainCard, show, close };
+const rooms = roomsPanel({ ui, getApi: () => api, copy: copyText });
+const socials = socialsPanel({ ui, getApi: () => api, getEnv: () => client.env });
+window.frostedRooms = rooms;
+window.frostedSocials = { open: socials.openMine };
 const gateway = new URLSearchParams(location.search).get('gateway');
 const client = window.converse || converse;
 client.plugins.add('frosted-backup', {initialize() { api = this._converse.api; }});
+client.plugins.add('frosted-rooms', {
+  initialize() {
+    const api = this._converse.api;
+    api.listen.on('connected', () => {
+      if (!this.keepsSocials) socials.keepOnProfileSave(api);
+      this.keepsSocials = true;
+    });
+    api.listen.on('getHeadingButtons', (view, buttons) => {
+      const chat = view.model;
+      const room = chat.get('type') === 'chatroom';
+      if (!room && chat.get('type') !== 'chatbox') return buttons;
+      const button = (name, text, icon_class, run) => ({
+        name, i18n_text: text, i18n_title: text, icon_class, a_class: 'frosted-' + name, standalone: false,
+        handler: ev => { ev.preventDefault(); run(); }
+      });
+      if (room) buttons.push(button('room-code', 'Room code and PIN', 'fa-lock', () => rooms.details(chat)));
+      buttons.push(button('socials', 'Socials', 'fa-users', () => socials.openFor('Socials', room
+        ? chat.occupants.filter(o => o.get('presence') === 'online' && o.get('nick') !== chat.get('nick'))
+          .map(o => ({ name: o.getDisplayName(), jid: o.get('jid') || o.get('from') }))
+        : [{ name: chat.getDisplayName(), jid: chat.get('jid') }])));
+      return buttons;
+    });
+  }
+});
 if (gateway) {
   client.plugins.add('frozen-gateway', {
     initialize() {
@@ -26,9 +59,9 @@ try {
   await client.initialize({
     assets_path:'./converse/', view_mode:'fullscreen', theme:'frosted', dark_theme:'frosted',
     i18n:'en', omemo_default:true, allow_registration:true, discover_connection_methods:true,
-    show_connection_url_input:true, show_client_info:false, allow_url_history_change:false,
+    show_client_info:false, allow_url_history_change:false,
     allow_non_roster_messaging:true, persistent_store:'IndexedDB', play_sounds:false,
-    auto_reconnect:true, loglevel:'warn', whitelisted_plugins:gateway ? ['frozen-gateway','frosted-backup'] : ['frosted-backup']
+    auto_reconnect:true, loglevel:'warn', whitelisted_plugins:gateway ? ['frozen-gateway','frosted-backup','frosted-rooms'] : ['frosted-backup','frosted-rooms']
   });
   status.hidden=true;
 } catch {
@@ -53,6 +86,16 @@ function field(label, type, autocomplete) {
   const input = el('input', { type, autocomplete, className: 'fk-input', placeholder: label });
   input.setAttribute('aria-label', label);
   return input;
+}
+
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch { /* Older WebViews need the fallback. */ }
+  const box = el('textarea', { value: text });
+  panel.append(box);
+  box.select();
+  const copied = document.execCommand('copy');
+  box.remove();
+  return copied;
 }
 
 function show(card) {

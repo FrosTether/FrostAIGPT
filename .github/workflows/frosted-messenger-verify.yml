@@ -33,12 +33,24 @@ jobs:
           javac -d "$RUNNER_TEMP/alias-test" src/org/smssecure/smssecure/crypto/FotrAliasPolicy.java src/org/smssecure/smssecure/crypto/FotrSoundKey.java tools/frosted-messenger/AliasBackupTest.java
           java -cp "$RUNNER_TEMP/alias-test" AliasBackupTest "$RUNNER_TEMP/alias-test/native.wav"
           node tools/frosted-messenger/backup-test.mjs "$RUNNER_TEMP/alias-test/native.wav"
+          node tools/frosted-messenger/rooms-test.mjs
           node --input-type=module --check < assets/frosted/chat.js
           node --input-type=module --check < assets/frosted/phone.js
           node --test server/phone-directory/test.mjs
           mkdir -p "$RUNNER_TEMP/opus-test"
           javac -d "$RUNNER_TEMP/opus-test" src/org/smssecure/smssecure/crypto/FrostOpus.java tools/frostopus/RoundTrip.java
           java -cp "$RUNNER_TEMP/opus-test" RoundTrip "$RUNNER_TEMP/opus-test/fixture.opus"
+      - name: Encrypted audio through recompression
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg > /dev/null
+          DIR="$RUNNER_TEMP/audio-test"
+          mkdir -p "$DIR/work"
+          curl -fsSL -o "$DIR/bc.jar" https://repo.maven.apache.org/maven2/org/bouncycastle/bcprov-jdk15to18/1.80/bcprov-jdk15to18-1.80.jar
+          C=src/org/smssecure/smssecure/crypto
+          javac -cp "$DIR/bc.jar" -d "$DIR" $C/FrostAudio.java $C/FrostAudioModem.java $C/FrostedMaster.java $C/FrostedPq.java $C/FrostedPqIdentity.java tools/frostaudio/AudioTest.java
+          java -cp "$DIR:$DIR/bc.jar" AudioTest "$DIR/work"
       - name: Compile unified Android app without release credentials
         run: |
           chmod +x gradlew
