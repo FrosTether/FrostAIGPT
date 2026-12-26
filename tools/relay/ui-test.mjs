@@ -25,7 +25,9 @@ try {
     await page.addInitScript(() => {
       if (location.hostname !== '127.0.0.1') return; // the stand-in is still starting
       const ask = (what, body = '') => { const x = new XMLHttpRequest(); x.open('POST', '/native/' + what, false); x.send(body); if (x.status !== 200) throw Error(what + ' refused'); return x.responseText; };
-      window.FrozenRooms = { act: b => { ask('act', b); }, snapshot: () => ask('snapshot'), history: r => ask('history', r), share: t => { window.shared = t; } };
+      window.FrozenRooms = { act: b => { ask('act', b); }, snapshot: () => ask('snapshot'), history: r => ask('history', r), share: t => { window.shared = t; },
+        // Stands in for the phone number directory.
+        directory: (id, method, path) => setTimeout(() => window.answered(id, 200, JSON.stringify({ '/v1/status': { ready: true }, '/v1/start': { session: 's', resendAfter: 60 }, '/v1/verify': { token: 't' }, '/v1/lookup': { address: window.friend + '@qore', device: 'd' } }[path])), 50) };
       setInterval(() => { for (const e of JSON.parse(ask('events'))) window.frozen(e); }, 150);
     });
     // The page may only talk to the app, so the stand-in needs the policy off.
@@ -115,6 +117,21 @@ try {
   await tap(ann, 'Remove');
   await bo.getByText('You were removed from Movie night.').waitFor();
   assert.equal(await bo.locator('.room').count(), 0);
+
+  // Ann registers a number, then asks Bo back in by phone number.
+  await ann.evaluate(a => { window.friend = a; }, await bo.evaluate(() => JSON.parse(window.FrozenRooms.snapshot()).address));
+  await ann.locator('.bar .about').click();
+  await tap(ann, 'Invite by phone number');
+  await ann.getByLabel('Your phone number').fill('202 555 0101');
+  await tap(ann, 'Text me a code');
+  await ann.getByLabel('Six-digit code').fill('123456');
+  await tap(ann, 'Confirm');
+  await ann.getByLabel('Their phone number').fill('202 555 0102');
+  await tap(ann, 'Invite');
+  await bo.getByText('Ann invites you to this room').waitFor();
+  await shot(bo, '6-invited');
+  await tap(bo, 'Join Movie night');
+  await bo.locator('.room', { hasText: 'Movie night' }).waitFor();
   assert.deepEqual(errors, []);
   console.log('Rooms screens passed with two people.');
 } finally {

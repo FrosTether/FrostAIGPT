@@ -10,6 +10,7 @@ import android.webkit.WebView;
 import android.widget.Toast;
 
 import org.json.JSONObject;
+import org.smssecure.smssecure.crypto.DeviceKey;
 import org.smssecure.smssecure.crypto.DevicePhoneKey;
 import org.smssecure.smssecure.crypto.MasterCipher;
 import org.smssecure.smssecure.crypto.MasterSecret;
@@ -20,12 +21,16 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.util.Arrays;
 
 /** Runs the rooms while the app is open, keeps them encrypted on the phone, and connects them to the rooms screens. */
 final class FrozenRooms {
   private static final String TAG = FrozenRooms.class.getSimpleName();
   private static final int MAX_ACTION = 400_000;
+  private static final String DIRECTORY = "https://frosted-directory.finux.tech";
   /** The one before may still be finishing when a screen is made again, and only one may use the files. */
   private static Thread last;
 
@@ -35,8 +40,8 @@ final class FrozenRooms {
   private Runnable waiting;
   private WebView page;
 
-  /** Whether this build knows a node to talk to. */
-  static boolean ready() { return !BuildConfig.RELAY_NODES.isEmpty() && Build.VERSION.SDK_INT >= 21; }
+  /** Whether this build knows a node to talk to, and the phone can keep a key of its own (Android 6). */
+  static boolean ready() { return !BuildConfig.RELAY_NODES.isEmpty() && Build.VERSION.SDK_INT >= 23; }
 
   /** Whether rooms were used before, so messages should come in without opening the screen first. */
   static boolean joined(Context context) { return ready() && new File(folder(context), "state").exists(); }
@@ -94,6 +99,49 @@ final class FrozenRooms {
     @JavascriptInterface public void act(String action) {
       if (closed || action == null || action.length() > MAX_ACTION) return;
       try { book.act(new JSONObject(action)); } catch (org.json.JSONException e) { Log.w(TAG, "Ignored an action that made no sense"); }
+    }
+    /** One request to the phone number directory, signed with this phone's key. The answer comes to window.answered. */
+    @JavascriptInterface public void directory(final int id, final String method, final String path, final String body, final String token) {
+      if (closed || !path.matches("/v1/(status|start|verify|lookup|registration)") || !method.matches("GET|POST|DELETE") || body.length() > 2048 || !token.matches("[0-9a-zA-Z_-]{0,200}")) return;
+      new Thread(() -> {
+        int status = 0;
+        String text = "";
+        HttpURLConnection c = null;
+        try {
+          String time = Long.toString(System.currentTimeMillis());
+          String out = body;
+          // Asking for the key also makes it the first time.
+          if (path.equals("/v1/start")) out = new JSONObject(body).put("device", DeviceKey.publicKey()).toString();
+          c = (HttpURLConnection) new URL(DIRECTORY + path).openConnection();
+          c.setConnectTimeout(15_000);
+          c.setReadTimeout(20_000);
+          c.setInstanceFollowRedirects(false);
+          c.setRequestMethod(method);
+          c.setRequestProperty("User-Agent", "FrozenMessenger"); // Android's own names the phone model
+          if (!path.equals("/v1/status")) {
+            c.setRequestProperty("x-frosted-time", time);
+            c.setRequestProperty("x-frosted-signature", DeviceKey.sign(method + "\n" + path + "\n" + time + "\n" + out));
+          }
+          if (!token.isEmpty()) c.setRequestProperty("authorization", "Bearer " + token);
+          if (!out.isEmpty()) {
+            c.setRequestProperty("content-type", "application/json");
+            c.setDoOutput(true);
+            c.getOutputStream().write(out.getBytes("UTF-8"));
+          }
+          status = c.getResponseCode();
+          InputStream in = status >= 400 ? c.getErrorStream() : c.getInputStream();
+          ByteArrayOutputStream all = new ByteArrayOutputStream();
+          byte[] part = new byte[4096];
+          for (int n; in != null && all.size() < 16384 && (n = in.read(part)) > 0; ) all.write(part, 0, n);
+          text = all.toString("UTF-8");
+        } catch (Exception e) {
+          status = 0;
+        } finally {
+          if (c != null) c.disconnect();
+        }
+        final String answer = id + "," + status + "," + JSONObject.quote(text);
+        a.runOnUiThread(() -> { if (!closed && page != null) page.evaluateJavascript("window.answered&&window.answered(" + answer + ")", null); });
+      }, "Directory").start();
     }
     @JavascriptInterface public void share(final String text) {
       if (text == null || text.length() > 2000) return;

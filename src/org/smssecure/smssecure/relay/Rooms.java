@@ -46,7 +46,10 @@ public final class Rooms implements Runnable {
   /** A room this phone has asked to join. */
   private static final class Joining {
     RoomCode code;
-    String pin, request;
+    /** One of these: the PIN someone typed, or the proof that came with a personal invitation. */
+    String pin;
+    byte[] proof;
+    String request;
     byte[] invite;
     boolean told;
   }
@@ -90,6 +93,19 @@ public final class Rooms implements Runnable {
 
   public String self() { return self; }
 
+  /** Where others can write to this phone, in hex. */
+  public String address() { return Bytes.hex(personal.address); }
+
+  /** Asks someone in by their address. They still have to say yes. */
+  public void invite(final String roomId, final String address) {
+    jobs.add(() -> {
+      Room room = rooms.get(roomId);
+      if (room == null) return;
+      write(org.bouncycastle.util.encoders.Hex.decode(address), new JSONObject().put("t", "invite").put("name", room.name).put("code", room.code().text())
+          .put("proof", Bytes.text(room.proof)).put("by", profile.optString("name")), LONG);
+    });
+  }
+
   /** What others in the rooms see: name, links, Spots. */
   public void profile(final JSONObject mine) {
     jobs.add(() -> {
@@ -119,12 +135,17 @@ public final class Rooms implements Runnable {
   }
 
   /** The answer comes once a member's phone is on: a "room" event, or "refused". */
-  public void join(final RoomCode code, final String pin) {
+  public void join(RoomCode code, String pin) { join(code, pin, null); }
+  /** With the proof from an "invite" event instead of a PIN. */
+  public void accept(RoomCode code, String proof) { join(code, null, Bytes.fromText(proof)); }
+
+  private void join(final RoomCode code, final String pin, final byte[] proof) {
     jobs.add(() -> {
       for (Room room : rooms.values()) if (room.code().text().equals(code.text())) { host.event(state(room)); return; }
       Joining j = new Joining();
       j.code = code;
       j.pin = pin;
+      j.proof = proof;
       j.request = Bytes.hex(Bytes.random(16));
       joining.put(code.text(), j);
       changed = true;
@@ -351,7 +372,7 @@ public final class Rooms implements Runnable {
   private void found(Joining j, byte[] address) throws Exception {
     if (j.invite != null || address.length != 32 || !j.code.fits(address)) return;
     j.invite = address;
-    JSONObject knock = new JSONObject().put("t", "knock").put("request", j.request).put("proof", Bytes.text(RoomCode.proof(j.pin, address)));
+    JSONObject knock = new JSONObject().put("t", "knock").put("request", j.request).put("proof", Bytes.text(j.proof != null ? j.proof : RoomCode.proof(j.pin, address)));
     write(address, knock.put("address", Bytes.text(personal.address)).put("profile", profile), LONG);
     host.event(new JSONObject().put("event", "waiting").put("code", j.code.text()));
   }
@@ -403,6 +424,13 @@ public final class Rooms implements Runnable {
       }
       refreshReaders();
       changed = true;
+      return;
+    }
+    if (t.equals("invite")) {
+      RoomCode code = RoomCode.parse(said.getString("code"));
+      if (code == null || said.getString("proof").length() > 64) return;
+      for (Room room : rooms.values()) if (room.code().text().equals(code.text())) return;
+      host.event(new JSONObject().put("event", "invite").put("code", code.text()).put("name", said.getString("name")).put("by", said.optString("by")).put("proof", said.getString("proof")));
       return;
     }
     Room room = rooms.get(said.optString("room"));
@@ -611,7 +639,7 @@ public final class Rooms implements Runnable {
     for (Map.Entry<String, Long> s : seen.entrySet()) done.put(s.getKey(), s.getValue().longValue());
     for (Room room : rooms.values()) all.put(room.save());
     for (Joining j : joining.values())
-      asked.put(new JSONObject().put("code", j.code.text()).put("pin", j.pin).put("request", j.request).put("invite", j.invite == null ? "" : Bytes.text(j.invite)).put("told", j.told));
+      asked.put(new JSONObject().put("code", j.code.text()).put("pin", j.pin).put("proof", j.proof == null ? null : Bytes.text(j.proof)).put("request", j.request).put("invite", j.invite == null ? "" : Bytes.text(j.invite)).put("told", j.told));
     for (byte[] packet : outbox) out.put(Bytes.text(packet));
     for (String[] h : held) later.put(new JSONArray(java.util.Arrays.asList(h)));
     host.save(new JSONObject().put("personal", Bytes.text(personal.secret())).put("profile", profile).put("rooms", all).put("joining", asked)
@@ -626,7 +654,7 @@ public final class Rooms implements Runnable {
     for (int i = 0; i < asked.length(); i++) {
       JSONObject a = asked.getJSONObject(i);
       Joining j = new Joining();
-      j.code = RoomCode.parse(a.getString("code")); j.pin = a.getString("pin"); j.request = a.getString("request"); j.told = a.getBoolean("told");
+      j.code = RoomCode.parse(a.getString("code")); j.pin = a.optString("pin", null); j.proof = a.has("proof") ? Bytes.fromText(a.getString("proof")) : null; j.request = a.getString("request"); j.told = a.getBoolean("told");
       j.invite = a.getString("invite").isEmpty() ? null : Bytes.fromText(a.getString("invite"));
       joining.put(j.code.text(), j);
     }

@@ -8,7 +8,7 @@ import java.util.List;
 
 /** Keeps the rooms' messages for the screens, and runs {@link Rooms} underneath. Safe to call from any thread. */
 public final class RoomBook implements Rooms.Host {
-  private static final int KEPT = 500, MOST_BYTES = 6 * 1024 * 1024;
+  private static final int INVITES = 20, KEPT = 500, MOST_BYTES = 6 * 1024 * 1024;
 
   /** Must encrypt what it keeps. Read gives null for something never written. */
   public interface Files {
@@ -30,7 +30,7 @@ public final class RoomBook implements Rooms.Host {
   public RoomBook(PhoneKey phone, List<String> nodes, Files files) throws Exception {
     this.files = files;
     byte[] saved = files.read("book");
-    book = saved == null ? new JSONObject().put("profile", new JSONObject()).put("rooms", new JSONObject()).put("waiting", new JSONObject())
+    book = saved == null ? new JSONObject().put("profile", new JSONObject()).put("rooms", new JSONObject()).put("waiting", new JSONObject()).put("invites", new JSONObject())
         : new JSONObject(new String(saved, Bytes.UTF8));
     rooms = new Rooms(phone, nodes, files.read("state"), this);
   }
@@ -42,7 +42,7 @@ public final class RoomBook implements Rooms.Host {
 
   /** Everything the home screen shows. */
   public synchronized String snapshot() throws JSONException {
-    return new JSONObject(book.toString()).put("self", rooms.self()).put("online", online).toString();
+    return new JSONObject(book.toString()).put("self", rooms.self()).put("address", rooms.address()).put("online", online).toString();
   }
 
   public synchronized String history(String room) throws JSONException { return log(room).toString(); }
@@ -70,6 +70,19 @@ public final class RoomBook implements Rooms.Host {
         rooms.cancelJoin(code);
         break;
       }
+      case "accept": case "decline": {
+        JSONObject invite = (JSONObject) book.getJSONObject("invites").remove(what.getString("code"));
+        if (invite == null) return;
+        if (what.getString("do").equals("accept")) {
+          book.getJSONObject("waiting").put(what.getString("code"), "looking");
+          rooms.accept(RoomCode.parse(what.getString("code")), invite.getString("proof"));
+        }
+        break;
+      }
+      case "invite":
+        if (!what.getString("address").matches("[0-9a-f]{64}")) throw new JSONException("Bad address");
+        rooms.invite(room, what.getString("address"));
+        return;
       case "say": {
         if (!book.getJSONObject("rooms").has(room)) return;
         String id = Bytes.hex(Bytes.random(16));
@@ -114,6 +127,7 @@ public final class RoomBook implements Rooms.Host {
           next.put("unread", known == null ? 0 : known.optInt("unread")).put("last", known == null ? null : known.optJSONObject("last"));
           all.put(id, next);
           waiting.remove(e.getString("code"));
+          book.getJSONObject("invites").remove(e.getString("code"));
           break;
         }
         case "message": {
@@ -131,6 +145,12 @@ public final class RoomBook implements Rooms.Host {
             room.put("last", new JSONObject().put("from", e.getString("from")).put("at", e.getLong("at")).put("text", text.length() > 120 ? text.substring(0, 120) : text));
             if (!e.getString("from").equals(rooms.self()) && !id.equals(open)) room.put("unread", room.optInt("unread") + 1);
           }
+          break;
+        }
+        case "invite": {
+          JSONObject invites = book.getJSONObject("invites");
+          if (invites.length() >= INVITES && !invites.has(e.getString("code")) || waiting.has(e.getString("code"))) return;
+          invites.put(e.getString("code"), new JSONObject().put("name", e.getString("name")).put("by", e.getString("by")).put("proof", e.getString("proof")));
           break;
         }
         case "waiting": case "notfound":

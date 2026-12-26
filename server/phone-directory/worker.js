@@ -1,5 +1,5 @@
 // Frosted phone directory: proves someone holds a phone number by texting it a code, then lets other
-// registered people look that number up and get its chat (XMPP) address. Each registration belongs to one
+// registered people look that number up and get its address in rooms. Each registration belongs to one
 // phone: every request is signed by a key that never leaves that phone.
 // It holds no messages, keys, passwords or readable phone numbers.
 import { senders } from './senders.js';

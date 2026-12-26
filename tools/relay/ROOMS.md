@@ -18,6 +18,8 @@ Every message is signed by the phone that wrote it, for the address it was writt
 3. The new phone seals a request to the invite address: `scrypt(PIN, invite address)`, its key, its address and its profile.
 4. A member's phone checks the PIN and sends back the room's keys and members, or a refusal.
 
+A member can also send someone an invitation straight to their address, for example after finding it by phone number. It carries the code and the proof of the PIN, so the person only has to say yes.
+
 At least one member's phone has to be connected for someone to come in.
 
 **Guessing.** Nothing posted lets anyone without the room's keys test PINs on their own computer. Each guess needs an answer from a member's phone. After 20 wrong tries the code locks until the owner sets a new PIN. Someone who has the code can lock it on purpose that way.

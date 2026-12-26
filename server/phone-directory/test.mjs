@@ -67,9 +67,9 @@ const wrong = (code) => (code === '000000' ? '000001' : '000000');
 
 test('two people register and find each other; removal hides again', async () => {
   const alice = await register(ALICE, 'Alice@x.example');
-  const bob = await register(BOB, 'bob@y.example');
+  const qore = 'ab'.repeat(32) + '@qore', bob = await register(BOB, qore);
   assert.equal((await call('POST', '/v1/lookup', { number: ALICE }, bob)).address, 'alice@x.example');
-  assert.equal((await call('POST', '/v1/lookup', { number: BOB }, alice)).address, 'bob@y.example');
+  assert.equal((await call('POST', '/v1/lookup', { number: BOB }, alice)).address, qore);
   assert.equal((await call('DELETE', '/v1/registration', null, bob)).status, 204);
   assert.equal((await call('POST', '/v1/lookup', { number: BOB }, alice)).status, 404);
   assert.equal((await call('POST', '/v1/lookup', { number: ALICE }, bob)).status, 401);

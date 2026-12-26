@@ -46,9 +46,9 @@ public final class DeviceKey {
     return Base64.encodeToString(sign((DIRECTORY + request).getBytes("UTF-8")), Base64.NO_WRAP);
   }
 
-  /** Signs for the relay and for rooms. Callers start with their own fixed prefix, never the directory's. */
+  /** Signs letters for rooms. Their prefix can never be the directory's. */
   public static byte[] signWithPrefix(String prefix, byte[] rest) throws Exception {
-    if (!prefix.startsWith("frosted-") || !prefix.endsWith("\n") || prefix.equals(DIRECTORY)) {
+    if (!prefix.startsWith("qore-") || !prefix.endsWith("\n") ) {
       throw new GeneralSecurityException("Unexpected signing prefix");
     }
     byte[] start = prefix.getBytes("UTF-8");

@@ -2,6 +2,7 @@
 // messages; this only draws them and passes on what the person taps. Names, messages, pictures and links come from
 // other people, so they are only ever set as text or go through the checks in links.js.
 import { PLATFORMS, MAX_LINKS, MAX_SPOT, socialUrl, spotItem, title, readProfile } from './links.js';
+import { directory, normalizeNumber } from './phone.js';
 
 const native = window.FrozenRooms;
 const PIN = /^[0-9]{4,12}$/;
@@ -231,13 +232,15 @@ function openMe() {
     if (!name.value.trim()) return say('Type a name first.', true);
     saveProfile({ name: name.value.trim() });
     say('Saved.');
-  }, 'Save'), button('row', '', openSocials, 'My socials'), button('row', '', openSpots, 'My spot'));
+  }, 'Save'), button('row', '', openSocials, 'My socials'), button('row', '', openSpots, 'My spot'),
+    button('row', '', () => openNumber(), myNumber() ? 'Phone number · ' + myNumber().number : 'Add my phone number'));
 }
 function openRoomSheet() {
   const room = book.rooms[here], owner = room.owner === book.self;
   const again = (text, run) => { let sure = false; return button('row bad', '', e => { if (!sure) { sure = true; e.currentTarget.textContent = 'Tap again to ' + text; } else { run(); close(); } }, text[0].toUpperCase() + text.slice(1)); };
   const say = show(room.name, room.locked ? 'Too many wrong PINs, so nobody new can join until the owner sets a new PIN.' : 'Send the code to invite someone. Tell them the PIN separately.',
     el('p', { className: 'code', textContent: room.code }), button('gold', '', () => native.share(invite(room)), 'Send invitation'),
+    !room.locked && button('row', '', () => (myNumber() ? openInvite(room.room) : openNumber(() => openInvite(room.room))), 'Invite by phone number'),
     heading(room.members.length === 1 ? 'Just you so far' : room.members.length + ' people'),
     ...room.members.map(m => {
       const p = profileIn(room, m.id);
@@ -253,6 +256,79 @@ function openRoomSheet() {
       const say = show('New PIN', 'The room also gets a new code. Everyone in it stays.', pin, button('gold', '', () => { if (!PIN.test(pin.value)) return say('A PIN is 4 to 12 digits.', true); act({ do: 'pin', room: room.room, pin: pin.value }); close(); }, 'Change'));
     }, 'New PIN'),
     owner ? again('close the room for everyone', () => act({ do: 'close', room: room.room })) : again('leave the room', () => act({ do: 'leave', room: room.room })));
+}
+
+// ---- phone numbers ----
+function stored(key) { try { return JSON.parse(localStorage.getItem(key)); } catch { return null; } }
+const myNumber = () => stored('number');
+const phoneField = label => field(label, { type: 'tel', inputMode: 'tel', autocomplete: 'tel' });
+/** Runs one request with its button off, and shows what went wrong on the sheet. */
+async function busy(b, say, working, task) {
+  b.disabled = true;
+  say(working);
+  try { await task(); } catch (e) {
+    // The directory forgets a phone when its number is registered somewhere else.
+    if (e.code === 'not_registered' || e.code === 'wrong_phone') localStorage.removeItem('number');
+    say(e.message, true);
+  }
+  b.disabled = false;
+}
+function openNumber(next) {
+  const mine = myNumber();
+  if (mine) {
+    const drop = button('row bad', '', () => busy(drop, say, 'Removing…', async () => { await directory.remove(mine.token); localStorage.removeItem('number'); openMe(); }), 'Remove my number');
+    const say = show('My phone number', mine.number + ' is registered to this phone. Registered people who know it can invite you to rooms.', drop);
+    return;
+  }
+  const number = phoneField('Your phone number');
+  const go = button('gold', '', () => {
+    const full = normalizeNumber(number.value);
+    if (!full) return say('Type your full number. Outside the US and Canada, start with + and the country code.', true);
+    busy(go, say, 'Sending a code…', async () => {
+      if (!await directory.ready()) throw new Error('Phone numbers can’t be registered right now. Try again later.');
+      const started = await directory.start(full, book.address);
+      if (go.isConnected) openCode(full, started.session, next);
+    });
+  }, 'Text me a code');
+  const say = show('Add my phone number', 'Optional. Friends who have your number can then invite you to rooms without a code. We’ll text you six digits; your carrier may charge for the text.', number, go);
+  number.focus();
+}
+function openCode(number, session, next) {
+  const code = field('Six-digit code', { inputMode: 'numeric', maxLength: 7, autocomplete: 'one-time-code' });
+  const go = button('gold', '', () => {
+    const digits = code.value.replace(/\s/g, '');
+    if (!/^\d{6}$/.test(digits)) return say('Type the six digits from the text.', true);
+    busy(go, say, 'Checking…', async () => {
+      const { token } = await directory.verify(session, number, digits);
+      localStorage.setItem('number', JSON.stringify({ number, token }));
+      if (!go.isConnected) return;
+      if (next) next(); else { close(); toast('Your number is registered.'); }
+    });
+  }, 'Confirm');
+  const say = show('Enter your code', 'We texted a code to ' + number + '. It works for ten minutes.', code, go, button('plain', '', () => openNumber(next), 'Use another number or send a new code'));
+  code.focus();
+}
+function openInvite(room) {
+  const number = phoneField('Their phone number');
+  const go = button('gold', '', () => {
+    const full = normalizeNumber(number.value);
+    if (!full) return say('Type their full number. Outside the US and Canada, start with + and the country code.', true);
+    busy(go, say, 'Looking…', async () => {
+      const found = await directory.lookup(full, myNumber()?.token || ''), known = stored('found') || {}, before = known[full];
+      const send = () => {
+        localStorage.setItem('found', JSON.stringify({ ...known, [full]: found }));
+        act({ do: 'invite', room, address: found.address });
+        close();
+        toast('Invitation sent. They get in once they accept it.');
+      };
+      if (!go.isConnected) return;
+      if (before && (before.device !== found.device || before.address !== found.address)) {
+        show('This number moved to a different phone', full + ' was registered on another phone since you last invited it. They may have a new phone, or someone else may have their number. Ask them another way first.', button('gold', '', send, 'Invite anyway'));
+      } else send();
+    });
+  }, 'Invite');
+  const say = show('Invite by phone number', 'They need to have added their number in Frozen Messenger. We check one number at a time and never upload your contacts.', number, go);
+  number.focus();
 }
 function openRemove(member, name) {
   const room = here, pin = pinField('New PIN, 4 to 12 digits');
@@ -307,8 +383,10 @@ function draw() {
   link.hidden = book.online;
   const me = readProfile(book.profile);
   meSlot.replaceChildren(face(mine().name || '?', me.photo));
-  arrange(waiting, Object.entries(book.waiting).map(([code, state]) => ['w:' + code, state, () => el('div', { className: 'wait' },
-    el('span', {}, el('b', { textContent: code.slice(0, 9) + '…' }), WAITING[state]), button('plain', 'Stop joining', () => { act({ do: 'cancel', code }); refresh(); draw(); }, 'Cancel'))]));
+  arrange(waiting, Object.entries(book.invites).map(([code, i]) => ['i:' + code, i, () => el('div', { className: 'wait' },
+    el('span', {}, el('b', { textContent: i.name }), (i.by || 'Someone') + ' invites you to this room'), button('plain', 'Decline ' + i.name, () => { act({ do: 'decline', code }); refresh(); draw(); }, 'No'),
+    button('gold', 'Join ' + i.name, () => named(() => { act({ do: 'accept', code }); close(); refresh(); draw(); }), 'Join'))]).concat(Object.entries(book.waiting).map(([code, state]) => ['w:' + code, state, () => el('div', { className: 'wait' },
+    el('span', {}, el('b', { textContent: code.slice(0, 9) + '…' }), WAITING[state]), button('plain', 'Stop joining', () => { act({ do: 'cancel', code }); refresh(); draw(); }, 'Cancel'))])));
   arrange(roomRow, rooms().map(r => ['r:' + r.room, [r.name, r.unread, r.members.length], () => button('room', '', () => enter(r.room), face(r.name, ''), el('b', { textContent: r.name }),
     el('span', { textContent: r.members.length === 1 ? 'Just you' : r.members.length + ' people' }), r.unread > 0 && el('i', { className: 'badge', textContent: r.unread }))]));
   if (!roomRow.children.length) roomRow.replaceChildren(el('p', { className: 'text', textContent: 'No rooms yet. Make one and send the code to your friends.' }));

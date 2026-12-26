@@ -36,7 +36,7 @@ jobs:
           node tools/frosted-messenger/links-test.mjs
           node --input-type=module --check < assets/frosted/rooms.js
           node --input-type=module --check < assets/frosted/phone.js
-          node --test server/phone-directory/test.mjs
+          node --test server/phone-directory/test.mjs tools/frosted-messenger/phone.test.mjs
           (cd server/frostchain-names && npm ci --ignore-scripts --no-audit --no-fund && npm run build)
           git diff --exit-code -- server/frostchain-names/dist
           mkdir -p "$RUNNER_TEMP/opus-test"

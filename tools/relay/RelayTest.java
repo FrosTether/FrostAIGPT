@@ -168,6 +168,14 @@ public class RelayTest {
     ann.hears(eve, "two left");
     check(!bo.has("message"), "Bo is out");
 
+    // The owner can ask Cy back by address. Cy has to say yes, and needs no PIN.
+    ann.rooms.invite(id, cy.rooms.address());
+    JSONObject invite = cy.wait("an invitation", e -> is(e, "invite"));
+    check(invite.getString("name").equals("Dinner") && invite.getString("by").equals("Ann"), "it says who and where");
+    check(!cy.has("room"), "not in before saying yes");
+    cy.rooms.accept(RoomCode.parse(invite.getString("code")), invite.getString("proof"));
+    cy.room(3);
+
     ann.rooms.close(id);
     eve.wait("closed", e -> is(e, "closed"));
     for (Phone p : new Phone[]{ ann, bo, cy, eve }) { check(!p.has("failed"), p.name + " had no errors: " + p.events); p.off(); }
