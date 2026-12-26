@@ -171,13 +171,7 @@ final class FrostHome {
     ScrollView scroll=new ScrollView(a); LinearLayout box=column();
     scroll.addView(box); online.addView(scroll,-1,-1);
     if(index==0){
-      box.addView(label("Phone is optional. Chat and your Frost.me identity work without access to your SMS. To send and receive carrier texts, choose Frozen Messenger as the default SMS app first, then allow Phone permissions."));
-      action(box,a.defaultPhone()?"Grant Phone permissions":"Choose Frozen Messenger as default SMS app",v->a.optInPhone());
-      action(box,"Continue to Chat without SMS",v->select(2));
-      if(Build.VERSION.SDK_INT>=33){
-        box.addView(label("If Android says the app was denied access to SMS: open the app settings below, tap the ⋮ menu, choose “Allow restricted settings”, then come back and try again. Android asks for this when an app wasn’t installed from a store."));
-        action(box,"Open app settings",v->a.openAppSettings());
-      }
+      phoneSetup(box);
       return;
     }
     if(!unlocked){
@@ -211,6 +205,25 @@ final class FrostHome {
       action(box,"Export public Frost.me contact card",v->prompt(true));
     }
     action(box,"Lock online tabs",v->{unlocked=false;localAlias=null;address=null;select(selected);});
+  }
+  /** Steps for turning carrier texts on, with the reason when Android is the one refusing. */
+  private void phoneSetup(LinearLayout box){
+    boolean blocked=Build.VERSION.SDK_INT>=33&&(a.smsRefused()||InstallSource.blocksSms(a))&&!a.defaultPhone();
+    box.addView(label("Encrypted texts\n\nText anyone from here. When the other person has Frozen Messenger too, tap Encrypt in your conversation and your texts to each other are encrypted. Chat works without this."));
+    action(box,a.defaultPhone()?"Grant Phone permissions":"Choose Frozen Messenger as default SMS app",v->a.optInPhone());
+    if(blocked){
+      box.addView(label(InstallSource.blocksSms(a)
+          ?"Android blocks SMS for this copy, because it was installed from a browser or a file. To allow it:"
+          :"If Android says the app was denied access to SMS:"));
+      box.addView(label("1. Tap the button above once and let Android refuse.\n2. Tap “Open app settings” below, then ⋮ at the top right, then “Allow restricted settings”.\n3. Come back and tap the button above again.\n\nNo ⋮ menu? Save your WAV, uninstall this copy and install it with Obtainium instead."));
+      action(box,"Open app settings",v->a.openAppSettings());
+      action(box,"Copy the Obtainium link",v->{
+        ((android.content.ClipboardManager)a.getSystemService(android.content.Context.CLIPBOARD_SERVICE))
+            .setPrimaryClip(android.content.ClipData.newPlainText("Frozen Messenger",InstallSource.DOWNLOAD));
+        note("Link copied. Paste it under Add App in Obtainium.");
+      });
+    }
+    action(box,"Continue to Chat without SMS",v->select(2));
   }
   /** Shares the link if the site shows this name with this phone's own address. Otherwise opens the page that makes both. */
   private void frostchainLink(){

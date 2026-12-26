@@ -114,7 +114,7 @@ if len(fs)!=1:raise RuntimeError('Expected one password field')
 type_text(fs[0],'fixturepassword2026')
 adb('shell','input','keyevent','4')
 click(wait_for(is_text('Unlock'),'Confirm unlock'))
-wait_for(lambda n:'ci-alias.qoin.me' in text(n) and 'ci-alias.frost.me' in text(n) and 'ci-alias.frostchain' in text(n) and 'No receive address yet' in text(n),'Alias not restored from WAV',seconds=90)
+wait_for(lambda n:'ci-alias.qoin.me' in text(n) and 'ci-alias.frost.me' in text(n) and 'ci-alias.frostchain' in text(n) and 'no receive address yet' in text(n),'Alias not restored from WAV',seconds=90)
 assert_sms_denied()
 print('Actual Android cold start with SMS denied -> create -> save -> reopen both aliases passed; Phone role remains optional.')
 def encrypted_audio():

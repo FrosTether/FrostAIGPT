@@ -81,6 +81,14 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+      - name: Turn on SMS by tapping, on Android 15
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: python3 tools/frosted-messenger/android-sms-setup.py "$RUNNER_TEMP/frosted-messenger/Frosted-Messenger-internal.apk"
       - name: Android fresh install and launch smoke check
         uses: reactivecircus/android-emulator-runner@v2
         with:

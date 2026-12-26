@@ -62,7 +62,6 @@ import org.smssecure.smssecure.jobs.SmsSendJob;
 import org.smssecure.smssecure.mms.PartAuthority;
 import org.smssecure.smssecure.mms.Slide;
 import org.smssecure.smssecure.mms.SlideClickListener;
-import org.smssecure.smssecure.protocol.AutoInitiate;
 import org.smssecure.smssecure.recipients.Recipient;
 import org.smssecure.smssecure.recipients.RecipientFactory;
 import org.smssecure.smssecure.recipients.Recipients;
@@ -72,7 +71,6 @@ import org.smssecure.smssecure.util.SilencePreferences;
 import org.smssecure.smssecure.util.Util;
 import org.smssecure.smssecure.util.dualsim.SubscriptionInfoCompat;
 import org.smssecure.smssecure.util.dualsim.SubscriptionManagerCompat;
-import org.smssecure.smssecure.util.TelephonyUtil;
 import org.smssecure.smssecure.util.views.Stub;
 import org.whispersystems.libsignal.util.guava.Optional;
 
@@ -209,7 +207,6 @@ public class ConversationItem extends LinearLayout
     setStatusIcons(messageRecord);
     setContactPhoto(recipient);
     setGroupMessageStatus(messageRecord, recipient);
-    checkForAutoInitiate(messageRecord);
     setMinimumWidth();
     setSimInfo(messageRecord);
   }
@@ -445,42 +442,6 @@ public class ConversationItem extends LinearLayout
   }
 
   /// Helper Methods
-
-  private void checkForAutoInitiate(MessageRecord messageRecord) {
-    if (!messageRecord.isOutgoing()                       &&
-        messageRecord.getRecipients().isSingleRecipient() &&
-        !messageRecord.isSecure())
-    {
-      final Recipients recipients = messageRecord.getRecipients();
-      final int subscriptionId    = messageRecord.getSubscriptionId();
-
-      Recipient recipient = recipients.getPrimaryRecipient();
-      String    body      = messageRecord.getBody().getBody();
-      long      threadId  = messageRecord.getThreadId();
-
-
-      if (!groupThread &&
-          !TelephonyUtil.isMyPhoneNumber(context, recipient.getNumber()) &&
-          AutoInitiate.isValidAutoInitiateSituation(context, masterSecret, recipient, body, threadId))
-      {
-        AutoInitiate.exemptThread(context, threadId);
-
-        AlertDialog.Builder builder = new AlertDialog.Builder(context);
-        builder.setTitle(R.string.ConversationActivity_initiate_secure_session_question);
-        builder.setMessage(R.string.ConversationActivity_detected_silence_initiate_session_question);
-        builder.setIconAttribute(R.attr.dialog_info_icon);
-        builder.setCancelable(true);
-        builder.setNegativeButton(R.string.no, null);
-        builder.setPositiveButton(R.string.yes, new DialogInterface.OnClickListener() {
-          @Override
-          public void onClick(DialogInterface dialog, int which) {
-            KeyExchangeInitiator.initiate(context, masterSecret, recipients, true, messageRecord.getSubscriptionId());
-          }
-        });
-        builder.show();
-      }
-    }
-  }
 
   private void setContactPhotoForRecipient(final Recipient recipient) {
     if (contactPhoto == null) return;
