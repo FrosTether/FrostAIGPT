@@ -31,6 +31,7 @@ final class FrostHome {
   private final MasterSecret master;
   private final int sub;
   private final FotrKeyFlow keyFlow;
+  private final FrostAudioFlow audio;
   private String localAlias;
   private final LinearLayout root,bar,online;
   private final FrameLayout phone;
@@ -44,6 +45,7 @@ final class FrostHome {
   FrostHome(ConversationListActivity activity, MasterSecret secret, int subscription) {
     a=activity; master=secret; sub=subscription;
     keyFlow=new FotrKeyFlow(a,master,sub);
+    audio=new FrostAudioFlow(a,master,sub);
     root=column(); bar=column(); bar.setOrientation(LinearLayout.HORIZONTAL);
     phone=new FrameLayout(a); phone.setId(R.id.frozen_phone);
     online=column(); online.setBackgroundColor(0xff0a0a0a);
@@ -75,7 +77,7 @@ final class FrostHome {
     if(!now) a.disablePhoneFragment();
     if(selected==0) select(0);
   }
-  void close(){closed=true; unlocked=false; pending=null; removeWeb();}
+  void close(){audio.close(); closed=true; unlocked=false; pending=null; removeWeb();}
   private void removeWeb(){
     online.removeAllViews();
     phoneButton=null;
@@ -121,7 +123,12 @@ final class FrostHome {
     }
     if(localAlias!=null) box.addView(label(localAlias+".qoin.me  /  "+localAlias+".frost.me\nLocal aliases · registry not verified"));
     if(index==1){
-      box.addView(label("Meta · Messenger\n\nUse Facebook via Tor Browser or choose ordinary Messenger explicitly. A Tor connection does not make Meta chats encrypted by Frozen Messenger; the current onion login is unverified. An XMPP gateway can read relayed messages. Keep your Facebook password out of XMPP."));
+      box.addView(label("Meta · Encrypted audio\n\nTurn a message into a sound file and send it in Messenger like any other audio. Facebook can hear it, but only the person you made it for can open it. Swap audio addresses first."));
+      action(box,"Send encrypted audio",v->audio.compose());
+      action(box,"Open audio from Messenger",v->audio.pick());
+      action(box,"Share my audio address",v->audio.shareAddress());
+      action(box,"Remove an audio contact",v->audio.removeContact());
+      box.addView(label("Meta · Messenger\n\nUse Facebook via Tor Browser or choose ordinary Messenger explicitly. Neither one encrypts what you type there; the current onion login is unverified. An XMPP gateway can read relayed messages. Keep your Facebook password out of XMPP."));
       action(box,"Facebook via Tor Browser",v->openFacebookTor());
       action(box,"Open Messenger normally",v->{
         try{a.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://www.messenger.com/")));}
@@ -188,7 +195,7 @@ final class FrostHome {
   }
   private static void wipe(byte[] value){if(value!=null)Arrays.fill(value,(byte)0);}
   boolean result(int request,int result,Intent data){
-    if(keyFlow.onActivityResult(request,result,data))return true;
+    if(keyFlow.onActivityResult(request,result,data)||audio.onActivityResult(request,result,data))return true;
     if(request==CHAT_PICK){
       ValueCallback<Uri[]> cb=pendingChatFile;pendingChatFile=null;
       if(cb!=null){
