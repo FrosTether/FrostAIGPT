@@ -75,11 +75,14 @@ import org.smssecure.smssecure.components.InputAwareLayout;
 import org.smssecure.smssecure.components.emoji.EmojiDrawer.EmojiEventListener;
 import org.smssecure.smssecure.components.emoji.EmojiDrawer;
 import org.smssecure.smssecure.components.emoji.EmojiToggle;
+import org.smssecure.smssecure.components.reminder.Reminder;
+import org.smssecure.smssecure.components.reminder.ReminderView;
 import org.smssecure.smssecure.contacts.ContactAccessor;
 import org.smssecure.smssecure.contacts.ContactAccessor.ContactData;
 import org.smssecure.smssecure.crypto.KeyExchangeInitiator;
 import org.smssecure.smssecure.crypto.MasterCipher;
 import org.smssecure.smssecure.crypto.MasterSecret;
+import org.smssecure.smssecure.crypto.OpusExchange;
 import org.smssecure.smssecure.crypto.SecurityEvent;
 import org.smssecure.smssecure.crypto.SessionUtil;
 import org.smssecure.smssecure.database.DatabaseFactory;
@@ -256,6 +259,7 @@ public class ConversationActivity extends PassphraseRequiredActionBarActivity
     if (threadId>0 && isSingleConversation() && org.smssecure.smssecure.crypto.OpusExchange.available(this,threadId))
       org.smssecure.smssecure.crypto.OpusExchange.review(this,masterSecret,recipients,threadId);
 
+    updateEncryptionBanner();
     initializeEnabledCheck();
     initializeMmsEnabledCheck();
     composeText.setTransport(sendButton.getSelectedTransport());
@@ -607,7 +611,7 @@ public class ConversationActivity extends PassphraseRequiredActionBarActivity
   }
 
   private void handleInviteLink() {
-    composeText.appendInvite(getString(R.string.ConversationActivity_install_smssecure, "https://silence.im"));
+    composeText.appendInvite(getString(R.string.ConversationActivity_install_smssecure, InstallSource.DOWNLOAD));
   }
 
   private void handleVerifyIdentity() {
@@ -625,10 +629,51 @@ public class ConversationActivity extends PassphraseRequiredActionBarActivity
   }
 
   private void handleStartSecureSession() {
-    if (activeSubscriptions.size() < 2) {
-      int subscriptionId = activeSubscriptions.get(0).getSubscriptionId();
-      handleStartSecureSession(subscriptionId);
+    if (activeSubscriptions.isEmpty()) return;
+    int first = activeSubscriptions.get(0).getSubscriptionId();
+    // With two SIMs, encrypt on the one these texts are sent from.
+    handleStartSecureSession(activeSubscriptions.size() < 2 ? first : sendButton.getSelectedTransport().getSimSubscriptionId().or(first));
+  }
+
+  /** Says whether this conversation is encrypted, and offers the one step that comes next. */
+  private void updateEncryptionBanner() {
+    final ReminderView banner = ViewUtil.findById(this, R.id.reminder);
+    if (!isSingleConversation() || recipients.isEmailRecipient() || activeSubscriptions.isEmpty() ||
+        !Util.isDefaultSmsProvider(this)) {
+      banner.hide();
+      return;
     }
+
+    Recipient recipient = recipients.getPrimaryRecipient();
+    String    name      = recipient.getName() == null ? recipient.getNumber() : recipient.getName();
+    boolean   waiting   = false;
+    for (SubscriptionInfoCompat subscription : activeSubscriptions) {
+      waiting |= OpusExchange.waiting(this, threadId, subscription.getSubscriptionId());
+    }
+
+    if (threadId > 0 && OpusExchange.available(this, threadId)) {
+      showBanner(banner, "Encryption request", name + " wants to encrypt your texts.", "REVIEW",
+                 v -> { OpusExchange.review(this, masterSecret, recipients, threadId); updateEncryptionBanner(); });
+    } else if (isEncryptedConversation || recipient.getNumber().replaceAll("[^0-9]", "").length() < 7) {
+      banner.hide(); // Short codes are companies and services, which can't have the app.
+    } else if (waiting) {
+      showBanner(banner, "Not encrypted yet", "Waiting for " + name + " to accept. They need Frozen Messenger too.", "SEND APP LINK",
+                 v -> { handleInviteLink(); updateEncryptionBanner(); });
+    } else {
+      showBanner(banner, "Not encrypted", "Your carrier can read these texts.", "ENCRYPT",
+                 v -> { handleStartSecureSession(); updateEncryptionBanner(); });
+    }
+  }
+
+  private void showBanner(ReminderView banner, String title, String text, String button, View.OnClickListener listener) {
+    Reminder reminder = new Reminder(title, text, button) {
+      @Override
+      public boolean isDismissable() {
+        return false;
+      }
+    };
+    reminder.setOkListener(listener);
+    banner.showReminder(reminder);
   }
 
   private void handleStartSecureSession(final int subscriptionId) {
@@ -650,9 +695,9 @@ public class ConversationActivity extends PassphraseRequiredActionBarActivity
 
     AlertDialog.Builder builder = new AlertDialog.Builder(this);
     if (!isMmsEnabled) { handleManualMmsRequired(); return; }
-    builder.setTitle("Start private conversation?");
-    builder.setMessage("Send a four-second FrostOpus attachment to "+recipientName+" by MMS? Both phones need Frozen Messenger. Carrier charges may apply. Wait for the verified reply before messaging.");
-    builder.setPositiveButton(R.string.yes, new DialogInterface.OnClickListener() {
+    builder.setTitle("Encrypt texts with "+recipientName+"?");
+    builder.setMessage("This sends a four-second sound by MMS that sets up the encryption. "+recipientName+" needs Frozen Messenger too, and has 24 hours to accept. Carrier charges may apply.");
+    builder.setPositiveButton("Send request", new DialogInterface.OnClickListener() {
       @Override
       public void onClick(DialogInterface dialog, int which) {
         KeyExchangeInitiator.initiate(ConversationActivity.this, masterSecret, recipients, true, subscriptionId);
@@ -667,7 +712,7 @@ public class ConversationActivity extends PassphraseRequiredActionBarActivity
       }
     });
 
-    builder.setNegativeButton(R.string.no, null);
+    builder.setNegativeButton(android.R.string.cancel, null);
     builder.show();
   }
 
@@ -907,6 +952,7 @@ public class ConversationActivity extends PassphraseRequiredActionBarActivity
 
     calculateCharactersRemaining();
     supportInvalidateOptionsMenu();
+    updateEncryptionBanner();
   }
 
   private void updateRecipientPreferences() {
@@ -1318,6 +1364,10 @@ public class ConversationActivity extends PassphraseRequiredActionBarActivity
   }
 
   private void sendMessage() {
+    sendMessage(false);
+  }
+
+  private void sendMessage(boolean unencryptedConfirmed) {
     TransportOption transportOption = sendButton.getSelectedTransport();
 
     if (transportOption == null || transportOption.getType() == Type.DISABLED) return;
@@ -1332,8 +1382,13 @@ public class ConversationActivity extends PassphraseRequiredActionBarActivity
       boolean    forcePlaintext = sendButton.getSelectedTransport().isPlaintext();
       int        subscriptionId = sendButton.getSelectedTransport().getSimSubscriptionId().or(-1);
 
-      if (org.smssecure.smssecure.crypto.OpusExchange.waiting(this,threadId,subscriptionId)) {
-        Toast.makeText(this,"Waiting for FrostOpus verification.",Toast.LENGTH_LONG).show();
+      if (!unencryptedConfirmed && (forcePlaintext || !isEncryptedConversation) && OpusExchange.waiting(this,threadId,subscriptionId)) {
+        new AlertDialog.Builder(this)
+            .setTitle("Not encrypted yet")
+            .setMessage("Your encryption request hasn’t been accepted. Send this text without encryption?")
+            .setNegativeButton("Wait", null)
+            .setPositiveButton("Send unencrypted", (dialog, which) -> sendMessage(true))
+            .show();
         return;
       }
       if ((forcePlaintext || !isEncryptedConversation) && org.smssecure.smssecure.database.FrostExpiry.timer(this,threadId)>0) {

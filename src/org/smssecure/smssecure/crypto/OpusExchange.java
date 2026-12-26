@@ -15,6 +15,7 @@ import org.smssecure.smssecure.recipients.Recipients;
 import org.smssecure.smssecure.sms.MessageSender;
 import org.whispersystems.libsignal.SignalProtocolAddress;
 import org.whispersystems.libsignal.StaleKeyExchangeException;
+import org.whispersystems.libsignal.state.SessionRecord;
 import java.io.*;
 import java.nio.ByteBuffer;
 import java.security.MessageDigest;
@@ -22,7 +23,11 @@ import java.util.*;
 
 public final class OpusExchange {
   private static final int MAGIC=0x464f5031, SIG=4627, PUB=2592;
-  private static final long WINDOW=15*60*1000L;
+  // How long an invitation can be accepted. The other person may not open the app for hours.
+  private static final long WINDOW=24*60*60*1000L;
+  // While both people's invitations are this fresh, only one of them may be accepted.
+  private static final long CROSSING=15*60*1000L;
+  private static final class CrossedException extends IOException {}
   private static final byte[] ZERO=new byte[32];
   private static SharedPreferences prefs(Context c){return c.getSharedPreferences("frost_opus_v1",0);}
   private static void require(boolean valid)throws IOException{if(!valid)throw new IOException("Invalid exchange");}
@@ -118,7 +123,9 @@ public final class OpusExchange {
     if(in==null){
       byte[] raw=build(builder.process(),inline.output,ZERO,store);
       require(p.edit().putString("pending"+id,code(hash(raw))).putLong("until"+id,System.currentTimeMillis()+WINDOW).commit());
-      send(c,master,to,sub,thread,raw);
+      try{send(c,master,to,sub,thread,raw);}
+      catch(Exception unsent){p.edit().remove("pending"+id).remove("until"+id).commit();throw unsent;}
+      SecurityEvent.broadcastSecurityUpdateEvent(c,thread);
       say(c,"FrostOpus invitation queued. Wait for the signed response.");
       return;
     }
@@ -126,7 +133,14 @@ public final class OpusExchange {
     byte[] known=store.loadPeerPqIdentity(number);
     require(known==null||MessageDigest.isEqual(known,in.pk));
     if(in.msg.isInitiate()){
-      require(!sessions.loadSession(address).getSessionState().hasPendingKeyExchange());
+      SessionRecord own=sessions.loadSession(address);
+      if(own.getSessionState().hasPendingKeyExchange()){
+        // Both people sent an invitation. Both phones compare the same two digests, so exactly one gives way.
+        boolean fresh=System.currentTimeMillis()-(p.getLong("until"+id,0)-WINDOW)<CROSSING;
+        if(fresh&&p.getString("pending"+id,"").compareTo(code(in.digest))<0)throw new CrossedException();
+        own.archiveCurrentState();
+        sessions.storeSession(address,own);
+      }
     }else{
       require(p.getLong("until"+id,0)>=System.currentTimeMillis() &&
           code(in.prior).equals(p.getString("pending"+id,"")));
@@ -164,6 +178,7 @@ public final class OpusExchange {
         if(item.getKey().startsWith("seen") && item.getValue() instanceof Long &&
             (Long)item.getValue()<System.currentTimeMillis()-2*WINDOW)e.remove(item.getKey());
       e.putString("received"+thread,code(raw)).putInt("sim"+thread,sub).commit();
+      SecurityEvent.broadcastSecurityUpdateEvent(c,thread);
     }catch(Exception ignored){/* Ordinary or transformed audio never changes session state. */}
   }
   public static boolean available(Context c,long thread){return prefs(c).contains("received"+thread);}
@@ -188,6 +203,9 @@ public final class OpusExchange {
                 require(DatabaseFactory.getThreadDatabase(c).getThreadIdFor(to)==thread);
                 exchange(c,master,to,sub,thread,new Packet(android.util.Base64.decode(value,android.util.Base64.NO_WRAP)));
                 prefs(c).edit().remove("received"+thread).apply();
+              }catch(CrossedException e){
+                prefs(c).edit().remove("received"+thread).apply();
+                say(c,"You both sent an invitation. Ask them to accept yours.");
               }catch(Exception e){say(c,"Exchange failed. Check the contact, identity and invitation expiry.");}
             },"FrostOpusAccept").start()).show();
         });
