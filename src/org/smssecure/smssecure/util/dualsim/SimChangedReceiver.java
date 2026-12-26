@@ -31,13 +31,21 @@ public class SimChangedReceiver extends BroadcastReceiver {
   }
 
   public static void checkSimState(final Context context) {
-    if (hasDifferentSubscriptions(context) && VersionTracker.isDbUpdated(context)) {
-      ApplicationContext.getInstance(context)
-                        .getJobManager()
-                        .add(new GenerateKeysJob(context));
-      SilencePreferences.setDeviceSubscriptions(context, getDeviceSubscriptions(context));
+    // An online-only user has not opted into the system Phone role.
+    if (!org.smssecure.smssecure.util.Util.isDefaultSmsProvider(context) ||
+        !org.smssecure.smssecure.permissions.Permissions.hasAll(context, android.Manifest.permission.READ_PHONE_STATE)) return;
+    try {
+      if (hasDifferentSubscriptions(context) && VersionTracker.isDbUpdated(context)) {
+        ApplicationContext.getInstance(context)
+                          .getJobManager()
+                          .add(new GenerateKeysJob(context));
+        SilencePreferences.setDeviceSubscriptions(context, getDeviceSubscriptions(context));
+      }
+      SubscriptionManagerCompat.from(context).updateActiveSubscriptionInfoList();
+    } catch (SecurityException denied) {
+      // A revocation between the check and the query must never block Chat.
+      SubscriptionManagerCompat.from(context).updateActiveSubscriptionInfoList();
     }
-    SubscriptionManagerCompat.from(context).updateActiveSubscriptionInfoList();
   }
 
   private static boolean hasDifferentSubscriptions(Context context) {

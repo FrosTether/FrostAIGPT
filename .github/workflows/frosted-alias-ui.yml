@@ -1,10 +1,6 @@
 name: Frosted Messenger exact APK alias workflow
 on:
-  push:
-    branches: [frosted-messenger]
-    paths:
-      - '.github/workflows/frosted-alias-ui.yml'
-      - 'tools/frosted-messenger/android-alias-ui.py'
+  workflow_dispatch:
 permissions:
   contents: read
   actions: read
