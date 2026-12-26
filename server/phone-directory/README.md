@@ -4,7 +4,8 @@ Lets someone register the phone number they hold and be found by it in Chat. The
 
 - Numbers are stored only as a keyed hash. The Worker sees a number while it texts or looks it up, and the texting service sees it too.
 - Only registered people can look numbers up, one at a time, 100 a day. No contact list is uploaded.
-- Registering a number again replaces the earlier phone.
+- Each registration belongs to one phone. The app makes a key in Android's keystore that can't be copied out, and the Worker refuses requests that key didn't sign. This does the job of an IMEI, which Android doesn't let apps like this read. The Worker can't tell whether a key sits in secure hardware, so it doesn't claim to.
+- Registering a number on another phone replaces the earlier one. People who found the number before are warned the next time they look it up.
 - The number is proved. The chat address is whatever the app was signed in to and is not proved separately, so people should still check OMEMO devices.
 - Codes last 10 minutes and allow 5 tries. Texts are limited per number, per visitor and for the whole service (`MAX_TEXTS_PER_DAY`).
 

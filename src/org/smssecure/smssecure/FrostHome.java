@@ -296,6 +296,7 @@ final class FrostHome {
     settings.setMediaPlaybackRequiresUserGesture(true);
     // The only bridge writes a user-selected backup through Android SAF and
     // opens the system contact picker, which returns one number the user taps.
+    // It also signs phone directory requests with a key that stays in Android's keystore.
     // It does not expose SMS, private keys, paths or account credentials.
     web.addJavascriptInterface(new ChatBackupBridge(web),"FrostedBackup");
     web.setWebChromeClient(new WebChromeClient(){
@@ -324,6 +325,16 @@ final class FrostHome {
   private final class ChatBackupBridge{
     private final WebView sender;
     ChatBackupBridge(WebView sender){this.sender=sender;}
+    /** This phone's public key, or "" if it can't make one. */
+    @JavascriptInterface public String deviceKey(){
+      if(closed||!unlocked||web!=sender)return "";
+      try{return DeviceKey.publicKey();}catch(Exception e){return "";}
+    }
+    /** Signs phone directory requests only; DeviceKey adds a fixed prefix. */
+    @JavascriptInterface public String signRequest(String request){
+      if(closed||!unlocked||web!=sender||request==null||request.length()>4096)return "";
+      try{return DeviceKey.sign(request);}catch(Exception e){return "";}
+    }
     @JavascriptInterface public void pickContact(){
       a.runOnUiThread(()->{
         if(closed||!unlocked||web!=sender||selected!=2||!localChatPage(sender.getUrl()))return;

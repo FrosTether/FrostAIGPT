@@ -1,5 +1,6 @@
 // Frosted phone directory: proves someone holds a phone number by texting it a code, then lets other
-// registered people look that number up and get its chat (XMPP) address.
+// registered people look that number up and get its chat (XMPP) address. Each registration belongs to one
+// phone: every request is signed by a key that never leaves that phone.
 // It holds no messages, keys, passwords or readable phone numbers.
 import { senders } from './senders.js';
 
@@ -9,6 +10,7 @@ const CODE_LIFETIME = 10 * MINUTE;
 const RESEND_AFTER = MINUTE;
 const MAX_ATTEMPTS = 5;
 const MAX_BODY = 2048;
+const CLOCK_SLACK = 5 * MINUTE;
 const ADDRESS = /^[a-z0-9._+=-]{1,128}@[a-z0-9.-]{1,190}$/;
 // Caribbean and premium area codes share +1 but bill as international or premium texts.
 const NANP_EXCLUDED = new Set(['242', '246', '264', '268', '284', '345', '441', '473', '649', '658', '664', '721',
@@ -76,30 +78,62 @@ function visitor(request) {
   return [...left, ...Array(gap).fill('0'), ...right].slice(0, 4).map((g) => g.replace(/^0+(?=.)/, '')).join(':');
 }
 
-async function readBody(request) {
-  const text = await request.text();
-  if (text.length > MAX_BODY) throw new Refusal(413, 'too_large');
+function parse(text) {
   let body;
   try { body = JSON.parse(text); } catch { throw new Refusal(400, 'bad_request'); }
   if (!body || typeof body !== 'object') throw new Refusal(400, 'bad_request');
   return body;
 }
 
-async function authenticate(request, env) {
+const bytes = (base64) => Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+
+// Android signs in DER; WebCrypto wants the two 32-byte halves side by side.
+function rawSignature(der) {
+  const out = new Uint8Array(64);
+  let at = 2;
+  for (const end of [32, 64]) {
+    if (der[at] !== 2) throw new Error('not DER');
+    const part = der.slice(at + 2, at + 2 + der[at + 1]);
+    const trimmed = part.slice(Math.max(0, part.length - 32));
+    out.set(trimmed, end - trimmed.length);
+    at += 2 + der[at + 1];
+  }
+  return out;
+}
+
+// Proves the request was made just now, on the phone that holds this key.
+async function assertFromPhone(request, text, deviceKey) {
+  const time = request.headers.get('x-frosted-time') || '';
+  if (!/^\d{13}$/.test(time)) throw new Refusal(401, 'wrong_phone');
+  if (Math.abs(Date.now() - Number(time)) > CLOCK_SLACK) throw new Refusal(401, 'wrong_clock');
+  const signed = ['frosted-directory-v1', request.method, new URL(request.url).pathname, time, text].join('\n');
+  let good = false;
+  try {
+    const key = await crypto.subtle.importKey('spki', bytes(deviceKey), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
+    good = await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, key,
+      rawSignature(bytes(request.headers.get('x-frosted-signature') || '')), new TextEncoder().encode(signed));
+  } catch { /* a malformed key or signature is simply not good */ }
+  if (!good) throw new Refusal(401, 'wrong_phone');
+}
+
+async function authenticate(request, env, text) {
   const m = /^Bearer ([0-9a-f]{64})$/.exec(request.headers.get('authorization') || '');
-  const row = m && await env.DB.prepare('SELECT number_hash FROM registrations WHERE token_hash = ?1')
+  const row = m && await env.DB.prepare('SELECT number_hash, device_key FROM registrations WHERE token_hash = ?1')
     .bind(await mac(env, 'token', m[1])).first();
   if (!row) throw new Refusal(401, 'not_registered');
+  await assertFromPhone(request, text, row.device_key);
   return row.number_hash;
 }
 
-async function start(request, env) {
+async function start(request, env, text) {
   if (!canSend(env)) throw new Refusal(503, 'not_ready');
-  const body = await readBody(request);
+  const body = parse(text);
   const number = numberFrom(body);
   assertCanText(env, number);
   const address = String(body.address || '').toLowerCase();
   if (!ADDRESS.test(address)) throw new Refusal(400, 'bad_address');
+  const device = String(body.device || '');
+  await assertFromPhone(request, text, device);
 
   const numberHash = await mac(env, 'number', number);
   await limit(env, 'start-ip:' + await mac(env, 'ip', visitor(request)), 10, DAY);
@@ -116,8 +150,8 @@ async function start(request, env) {
   const sender = senderFor(env);
   const session = randomHex(16);
   const code = sender.makesOwnCodes ? null : randomCode();
-  await env.DB.prepare('INSERT INTO pending (session, number_hash, address, code_hash, expires) VALUES (?1, ?2, ?3, ?4, ?5)')
-    .bind(session, numberHash, address, code && await mac(env, 'code', session + code), now + CODE_LIFETIME).run();
+  await env.DB.prepare('INSERT INTO pending (session, number_hash, address, device_key, code_hash, expires) VALUES (?1, ?2, ?3, ?4, ?5, ?6)')
+    .bind(session, numberHash, address, device, code && await mac(env, 'code', session + code), now + CODE_LIFETIME).run();
   try {
     await sender.send(env, number, code);
   } catch (e) {
@@ -129,8 +163,8 @@ async function start(request, env) {
   return { status: 200, body: { session, expiresIn: CODE_LIFETIME / 1000, resendAfter: RESEND_AFTER / 1000 } };
 }
 
-async function verify(request, env) {
-  const body = await readBody(request);
+async function verify(request, env, text) {
+  const body = parse(text);
   const number = numberFrom(body);
   if (!/^[0-9a-f]{32}$/.test(body.session || '') || !/^\d{6}$/.test(body.code || '')) throw new Refusal(400, 'bad_request');
 
@@ -140,6 +174,8 @@ async function verify(request, env) {
      WHERE session = ?1 AND number_hash = ?2 AND attempts < ?3 AND expires > ?4 RETURNING *`)
     .bind(body.session, await mac(env, 'number', number), MAX_ATTEMPTS, Date.now()).first();
   if (!row) throw new Refusal(410, 'code_expired');
+
+  await assertFromPhone(request, text, row.device_key);
 
   let right;
   if (row.code_hash) {
@@ -157,24 +193,27 @@ async function verify(request, env) {
   const token = randomHex(32);
   // Whoever holds the number now replaces any earlier owner, whose token stops working.
   await env.DB.prepare(
-    `INSERT INTO registrations (number_hash, address, token_hash, created) VALUES (?1, ?2, ?3, ?4)
-     ON CONFLICT(number_hash) DO UPDATE SET address = excluded.address, token_hash = excluded.token_hash, created = excluded.created`)
-    .bind(row.number_hash, row.address, await mac(env, 'token', token), Date.now()).run();
+    `INSERT INTO registrations (number_hash, address, token_hash, device_key, created) VALUES (?1, ?2, ?3, ?4, ?5)
+     ON CONFLICT(number_hash) DO UPDATE SET address = excluded.address, token_hash = excluded.token_hash,
+       device_key = excluded.device_key, created = excluded.created`)
+    .bind(row.number_hash, row.address, await mac(env, 'token', token), row.device_key, Date.now()).run();
   return { status: 200, body: { token, address: row.address } };
 }
 
-async function lookup(request, env) {
-  const me = await authenticate(request, env);
-  const number = numberFrom(await readBody(request));
+async function lookup(request, env, text) {
+  const me = await authenticate(request, env, text);
+  const number = numberFrom(parse(text));
   await limit(env, 'lookup:' + me, 100, DAY);
-  const row = await env.DB.prepare('SELECT address FROM registrations WHERE number_hash = ?1')
+  const row = await env.DB.prepare('SELECT address, device_key FROM registrations WHERE number_hash = ?1')
     .bind(await mac(env, 'number', number)).first();
   if (!row) throw new Refusal(404, 'not_found');
-  return { status: 200, body: { address: row.address } };
+  // `device` changes when the number moves to another phone, so the app can warn about it.
+  const device = (await mac(env, 'device', row.device_key)).slice(0, 32);
+  return { status: 200, body: { address: row.address, device } };
 }
 
-async function remove(request, env) {
-  const me = await authenticate(request, env);
+async function remove(request, env, text) {
+  const me = await authenticate(request, env, text);
   await env.DB.prepare('DELETE FROM registrations WHERE number_hash = ?1').bind(me).run();
   return { status: 204 };
 }
@@ -191,7 +230,7 @@ export default {
   async fetch(request, env) {
     const headers = {
       'access-control-allow-origin': APP_ORIGIN,
-      'access-control-allow-headers': 'authorization, content-type',
+      'access-control-allow-headers': 'authorization, content-type, x-frosted-time, x-frosted-signature',
       'access-control-allow-methods': 'GET, POST, DELETE',
       'access-control-max-age': '86400',
       'cache-control': 'no-store',
@@ -204,7 +243,9 @@ export default {
       const route = routes[request.method + ' ' + path];
       if (!route) throw new Refusal(404, 'no_such_route');
       if (path !== '/v1/status' && !configured(env)) throw new Refusal(503, 'not_ready');
-      return reply(await route(request, env));
+      const text = await request.text();
+      if (text.length > MAX_BODY) throw new Refusal(413, 'too_large');
+      return reply(await route(request, env, text));
     } catch (e) {
       if (e instanceof Refusal) return reply(e);
       console.error('Directory error:', e.message);

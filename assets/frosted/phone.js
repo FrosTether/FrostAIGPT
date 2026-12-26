@@ -11,6 +11,9 @@ const MESSAGES = {
   check_failed: 'Couldn\u2019t check the code just now. Try again.',
   code_expired: 'That code has expired or was tried too many times. Ask for a new one.',
   not_registered: 'This number is no longer registered here. It may have been registered on another phone. Register again.',
+  wrong_phone: 'This phone couldn\u2019t prove that the registration belongs to it. Register your number again.',
+  wrong_clock: 'Your phone\u2019s date or time looks wrong. Set it to automatic and try again.',
+  no_device_key: 'This phone couldn\u2019t make its secure key, so it can\u2019t register a number.',
   not_found: 'Nobody has registered that number yet.',
 };
 
@@ -46,13 +49,20 @@ export function normalizeNumber(typed) {
   return /^[1-9]\d{7,14}$/.test(digits) ? '+' + digits : '';
 }
 
+// The app's native side holds this phone's key and signs each request with it.
 async function call(method, path, body, token) {
+  const phone = window.FrostedBackup;
+  const text = body ? JSON.stringify(body) : '';
+  const time = String(Date.now());
+  const signature = phone && phone.signRequest ? phone.signRequest([method, path, time, text].join('\n')) : '';
+  if (!signature) throw new DirectoryError('no_device_key');
   let res, data = {};
   try {
     res = await fetch(DIRECTORY + path, {
       method,
-      headers: { ...(body && { 'content-type': 'application/json' }), ...(token && { authorization: 'Bearer ' + token }) },
-      body: body && JSON.stringify(body),
+      headers: { 'x-frosted-time': time, 'x-frosted-signature': signature,
+        ...(body && { 'content-type': 'application/json' }), ...(token && { authorization: 'Bearer ' + token }) },
+      body: text || undefined,
       signal: AbortSignal.timeout(20000),
     });
   } catch { throw new DirectoryError('unreachable'); }
@@ -62,7 +72,12 @@ async function call(method, path, body, token) {
 }
 
 export const directory = {
-  start: (number, address) => call('POST', '/v1/start', { number, address }),
+  start: async (number, address) => {
+    // Asking for the key also makes it the first time, so it has to come before signing.
+    const device = window.FrostedBackup && window.FrostedBackup.deviceKey ? window.FrostedBackup.deviceKey() : '';
+    if (!device) throw new DirectoryError('no_device_key');
+    return call('POST', '/v1/start', { number, address, device });
+  },
   verify: (session, number, code) => call('POST', '/v1/verify', { session, number, code }),
   lookup: (number, token) => call('POST', '/v1/lookup', { number }, token),
   remove: (token) => call('DELETE', '/v1/registration', null, token),
@@ -72,9 +87,11 @@ export const directory = {
 export function phonePanel({ ui, account, openChat, bridge }) {
   const { el, field, card, show, close } = ui;
   const slot = (address) => 'frosted_phone:' + address;
-  const saved = (address) => {
-    try { return JSON.parse(localStorage.getItem(slot(address))); } catch { return null; }
+  const read = (key) => {
+    try { return JSON.parse(localStorage.getItem(key)); } catch { return null; }
   };
+  const saved = (address) => read(slot(address));
+  const foundSlot = (address) => 'frosted_found:' + address;
   const gold = (textContent, onclick) => el('button', { className: 'fk-gold', textContent, onclick });
   const outline = (textContent, onclick) => el('button', { className: 'fk-outline', textContent, onclick });
   const phoneField = (label) => Object.assign(field(label, 'tel', 'tel'), { inputMode: 'tel' });
@@ -92,7 +109,7 @@ export function phonePanel({ ui, account, openChat, bridge }) {
     number.value = typed;
     const go = gold('Text me a code');
     const c = card('Register your phone number',
-      'We\u2019ll text you a six-digit code. After that, registered people who have your number can find ' + address +
+      'We\u2019ll text you a six-digit code. Your number then belongs to this phone only. After that, registered people who have your number can find ' + address +
       '. Your carrier may charge for the text.', number, go);
     go.onclick = () => {
       const full = normalizeNumber(number.value);
@@ -161,7 +178,7 @@ export function phonePanel({ ui, account, openChat, bridge }) {
     // The server forgets a phone when its number is registered somewhere else.
     const orSignedOut = (task) => async () => {
       try { await task(); } catch (e) {
-        if (e.code !== 'not_registered') throw e;
+        if (e.code !== 'not_registered' && e.code !== 'wrong_phone' && e.code !== 'no_device_key') throw e;
         localStorage.removeItem(slot(address));
         askNumber(address, mine.number, e.message);
       }
@@ -171,8 +188,15 @@ export function phonePanel({ ui, account, openChat, bridge }) {
       if (!full) return c.status(MESSAGES.bad_number, true);
       return run(c, go, 'Looking\u2026', orSignedOut(async () => {
         const found = await directory.lookup(full, mine.token);
-        await openChat(found.address);
-        close();
+        const known = read(foundSlot(address)) || {};
+        const before = known[full];
+        const chat = async () => {
+          localStorage.setItem(foundSlot(address), JSON.stringify({ ...known, [full]: { address: found.address, device: found.device } }));
+          await openChat(found.address);
+          close();
+        };
+        if (before && (before.device !== found.device || before.address !== found.address)) moved(address, full, before, found, chat);
+        else await chat();
       }));
     };
     drop.onclick = () => run(c, drop, 'Removing\u2026', orSignedOut(async () => {
@@ -183,6 +207,17 @@ export function phonePanel({ ui, account, openChat, bridge }) {
     picked = (value) => { if (c.isConnected) { number.value = value; c.status(''); } };
     show(c);
     if (message) c.status(message);
+  }
+
+  function moved(address, number, before, found, chat) {
+    const account = before.address === found.address ? '' : ' The chat account changed too, from ' + before.address + ' to ' + found.address + '.';
+    const go = gold('Chat anyway');
+    const c = card('This number moved to a different phone',
+      number + ' was registered on another phone since you last found it.' + account +
+      ' They may have a new phone, or someone else may have their number. Ask them another way before sharing anything private.',
+      go, outline('Go back', () => find(address)));
+    go.onclick = () => run(c, go, 'Opening\u2026', chat);
+    show(c);
   }
 
   return {
