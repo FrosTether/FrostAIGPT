@@ -2,11 +2,12 @@ import { validName } from '../address.js';
 import { wavSamples } from '../../../assets/frosted/demodulate.js';
 import { toOpus } from '../../../assets/frosted/opus.js';
 import { longEnough, makePair, openFrost, openSpend, saveAgain, suggestPassword, withWallet } from '../soundkey.js';
+import { backUp, backups, driveReady, openBackup, signIn, stopWaiting } from './drive.js';
 import { canUsePasskeys, newPasskey, unlock } from './passkey.js';
 import { contactProblem, newWallet, startHeight, wowneroJson } from '../wallet.js';
 
 const $ = (id) => document.getElementById(id);
-let me = null, password = '', passkeys = canUsePasskeys(), byPasskey = false, newest, files = null, saved = new Set(), busy = false;
+let me = null, password = '', passkeys = canUsePasskeys(), byPasskey = false, newest, files = null, spendFile = null, driveOn = false, backedUp = false, saved = new Set(), busy = false;
 
 const REASONS = {
   taken: 'Someone already has that name. Choose another.', reserved: 'That name is kept back. Choose another.', released: 'That name is taken.',
@@ -93,14 +94,20 @@ function showPerson(name) {
   $('wownero').textContent = me.wownero; $('wowbox').hidden = !me.wownero;
   $('address').textContent = me.address;
   $('fotr').textContent = me.fotrId;
-  $('claim').disabled = !!files && saved.size < 2;
+  $('backup').hidden = !driveOn;
+  showClaim();
   showWallet();
+}
+/** A name needs both files saved, and a backup where this site has Google sign-in. */
+function showClaim() {
+  const owned = !$('release').hidden;
+  $('claim').disabled = (!!files && saved.size < 2) || (driveOn && !backedUp && !owned);
 }
 
 function showWallet() {
   $('wallet').hidden = !me.wallet;
   $('relock').hidden = !canUsePasskeys();
-  $('relock').textContent = byPasskey ? 'Add a spare passkey' : 'Swap its password for a passkey';
+  $('relock').textContent = byPasskey ? 'Add a spare passkey' : password ? 'Swap its password for a passkey' : 'Lock it with a passkey';
   if (!me.wallet) return;
   $('made').textContent = new Date(me.wallet.made).toLocaleDateString(undefined, { dateStyle: 'long' });
   $('note').value = me.wallet.note;
@@ -128,9 +135,10 @@ $('addContact').onclick = async () => {
   if (!$('walletStatus').classList.contains('bad')) $('contactName').value = $('contactAddress').value = '';
 };
 const saveWallet = (where) => run(where, 'Making the file…', async () => {
+  if (!password) throw new Error('This copy came from your backup and has no lock of its own yet. Tap “Lock it with a passkey” first.');
   if (me.wallet && $('note').value !== me.wallet.note) me = await withWallet(me, { note: $('note').value });
   save(await frostFile(await saveAgain(me, password), me.address), (me.name || files?.name || 'my') + '.wallet');
-  if (files) { saved.add('frost'); $('claim').disabled = saved.size < 2; }
+  if (files) { saved.add('frost'); showClaim(); }
   return 'Saved. Keep this copy in place of the one you had.';
 });
 $('saveWallet').onclick = () => saveWallet('walletStatus');
@@ -146,7 +154,7 @@ async function asOpus(wav, check) {
   } catch { /* the WAV holds the same key */ }
   return { bytes: wav, ext: 'wav', type: 'audio/wav' };
 }
-const frostFile = (wav, address) => asOpus(wav, async (samples) => (await openFrost(samples, password)).address === address);
+const frostFile = (wav, address, key = password) => asOpus(wav, async (samples) => (await openFrost(samples, key)).address === address);
 
 async function make(name, existing) {
   let spendPassword = $('spend').value;
@@ -159,11 +167,11 @@ async function make(name, existing) {
   const pair = await makePair({ name, password, spendPassword, existing });
   const spend = await asOpus(pair.spendWav, async (samples) => (await openSpend(samples, spendPassword, pair.person)).belongs);
   me = pair.person; saved = new Set();
-  files = { spend, name }; hideKeys();
+  files = { spend, name }; spendFile = spend; backedUp = false; hideKeys();
   $('passkeyNotice').hidden = !byPasskey; $('saveWav').hidden = byPasskey;
   $('files').hidden = false; $('again').hidden = true; $('release').hidden = true;
   showPerson(name);
-  return byPasskey ? 'Both files are ready. Save them, then take the name.' : 'Both files are ready. Check that you have written down both passwords, save the files, then take the name.';
+  return 'Both files are ready. ' + (byPasskey ? '' : 'Check that you have written down both passwords. ') + (driveOn ? 'Save them, back them up to Google Drive, then take the name.' : 'Save them, then take the name.');
 }
 
 $('form').addEventListener('submit', (event) => {
@@ -177,7 +185,7 @@ $('form').addEventListener('submit', (event) => {
       throw passkeys && /^Wrong password/.test(e.message) ? new Error('That passkey doesn’t open this file. Pick another passkey, or choose “It has a password”.') : e;
     }
     password = key; byPasskey = passkeys;
-    files = null; $('files').hidden = true; $('ready').hidden = true; hideKeys();
+    files = null; spendFile = null; backedUp = false; $('files').hidden = true; $('ready').hidden = $('backup').hidden = true; hideKeys();
     if (!me.wownero) {
       if (!$('name').value) $('name').value = me.name;
       $('spendbox').hidden = false; passkeys = canUsePasskeys(); showLock(); $('go').textContent = 'Add the addresses and make the spend file';
@@ -187,10 +195,10 @@ $('form').addEventListener('submit', (event) => {
     const { ok, fotrId } = me.name ? await ask('/api/names/' + me.name) : {};
     const owned = ok && fotrId === me.fotrId;
     if (me.name) $('name').value = me.name;
-    showPerson(me.name);
     $('again').hidden = !!me.wallet; $('release').hidden = !owned;
+    showPerson(me.name);
     if (owned) finish(`${location.origin}/${me.name}`);
-    return owned ? 'Opened. This name is already yours.' : 'Opened. Take the name when you’re ready.';
+    return owned ? 'Opened. This name is already yours.' : driveOn ? 'Opened. Back it up to Google Drive, then take the name.' : 'Opened. Take the name when you’re ready.';
   });
   password = $('password').value;
   run('status', 'Making your files. This takes a few seconds…', async () => {
@@ -205,7 +213,7 @@ async function freeName() {
   return name;
 }
 
-const keep = (which) => { saved.add(which); $('claim').disabled = saved.size < 2; };
+const keep = (which) => { saved.add(which); showClaim(); };
 const save = (file, name) => download(file.bytes, `${name}.${file.ext}`, file.type);
 $('saveFrost').onclick = () => saveWallet('status');
 $('saveWav').onclick = () => run('status', 'Making the file…', async () => { download(await saveAgain(me, password), files.name + '.wallet.wav', 'audio/wav'); return 'Saved.'; });
@@ -237,6 +245,49 @@ $('release').onclick = () => run('status', 'Taking your page down…', async () 
 $('share').onclick = async () => {
   try { await navigator.clipboard.writeText($('link').href); $('share').textContent = 'Copied'; } catch { $('share').textContent = 'Press and hold the link to copy it'; }
 };
+
+// The zip holds both files. The wallet file inside is locked with the zip's own password, so a Google sign-in opens it.
+// The spend file goes in as it is, still locked with the passkey or its password.
+const backUpNow = () => backUp(me.name || files?.name || 'my', me.fotrId, async (key) => {
+  const name = me.name || files?.name || 'my', frost = await frostFile(await saveAgain(me, key), me.address, key);
+  return [{ name: `${name}.wallet.${frost.ext}`, bytes: frost.bytes }, { name: `${name}.spend.${spendFile.ext}`, bytes: spendFile.bytes }];
+});
+const WAITING = 'Sign in with Google in the window that opened. Tap the button again to stop.';
+$('backUp').onclick = () => { stopWaiting(); return run('backupStatus', WAITING, async () => {
+  if (!spendFile) throw new Error('Open your spend file at the bottom of this page first, so the backup has both files.');
+  if (me.wallet && $('note').value !== me.wallet.note) me = await withWallet(me, { note: $('note').value });
+  await signIn();
+  say('backupStatus', 'Backing up and checking it. Keep this page open…');
+  await backUpNow();
+  backedUp = true; showClaim();
+  return 'Backed up to your Google Drive, and checked. Back up again after you change contacts or passkeys.';
+}); };
+$('restore').onclick = () => { stopWaiting(); return run('status', WAITING, async () => {
+  $('found').replaceChildren();
+  await signIn();
+  const all = await backups();
+  if (!all.length) throw new Error('There’s no backup from this page in that Google Drive.');
+  if (all.length === 1) return restore(all[0]);
+  $('found').replaceChildren(...all.map((file) => Object.assign(document.createElement('button'), { type: 'button', className: 'quiet',
+    textContent: `${file.name}, ${new Date(file.createdTime).toLocaleString()}`, onclick: () => run('status', 'Opening the backup…', () => restore(file)) })));
+  return 'Which one?';
+}); };
+async function restore(file) {
+  say('status', 'Opening the backup…');
+  const { key, files: inside } = await openBackup(file), part = (kind) => inside.find((f) => f.name.includes(`.${kind}.`));
+  const spend = part('spend'), ext = spend.name.split('.').pop();
+  me = await openFrost(await samplesOf(new Blob([part('wallet').bytes])), key);
+  password = ''; byPasskey = false; files = null; $('found').replaceChildren(); $('files').hidden = true; hideKeys();
+  spendFile = { bytes: spend.bytes, ext, type: ext === 'opus' ? 'audio/ogg' : 'audio/wav' };
+  save(spendFile, (me.name || 'my') + '.spend');
+  const { ok, fotrId } = me.name ? await ask('/api/names/' + me.name) : {}, owned = ok && fotrId === me.fotrId;
+  if (me.name) $('name').value = me.name;
+  $('release').hidden = !owned; backedUp = true; showPerson(me.name);
+  if (owned) finish(`${location.origin}/${me.name}`);
+  const changed = await backUpNow().then(() => ' The backup has a new password now.', () => ' The backup still has its old password. Tap “Back up to Google Drive” to change it.');
+  return 'Got it back, and saved your spend file. Now tap “Lock it with a passkey” below to save the wallet file too.' + changed;
+}
+
 let wallet = null;
 function hideKeys() {
   wallet = null; $('spendKeys').hidden = $('keys').hidden = true;
@@ -245,10 +296,13 @@ function hideKeys() {
 // A file opens with one key, so a new passkey gets a new copy of each file: first the wallet file, then the spend
 // file. The name, the addresses and the money stay the same, and the old copies still open the old way.
 $('relock').onclick = () => run('walletStatus', 'Follow the passkey prompts…', async () => {
-  const before = password, spare = byPasskey, made = await newPasskey((me.name || 'my') + (spare ? '-spare' : ''));
+  const before = password, spare = byPasskey, make = () => newPasskey((me.name || 'my') + (spare ? '-spare' : ''));
+  // A file from the backup goes back to the passkey the person still has. Only someone without one makes a new one.
+  const made = before ? await make() : await unlock(['wallet']).then((keys) => ({ keys }), make);
   [password] = made.keys;
   try { save(await frostFile(await saveAgain(me, password), me.address), (me.name || 'my') + (spare ? '.spare' : '') + '.wallet'); } catch (e) { password = before; throw e; }
   newest = made.id; byPasskey = true; $('relock').textContent = 'Add a spare passkey'; $('saveWav').hidden = true;
+  if (!before) return 'Saved with your passkey. Your spend file still opens the way it did before.';
   return (spare ? 'Saved a copy for your new passkey. Keep the old copy too; it still opens with the old passkey.'
     : 'Saved with your passkey. The copy you had still opens with its password, so delete it once this one works.')
     + ' Your name and addresses are the same. Now open your spend file below and save a copy of it for the new passkey.';
@@ -257,6 +311,7 @@ $('relockSpend').onclick = () => run('checked', 'Follow the passkey prompt…', 
   const [key] = await unlock(['spend'], newest);
   if (key === wallet.key) throw new Error('This file already opens with that passkey. Pick the other one, or add a spare passkey to your wallet file first.');
   const file = await asOpus(await wallet.reseal(key), async (samples) => (await openSpend(samples, key, me)).belongs);
+  spendFile = file; backedUp = false; showClaim();
   save(file, (me.name || 'my') + (wallet.withPasskey ? '.spare' : '') + '.spend');
   return wallet.withPasskey ? 'Saved a copy for the other passkey. Keep both copies.' : 'Saved with your passkey. The copy you had still opens with its password, so delete it once this one works.';
 });
@@ -266,12 +321,14 @@ $('checkPasskey').hidden = !canUsePasskeys();
 const openSpendFile = (withPasskey) => run('checked', 'Opening…', async () => {
   hideKeys();
   if (!me?.address) throw new Error('Open your wallet file first.');
-  const samples = await samplesOf($('spendfile').files[0]);
+  const chosen = $('spendfile').files[0], samples = await samplesOf(chosen);
   const key = withPasskey ? (await unlock(['spend']))[0] : $('spendpass').value;
   const { belongs, wownero, made, reseal } = await openSpend(samples, key, me).catch((e) => {
     throw withPasskey && /^Wrong password/.test(e.message) ? new Error('That passkey doesn’t open this file. Pick another passkey, or type its password.') : e;
   });
   if (!belongs) throw new Error('This spend file is for different addresses.');
+  const bytes = new Uint8Array(await chosen.arrayBuffer()), ogg = String.fromCharCode(...bytes.slice(0, 4)) === 'OggS';
+  spendFile = { bytes, ext: ogg ? 'opus' : chosen.name.split('.').pop() || 'wav', type: ogg ? 'audio/ogg' : chosen.type };
   if (wownero) {
     wallet = { ...wownero, made, reseal, key, withPasskey }; $('relockSpend').hidden = !canUsePasskeys();
     $('relockSpend').textContent = withPasskey ? 'Save a copy for my other passkey' : 'Swap its password for my passkey'; $('spendKeys').hidden = false;
@@ -292,3 +349,5 @@ $('reveal').onclick = () => {
 // Links from the app and from free names arrive as /#name.
 const wanted = decodeURIComponent(location.hash.slice(1));
 if (validName(wanted)) { $('name').value = wanted; $('name').dispatchEvent(new Event('input')); }
+
+driveReady().then((on) => { driveOn = on; $('restoreBox').hidden = !on; if (me) { $('backup').hidden = !on; showClaim(); } });

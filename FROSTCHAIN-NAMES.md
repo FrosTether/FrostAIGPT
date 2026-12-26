@@ -13,7 +13,17 @@ Both are real Opus files. Whatever makes one (this page, or the app on Android 1
 
 The page locks both with one passkey, so there is nothing to type (`site/passkey.js`). The passkey's WebAuthn PRF extension makes a different secret for each file, and that secret takes the password's place in the file format. Opening the wallet file never makes the spend file's secret. People can choose two passwords of 15 characters or more instead, and files made that way keep opening. The app can't use a passkey yet, so it only opens files that have a password.
 
-A file opens with one key. A spare passkey therefore gets its own copy of each file, with the same name, addresses and keys inside. Old copies still open the old way, so this adds a way in and doesn't cancel one. Losing every passkey loses the files. There are no recovery words. The main file is an ordinary fOTR sound key with one more field, `frostchain: { v: 1, address, wownero }`, so the app restores it as before. The spend keys are fresh randomness, never worked out from the identity, so losing the main file to someone does not lose the money. They are also separate from the messaging keys, and the app never holds them.
+A file opens with one key. A spare passkey therefore gets its own copy of each file, with the same name, addresses and keys inside. Old copies still open the old way, so this adds a way in and doesn't cancel one. Losing every passkey loses the spend file. There are no recovery words.
+
+## Google Drive backup
+
+Where the site has Google sign-in set up, a name can only be taken after a backup. The page puts both files in one AES-256 zip (`zip.js`, a format 7-Zip can open) and saves it to the person's own Google Drive. The page can only see Drive files it made.
+
+- **The zip's password** is random. The server keeps it sealed and gives it out only after a Google sign-in to the same account (`backup.js`). Every backup and every restore makes a new password. Once the new zip has been read back, the old zip and its password are deleted, so older copies stop opening.
+- **Google sign-in alone opens the wallet file**: messages and what the addresses receive. The spend file inside still has its own lock, the passkey or its password. Nobody can spend with only the Google account, and the server never gets the zip.
+- **Losing this server's database or `BACKUP_SECRET`** makes the zips impossible to open. The saved files still work.
+
+Setting it up needs a Google OAuth client of the type "Web application", with the redirect address `PUBLIC_ORIGIN/_/google`, the Drive API turned on, and three Worker secrets: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `BACKUP_SECRET` (32 or more random characters, never to be changed). Without them the page hides the backup and doesn't ask for it. The main file is an ordinary fOTR sound key with one more field, `frostchain: { v: 1, address, wownero }`, so the app restores it as before. The spend keys are fresh randomness, never worked out from the identity, so losing the main file to someone does not lose the money. They are also separate from the messaging keys, and the app never holds them.
 
 The files are linked by the Qoin address. Its first half is the lock of the spend key and its second half is the hash of the messaging identity, so opening both shows whether they belong together, and the main file gives away nothing about the spend key.
 

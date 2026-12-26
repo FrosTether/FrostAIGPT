@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test, { beforeEach } from 'node:test';
+import { pack, unpack } from './zip.js';
 import { decodeAddress, encodeAddress, fotrId, hex, unhex, validName } from './address.js';
 import { wavSamples } from '../../assets/frosted/demodulate.js';
 import { openSoundKey } from '../../assets/frosted/fotr.js';
@@ -30,7 +31,7 @@ beforeEach(() => {
     first: async () => db.prepare(sql).get(...args) ?? null,
     run: async () => db.prepare(sql).run(...args),
   });
-  env = { DB: { prepare: statement }, PEPPER: 'p'.repeat(32), PUBLIC_ORIGIN: 'https://names.example', MAX_NAMES_PER_DAY: '500' };
+  env = { DB: { prepare: statement }, PEPPER: 'p'.repeat(32), PUBLIC_ORIGIN: 'https://names.example', GOOGLE_CLIENT_ID: 'client', GOOGLE_CLIENT_SECRET: 'google secret', BACKUP_SECRET: 'b'.repeat(43), MAX_NAMES_PER_DAY: '500' };
   ip = '192.0.2.1';
 });
 const get = (path, host = 'names.example') => worker.fetch(new Request(`https://${host}${path}`), env);
@@ -222,4 +223,55 @@ test('pages work on every address, with amounts', async () => {
   assert.match(await (await get('/nobody')).text(), /Nobody has this name yet/);
   assert.match(await (await get('/')).text(), /maker/);
   assert.match((await get('/alice')).headers.get('content-security-policy'), /script-src 'self'/);
+});
+
+test('the backup zip opens in another program, and only with its password', async () => {
+  const files = [{ name: 'á.wallet.opus', bytes: crypto.getRandomValues(new Uint8Array(1000)) }, { name: 'a.spend.opus', bytes: new Uint8Array(16) }];
+  const zip = await pack(files, 'right');
+  assert.deepEqual(await unpack(zip, 'right'), files);
+  await assert.rejects(unpack(zip, 'wrong'), /damaged/);
+  const bent = zip.slice(); bent[200] ^= 1;
+  await assert.rejects(unpack(bent, 'right'), /damaged/);
+  await assert.rejects(unpack(zip.slice(0, 500), 'right'), /damaged/);
+});
+
+test('a backup password goes only to the Google account that made it, and is gone once replaced', async (t) => {
+  const real = globalThis.fetch;
+  t.after(() => { globalThis.fetch = real; });
+  let claims, scope = 'openid https://www.googleapis.com/auth/drive.file', asked;
+  globalThis.fetch = async (url, { body }) => {
+    assert.equal(url, 'https://oauth2.googleapis.com/token'); asked = body;
+    return Response.json({ access_token: 'access', scope, id_token: 'x.' + Buffer.from(JSON.stringify(claims)).toString('base64url') + '.x' });
+  };
+  const call = async (action, body) => {
+    const reply = await worker.fetch(new Request('https://names.example/api/backup/' + action, { method: 'POST', body: JSON.stringify(body) }), env);
+    if (reply.ok) assert.equal(reply.headers.get('access-control-allow-origin'), null);
+    return [reply.status, await reply.json()];
+  };
+  const signIn = async (sub, more) => { claims = { sub, aud: 'client', iss: 'https://accounts.google.com', ...more }; return call('session', { code: 'code', verifier: 'v'.repeat(43) }); };
+
+  const [, a] = await signIn('1'), [, b] = await signIn('2');
+  assert.deepEqual([asked.get('redirect_uri'), asked.get('code_verifier')], ['https://names.example/_/google', 'v'.repeat(43)]);
+  const [made, first] = await call('new', { session: a.session });
+  assert.deepEqual([made, first.key.length], [201, 43]);
+  assert.deepEqual(await call('open', { session: a.session, id: first.id }), [200, { key: first.key }]);
+  assert.equal((await call('open', { session: b.session, id: first.id }))[1].error, 'no_key');
+  await call('forget', { session: b.session, ids: [first.id] });
+  assert.equal((await call('open', { session: (await signIn('1'))[1].session, id: first.id }))[0], 200);
+  const [, second] = await call('new', { session: a.session });
+  assert.notEqual(second.key, first.key);
+  await call('forget', { session: a.session, ids: [first.id] });
+  assert.equal((await call('open', { session: a.session, id: first.id }))[1].error, 'no_key');
+  assert.equal((await call('open', { session: a.session, id: second.id }))[0], 200);
+
+  const stored = await env.DB.prepare('SELECT * FROM backups').first();
+  assert.ok(!JSON.stringify(stored).includes(second.key));
+  for (const session of [undefined, '', 'a.b', a.session.slice(0, -2) + 'AA', b.session.split('.')[0] + '.' + a.session.split('.')[1]]) assert.equal((await call('new', { session }))[1].error, 'signed_out');
+  assert.equal((await signIn('1', { aud: 'someone else' }))[1].error, 'google_refused');
+  scope = 'openid';
+  assert.equal((await signIn('1'))[1].error, 'no_drive');
+  assert.equal((await (await get('/api/backup')).json()).clientId, 'client');
+  delete env.GOOGLE_CLIENT_SECRET;
+  assert.equal((await (await get('/api/backup')).json()).clientId, null);
+  assert.equal((await call('new', { session: a.session }))[0], 503);
 });

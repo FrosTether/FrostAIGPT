@@ -2,7 +2,7 @@
 <title>Make a Frostchain name</title><link rel="stylesheet" href="/_/style.css"></head>
 <body><header><a class="brand" href="/">Frostchain names</a></header><main>
 <h1>One name for messages, Wownero and Qoin</h1>
-<p>Take <b>name.frostchain</b> and people can find where to send you Wownero or Qoin and how to check your messages. Later it will also work as name.qoin.me and name.frost.me. Your files are made on this device and are never uploaded.</p>
+<p>Take <b>name.frostchain</b> and people can find where to send you Wownero or Qoin and how to check your messages. Later it will also work as name.qoin.me and name.frost.me. Your files are made on this device. This site never gets them.</p>
 
 <form id="form" novalidate>
 <label for="name">Name</label>
@@ -13,7 +13,8 @@
 <label class="choice"><input type="radio" name="from" value="new" checked> Make me a new one</label>
 <label class="choice"><input type="radio" name="from" value="old"> Use the one I already have from Frozen Messenger or this page</label></fieldset>
 <div id="old" hidden><label for="file">Wallet file</label><input type="file" id="file" accept="audio/*,.wav,.opus,.ogg,.mp3,.m4a">
-<p class="hint">A copy downloaded from a music site works too.</p></div>
+<p class="hint">A copy downloaded from a music site works too.</p>
+<div id="restoreBox" hidden><button type="button" class="quiet" id="restore">Get it back from Google Drive</button><div id="found"></div></div></div>
 
 <p id="lockHint">No password. You’ll make a passkey, and your fingerprint, face or screen lock opens both files.</p>
 <div id="passwords" hidden>
@@ -33,6 +34,14 @@
 <p class="notice"><b>Backups.</b> The wallet file still opens after a music site such as SoundCloud re-encodes it, so a private track can be a spare copy. A passkey can’t be guessed. A password can, by anyone who gets hold of the file, and opening it lets them write messages as you and see what Wownero you receive. Never upload the spend file: keep it offline.</p>
 <p class="notice"><b>Wownero is real money.</b> This page is new and nobody independent has checked it. Before you give out the address, open your spend file below, restore it in a Wownero wallet, and try a small payment. If you lose the spend file or what opens it, the money is gone.</p>
 <p class="notice" id="passkeyNotice"><b>Your passkey is the only key.</b> Google Password Manager and iCloud Keychain copy it to your other devices. If you delete it, or lose that account, nobody can open these files for you. So open your wallet file here again and add a spare passkey, on a different account or a security key.</p>
+</section>
+
+<section id="backup" hidden>
+<h2>Google Drive backup</h2>
+<p>This puts both files in one encrypted zip in your own Google Drive. You sign in with Google to open it, so there’s no password to keep. The zip gets a new password at every backup and every time you open it, and older copies stop opening.</p>
+<p class="hint">Whoever can sign in to your Google account can open your wallet file: they could write messages as you and see what Wownero you receive. They can’t spend, because the spend file inside still needs your passkey, or its own password.</p>
+<button type="button" id="backUp">Back up to Google Drive</button>
+<p id="backupStatus" role="status"></p>
 </section>
 
 <section id="ready" hidden>
