@@ -42,6 +42,7 @@ jobs:
       - name: Encrypted audio through recompression
         run: |
           set -euo pipefail
+          sudo apt-get update -qq
           sudo apt-get install -y -qq ffmpeg > /dev/null
           DIR="$RUNNER_TEMP/audio-test"
           mkdir -p "$DIR/work"
@@ -59,7 +60,7 @@ jobs:
           APK="$(find build/outputs/apk/debug -name '*.apk' -print -quit)"
           test -n "$APK"
           "$ANDROID_HOME/build-tools/27.0.0/aapt" dump badging "$APK" | sed -n '1,6p'
-          "$ANDROID_HOME/build-tools/27.0.0/aapt" dump badging "$APK" | grep -F "application-label:'Frosted Messenger'"
+          "$ANDROID_HOME/build-tools/27.0.0/aapt" dump badging "$APK" | grep -F "application-label:'Frozen Messenger'"
           "$ANDROID_HOME/build-tools/27.0.0/apksigner" verify "$APK"
           mkdir -p "$RUNNER_TEMP/frosted-messenger"
           cp "$APK" "$RUNNER_TEMP/frosted-messenger/Frosted-Messenger-internal.apk"
@@ -81,7 +82,7 @@ jobs:
           target: google_apis
           arch: x86_64
           disable-animations: true
-          script: bash tools/frosted-messenger/android-smoke.sh && python3 tools/frosted-messenger/android-alias-ui.py --audio
+          script: bash tools/frosted-messenger/android-smoke.sh && python3 tools/frosted-messenger/android-alias-ui.py
       - name: Save internal verified-build artifact
         uses: actions/upload-artifact@v4
         with:

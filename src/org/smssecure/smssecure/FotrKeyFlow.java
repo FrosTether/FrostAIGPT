@@ -21,6 +21,7 @@ import org.smssecure.smssecure.crypto.IdentityKeyUtil;
 import org.smssecure.smssecure.crypto.MasterCipher;
 import org.smssecure.smssecure.crypto.MasterSecret;
 import org.smssecure.smssecure.util.Base64;
+import org.smssecure.smssecure.util.dualsim.DualSimUtil;
 import org.whispersystems.libsignal.IdentityKeyPair;
 
 import java.io.ByteArrayOutputStream;
@@ -115,7 +116,7 @@ final class FotrKeyFlow {
           final byte[] wav = FotrSoundKey.seal(payload, a);
           check = FotrSoundKey.open(wav, a);
           if (!java.security.MessageDigest.isEqual(payload, check)) throw new java.io.IOException("Backup verification failed");
-          activity.runOnUiThread(() -> { progress.dismiss(); askWhereToSave(wav, named ? name+".frost.me.wav" : "Frosted-key.wav"); });
+          activity.runOnUiThread(() -> { progress.dismiss(); askWhereToSave(wav, named ? name+".frost.me.wav" : "Frozen-Messenger-key.wav"); });
         } catch (Exception e) {
           activity.runOnUiThread(() -> { progress.dismiss(); toast(R.string.FotrKey_failed); });
         } finally {
@@ -340,7 +341,7 @@ final class FotrKeyFlow {
               json.put("v", 2);
               json.put("sms", smsSection(pair));
               final byte[] wav = FotrSoundKey.seal(json.toString().getBytes("UTF-8"), passphrase);
-              activity.runOnUiThread(() -> { progress.dismiss(); askWhereToSave(wav, "Frosted-key.wav"); });
+              activity.runOnUiThread(() -> { progress.dismiss(); askWhereToSave(wav, "Frozen-Messenger-key.wav"); });
             } catch (Exception e) {
               activity.runOnUiThread(() -> { progress.dismiss(); toast(R.string.FotrKey_failed); });
             } finally {
@@ -357,6 +358,8 @@ final class FotrKeyFlow {
         .setMessage(activity.getString(R.string.FotrKey_replace_message, fotr))
         .setNegativeButton(android.R.string.cancel, (d, w) -> { if (pqSeed != null) java.util.Arrays.fill(pqSeed, (byte) 0); })
         .setPositiveButton(R.string.FotrKey_replace, (d, w) -> {
+          // Phone and the online tabs can share one identity; keep them the same after a restore.
+          java.util.List<Integer> sharing = DualSimUtil.subscriptionsSharingIdentity(activity, subscriptionId);
           if (pqSeed != null) {
             new SilencePqStore(activity, masterSecret, subscriptionId).storeOwnPqIdentitySeed(pqSeed);
             java.util.Arrays.fill(pqSeed, (byte) 0);
@@ -366,6 +369,7 @@ final class FotrKeyFlow {
                                Base64.encodeBytes(pair.getPublicKey().serialize()));
           IdentityKeyUtil.save(activity, IdentityKeyUtil.getIdentityPrivateKeyDjbPref(subscriptionId),
                                Base64.encodeBytes(cipher.encryptKey(pair.getPrivateKey())));
+          for (int other : sharing) DualSimUtil.copyIdentity(activity, masterSecret, subscriptionId, other);
           toast(R.string.FotrKey_restored);
           activity.recreate();
         })

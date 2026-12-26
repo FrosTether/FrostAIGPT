@@ -1,4 +1,4 @@
-# Frosted · encrypted audio for Messenger
+# Frozen Messenger · encrypted audio for Messenger
 
 A message goes into a sound file that you send through Messenger, or anything else that takes audio. Everyone in between can play it; it sounds like a modem. Only the chosen recipient's Frosted identity opens it. The app never signs in to Facebook and never handles a Facebook password.
 

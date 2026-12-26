@@ -33,7 +33,7 @@
     <string name="ApplicationPreferencesActivity_sms_enabled">Degemer SMSoù gweredekaet</string>
     <string name="ApplicationPreferencesActivity_tap_to_change_your_default_sms_app">Stokit da gemmañ hoc\'h arload SMS dre ziouer</string>
     <string name="ApplicationPreferencesActivity_sms_disabled">Diweredekaet an SMSoù o tont</string>
-    <string name="ApplicationPreferencesActivity_tap_to_make_silence_your_default_sms_app">Stokit da lakaat Silence hoc\'h arload SMSoù dre ziouer</string>
+    <string name="ApplicationPreferencesActivity_tap_to_make_silence_your_default_sms_app">Stokit da lakaat Frozen Messenger hoc\'h arload SMSoù dre ziouer</string>
     <string name="ApplicationPreferencesActivity_on">gweredekaet</string>
     <string name="ApplicationPreferencesActivity_On">Gweredekaet</string>
     <string name="ApplicationPreferencesActivity_off">diweredekaet</string>
@@ -57,8 +57,8 @@
     <string name="DraftDatabase_Draft_video_snippet">(video)</string>
     <!--AttchmentManager-->
     <string name="AttachmentManager_cant_open_media_selection">N\'haller ket kavout un arload evit diuzañ ar media</string>
-    <string name="AttachmentManager_silence_requires_the_external_storage_permission_in_order_to_attach_photos_videos_or_audio">Ezhomm en deus Silence eus an aotre Kadaviñ Diavaez evit stagañ skeudennoù, videoioù pe son, met nac\'het e bet. Kit e arventennoù an arload, dibabit \"Aotreoù\" ha gweredekait \"Kadaviñ\".</string>
-    <string name="AttachmentManager_silence_requires_contacts_permission_in_order_to_attach_contact_information">Ezhomm en deus Silence eus an aotre Darempredoù evit stagañ titouroù un darempred met nac\'het eo bet. Kit e arventennoù an arload, dibabit \"Aotreoù\" ha gweredekait \"Darempredoù\".</string>
+    <string name="AttachmentManager_silence_requires_the_external_storage_permission_in_order_to_attach_photos_videos_or_audio">Ezhomm en deus Frozen Messenger eus an aotre Kadaviñ Diavaez evit stagañ skeudennoù, videoioù pe son, met nac\'het e bet. Kit e arventennoù an arload, dibabit \"Aotreoù\" ha gweredekait \"Kadaviñ\".</string>
+    <string name="AttachmentManager_silence_requires_contacts_permission_in_order_to_attach_contact_information">Ezhomm en deus Frozen Messenger eus an aotre Darempredoù evit stagañ titouroù un darempred met nac\'het eo bet. Kit e arventennoù an arload, dibabit \"Aotreoù\" ha gweredekait \"Darempredoù\".</string>
     <!--AttachmentTypeSelectorAdapter-->
     <string name="AttachmentTypeSelectorAdapter_camera">Benveg skeudennoù</string>
     <string name="AttachmentTypeSelectorAdapter_picture">Skeudenn</string>
@@ -123,7 +123,7 @@
     <string name="ConversationActivity_mms_not_supported_message">N\'haller ket kas ar gemennadenn-mañ dre ma n\'eo ket skoret an MMSoù gant ar pourchaser.</string>
     <string name="ConversationActivity_specify_recipient">Diuzit un darempred</string>
     <string name="ConversationActivity_attachment_exceeds_size_limits">Re vras eo ar stagadenn.</string>
-    <string name="ConversationActivity_silence_needs_sms_permission_in_order_to_send_an_sms">Ezhomm en deus Silence eus an aotre SMS evit kas SMSoù met nac\'het eo bet. Kit e arventennoù an arload, dibabit \"Aotreoù\" ha gweredekait \"SMS\".</string>
+    <string name="ConversationActivity_silence_needs_sms_permission_in_order_to_send_an_sms">Ezhomm en deus Frozen Messenger eus an aotre SMS evit kas SMSoù met nac\'het eo bet. Kit e arventennoù an arload, dibabit \"Aotreoù\" ha gweredekait \"SMS\".</string>
     <!--ConversationAdapter-->
     <plurals name="ConversationAdapter_n_unread_messages">
         <item quantity="one">%d gemennadenn amlennet</item>
@@ -249,17 +249,17 @@
     <string name="ShareActivity_share_with">Rannañ gant</string>
     <!--WelcomeActivity-->
     <string name="WelcomeActivity_improve_your_privacy_talk_to_everyone">Gwellait ho puhez prevez, komzit gant an holl</string>
-    <string name="WelcomeActivity_encrypt_your_messages">Enrinegit ho kemennadennoù gant implijerien Silence gant SMSoù hag MMSoù ordinal. </string>
+    <string name="WelcomeActivity_encrypt_your_messages">Enrinegit ho kemennadennoù gant implijerien Frozen Messenger gant SMSoù hag MMSoù ordinal. </string>
     <string name="WelcomeActivity_continue">Kenderc\'hel</string>
     <string name="WelcomeActivity_action_required">Ober rekis!</string>
-    <string name="WelcomeActivity_you_need_to_grant_some_permissions_to_silence">Dav eo deoc\'h reiñ un nebeud aotreoù da Silence.</string>
-    <string name="WelcomeActivity_you_need_to_grant_some_permissions_to_silence_in_order_to_continue_to_use_it">Dav eo deoc\'h reiñ un nebeud aotreoù da Silence evit kenderc\'hel d\'e implij. Stokit da genderc\'hel.</string>
-    <string name="WelcomeActivity_silence_needs_the_phone_permission_in_order_to_manage_encryption_keys_and_bind_them_to_your_sim_cards_and_sms_permission_in_order_to_receive_sms_messages">Silence en deus ezhomm eus an aotre \"Pellgomz\" evit merañ an alc\'hwezioù enrinegañ ha liammañ anezho d\'ho kartenn SIM, ha deus an aotre \"SMS\" evit bezañ gouest da zegemer a da gas SMSoù.</string>
-    <string name="WelcomeActivity_silence_requires_the_phone_and_sms_permissions_in_order_to_work_but_it_has_been_permanently_denied">Ezhomm en deus Silence eus an aotre SMS ha Pellgomz evit mont en-dro met nac\'het eo bet. Kit e arventennoù an arload, dibabit \"Aotreoù\" ha gweredekait \"SMS\" ha \"Pellgomz\".</string>
+    <string name="WelcomeActivity_you_need_to_grant_some_permissions_to_silence">Dav eo deoc\'h reiñ un nebeud aotreoù da Frozen Messenger.</string>
+    <string name="WelcomeActivity_you_need_to_grant_some_permissions_to_silence_in_order_to_continue_to_use_it">Dav eo deoc\'h reiñ un nebeud aotreoù da Frozen Messenger evit kenderc\'hel d\'e implij. Stokit da genderc\'hel.</string>
+    <string name="WelcomeActivity_silence_needs_the_phone_permission_in_order_to_manage_encryption_keys_and_bind_them_to_your_sim_cards_and_sms_permission_in_order_to_receive_sms_messages">Frozen Messenger en deus ezhomm eus an aotre \"Pellgomz\" evit merañ an alc\'hwezioù enrinegañ ha liammañ anezho d\'ho kartenn SIM, ha deus an aotre \"SMS\" evit bezañ gouest da zegemer a da gas SMSoù.</string>
+    <string name="WelcomeActivity_silence_requires_the_phone_and_sms_permissions_in_order_to_work_but_it_has_been_permanently_denied">Ezhomm en deus Frozen Messenger eus an aotre SMS ha Pellgomz evit mont en-dro met nac\'het eo bet. Kit e arventennoù an arload, dibabit \"Aotreoù\" ha gweredekait \"SMS\" ha \"Pellgomz\".</string>
     <!--ExportFragment-->
     <string name="ExportFragment_export">Ezporzhiañ</string>
     <string name="ExportFragment_export_plaintext_to_storage">Ezporzhiañ e testenn blaen etrezek ar memor?</string>
-    <string name="ExportFragment_warning_this_will_export_the_contents_of_your_messages_to_storage_in_plaintext">Diwallit, ezporzhiañ a raio endalc\'had ho kemennadennoù Silence er memor e testenn blaen.</string>
+    <string name="ExportFragment_warning_this_will_export_the_contents_of_your_messages_to_storage_in_plaintext">Diwallit, ezporzhiañ a raio endalc\'had ho kemennadennoù Frozen Messenger er memor e testenn blaen.</string>
     <string name="ExportFragment_cancel">Nullañ</string>
     <string name="ExportFragment_exporting">Oc\'h ezporzhiañ</string>
     <string name="ExportFragment_exporting_plaintext_to_storage">Oc\'h ezporzhiañ e testenn blaen war ar memor...</string>
@@ -283,7 +283,7 @@
     <string name="ImportExportActivity_export">Ezporzhiañ</string>
     <!--ImportFragment-->
     <string name="ImportFragment_import_system_sms_database">Enporzhiañ stlennvon SMS ar reizhiad?</string>
-    <string name="ImportFragment_this_will_import_messages_from_the_system">Enporzhiañ a raio ar c\'hemennadennoù adalek stlennvon SMS dre ziouer ar reizhiad etrezek Silence. M\'ho peus enporzhiet ar stlennvon SMS a-raok e vo ouzhpennet an SMS e div wech.</string>
+    <string name="ImportFragment_this_will_import_messages_from_the_system">Enporzhiañ a raio ar c\'hemennadennoù adalek stlennvon SMS dre ziouer ar reizhiad etrezek Frozen Messenger. M\'ho peus enporzhiet ar stlennvon SMS a-raok e vo ouzhpennet an SMS e div wech.</string>
     <string name="ImportFragment_import">Enporzhiañ</string>
     <string name="ImportFragment_cancel">Nullañ</string>
     <!--KeyScanningActivity-->
@@ -392,7 +392,7 @@
     <string name="ImportFragment_import_plaintext_backup">Enporzhiañ un enrolladenn blaen\?</string>
     <string name="ImportFragment_restoring_an_encrypted_backup_will_completely_replace_your_existing_keys">Assav un enrolladenn enrineget a amsavo hoc\'h alc\'hwezioù, gwellvezioù, ha kemennadennoù. Koll a reot kemenn titour war ar staliadur-mañ eus SIlence ha n\'eo ket en enrolladenn. Paouez a raio SIlence goude an enporzhadenn.</string>
     <string name="ImportFragment_restore_encrypted_backup">Assav un enrolladenn enrineget\?</string>
-    <string name="WelcomeActivity_silence_needs_access_to_your_contacts_phone_status_and_sms">Silence en deus ezhomm haeziñ ho tarempredoù, statud ar pellgomz hag ar c\'hemennadennoù SMS evit gallout kavout ho mignoned, merañ an alc\'hwezioù enrinegañ ha gallout kaozeal.</string>
+    <string name="WelcomeActivity_silence_needs_access_to_your_contacts_phone_status_and_sms">Frozen Messenger en deus ezhomm haeziñ ho tarempredoù, statud ar pellgomz hag ar c\'hemennadennoù SMS evit gallout kavout ho mignoned, merañ an alc\'hwezioù enrinegañ ha gallout kaozeal.</string>
     <plurals name="hours_ago">
         <item quantity="one">%d eur</item>
         <item quantity="two">%d eur</item>
@@ -409,7 +409,7 @@
     <string name="ReceiveKeyActivity_processing_key_exchange">O keweriañ an eskemm alc\'hwezioù…</string>
     <string name="ReceiveKeyActivity_processing">O keweriañ</string>
     <string name="ReceiveKeyActivity_the_signature_on_this_key_exchange_is_trusted_but">Fiziañs a c\'hallit kaout en eskemm alc\'hwezioù, met diweredekaet ho peus klokadur emgefreek an eskemmoù alc\'hwezioù.</string>
-    <string name="ReceiveKeyActivity_the_signature_on_this_key_exchange_is_different">Sinadur an eskemm alc\'hwezioù-se a zo disheñvel diouzh an hini ho peus degemeret a-raok digant an darempred-mañ. Gallout a ra talvezout e klask unan bennak lenn ho kaozeadenn pe eo bet adstaliet Silence gant an darempred hag ez eus ur pivelezh nevez gantañ/i.</string>
+    <string name="ReceiveKeyActivity_the_signature_on_this_key_exchange_is_different">Sinadur an eskemm alc\'hwezioù-se a zo disheñvel diouzh an hini ho peus degemeret a-raok digant an darempred-mañ. Gallout a ra talvezout e klask unan bennak lenn ho kaozeadenn pe eo bet adstaliet Frozen Messenger gant an darempred hag ez eus ur pivelezh nevez gantañ/i.</string>
     <string name="PassphrasePromptActivity_invalid_passphrase_exclamation">Frazenn dremen didalvoudek !</string>
     <string name="PassphrasePromptActivity_watermark_content_description">Arlun SIlence</string>
     <string name="PassphrasePromptActivity_enter_passphrase">Enankit ar frazenn dremen</string>
@@ -419,8 +419,8 @@
     <string name="MessageRecord_key_exchange_message">Kemennadenn eskemm alc\'hwezioù</string>
     <string name="MessageRecord_updated_group">Strollad hizivaet.</string>
     <string name="MessageRecord_left_group">Kuitaet hoc\'h eus ar strollad.</string>
-    <string name="MessageRecord_the_exchange_message_you_got_came_from_a_version_of_silence_that_is_too_outdated">Ar gemennadenn eskemm alc\'hwezioù a zo bet kaset gant un handelv kozh eus Silence hag a zo re gozh evit kehentiñ gant hoc\'h hini. Ret eo deoc\'h kas ar gemennadenn eskemm alc\'hwezioù en-dro evit kregiñ gant un estez diogel. Pouezit evit kas ur gemennadenn eskemm alc\'hwezioù.</string>
-    <string name="MessageRecord_message_encrypted_with_a_legacy_protocol_version_that_is_no_longer_supported">Enrineget eo bet ar gemennadenn gant un handelv kozh eus Silence, ha n\'eo ket skoret ken. Goulennit gant ar c\'haser da hizivaat Silence en e handelv nevesañ ha kas ar gemennadenn en-dro.</string>
+    <string name="MessageRecord_the_exchange_message_you_got_came_from_a_version_of_silence_that_is_too_outdated">Ar gemennadenn eskemm alc\'hwezioù a zo bet kaset gant un handelv kozh eus Frozen Messenger hag a zo re gozh evit kehentiñ gant hoc\'h hini. Ret eo deoc\'h kas ar gemennadenn eskemm alc\'hwezioù en-dro evit kregiñ gant un estez diogel. Pouezit evit kas ur gemennadenn eskemm alc\'hwezioù.</string>
+    <string name="MessageRecord_message_encrypted_with_a_legacy_protocol_version_that_is_no_longer_supported">Enrineget eo bet ar gemennadenn gant un handelv kozh eus Frozen Messenger, ha n\'eo ket skoret ken. Goulennit gant ar c\'haser da hizivaat Frozen Messenger en e handelv nevesañ ha kas ar gemennadenn en-dro.</string>
     <string name="NotificationMmsMessageRecord_multimedia_message">Kemennadenn liesvedia</string>
     <string name="MmsDownloader_error_reading_mms_settings">Fazi en ul lenn arventennoù ar pourchaser MMS</string>
     <string name="MmsDownloader_error_connecting_to_mms_provider">Fazi kennaskañ d\'ar pourchaser MMSoù</string>
@@ -430,8 +430,8 @@
     <string name="KeyScanningActivity_this_application_requires_barcode_scanner_would_you_like_to_install_it">Ezhomm a zo eus Barcode Scanner evit ar bonegoù QR.</string>
     <string name="KeyScanningActivity_install_barcode_Scanner">Staliañ Barcode Scanner \?</string>
     <string name="KeyScanningActivity_no_scanned_key_found_exclamation">N\'eus bet kavet alc\'hwez c\'hwilervet ebet !</string>
-    <string name="ImportExportFragment_silence_needs_the_storage_permission_in_order_to_read_from_external_storage">An aotre kadaviñ a zo goulennet gant Silence evit gallout lenn ar pezh a zo er pellgomzer.</string>
-    <string name="ImportExportFragment_silence_needs_the_storage_permission_in_order_to_read_from_external_storage_but_it_has_been_permanently_denied">An aotre Kadaviñ a zo goulennet gant Silence evit lenn ur c\'hadaviñ divaez, met nac\'het eo bet. Kit betek arventennoù an arload, dibabit \"Aotreoù\" ha gweredekait \"Kadaviñ\".</string>
-    <string name="ImportExportFragment_silence_needs_the_sms_permission_in_order_to_import_sms_messages_toast">An aotre SMS a zo goulennet gant Silence evit gallout enporzhiañ SMSoù</string>
-    <string name="ImportExportFragment_silence_needs_the_sms_permission_in_order_to_import_sms_messages">An aotre SMS a zo goulennet gant Silence evit enporzhiañ kemennadennoù SMS, met nac\'het eo bet. Kit betek arventennoù an arload, dibabit \"Aotreoù\" ha gweredekait \"SMS\".</string>
+    <string name="ImportExportFragment_silence_needs_the_storage_permission_in_order_to_read_from_external_storage">An aotre kadaviñ a zo goulennet gant Frozen Messenger evit gallout lenn ar pezh a zo er pellgomzer.</string>
+    <string name="ImportExportFragment_silence_needs_the_storage_permission_in_order_to_read_from_external_storage_but_it_has_been_permanently_denied">An aotre Kadaviñ a zo goulennet gant Frozen Messenger evit lenn ur c\'hadaviñ divaez, met nac\'het eo bet. Kit betek arventennoù an arload, dibabit \"Aotreoù\" ha gweredekait \"Kadaviñ\".</string>
+    <string name="ImportExportFragment_silence_needs_the_sms_permission_in_order_to_import_sms_messages_toast">An aotre SMS a zo goulennet gant Frozen Messenger evit gallout enporzhiañ SMSoù</string>
+    <string name="ImportExportFragment_silence_needs_the_sms_permission_in_order_to_import_sms_messages">An aotre SMS a zo goulennet gant Frozen Messenger evit enporzhiañ kemennadennoù SMS, met nac\'het eo bet. Kit betek arventennoù an arload, dibabit \"Aotreoù\" ha gweredekait \"SMS\".</string>
 </resources>

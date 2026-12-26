@@ -24,7 +24,7 @@
     <string name="ApplicationPreferencesActivity_sms_enabled">Recepção de SMS activada</string>
     <string name="ApplicationPreferencesActivity_tap_to_change_your_default_sms_app">Toque para alterar a aplicação padrão para SMS</string>
     <string name="ApplicationPreferencesActivity_sms_disabled">Recepção de SMS desactivada</string>
-    <string name="ApplicationPreferencesActivity_tap_to_make_silence_your_default_sms_app">Toque para tornar o Silence a sua aplicação padrão para SMS</string>
+    <string name="ApplicationPreferencesActivity_tap_to_make_silence_your_default_sms_app">Toque para tornar o Frozen Messenger a sua aplicação padrão para SMS</string>
     <string name="ApplicationPreferencesActivity_on">activada</string>
     <string name="ApplicationPreferencesActivity_On">Activada</string>
     <string name="ApplicationPreferencesActivity_off">desactivada</string>
@@ -66,11 +66,11 @@
     <string name="ConversationItem_group_action_left">%1$s saiu do grupo.</string>
     <string name="ConversationItem_click_for_details">Toque para mais detalhes</string>
     <string name="ConversationItem_unable_to_open_media">Não foi encontrada uma aplicação para abrir este ficheiro.</string>
-    <string name="ConversationItem_xmpp_address_update_silence">Endereço XMMP. Actualize o Silence para activar esta funcionalidade.</string>
+    <string name="ConversationItem_xmpp_address_update_silence">Endereço XMMP. Actualize o Frozen Messenger para activar esta funcionalidade.</string>
     <!--ConversationActivity-->
     <string name="ConversationActivity_initiate_secure_session_question">Iniciar sessão segura?</string>
     <string name="ConversationActivity_initiate_secure_session_with_s_question">Iniciar sessão segura com %s?</string>
-    <string name="ConversationActivity_detected_silence_initiate_session_question">Recebeu uma mensagem de um outro utilizador do Silence. Deseja iniciar uma sessão cifrada\?</string>
+    <string name="ConversationActivity_detected_silence_initiate_session_question">Recebeu uma mensagem de um outro utilizador do Frozen Messenger. Deseja iniciar uma sessão cifrada\?</string>
     <string name="ConversationActivity_abort_secure_session_confirmation">Terminar sessão segura?</string>
     <string name="ConversationActivity_are_you_sure_that_you_want_to_abort_this_secure_session_question">Tem a certeza que deseja terminar esta sessão segura?</string>
     <string name="ConversationActivity_delete_thread_question">Apagar conversa?</string>
@@ -197,7 +197,7 @@
     <!--ExportFragment-->
     <string name="ExportFragment_export">Exportar</string>
     <string name="ExportFragment_export_plaintext_to_storage">Exportar em texto simples?</string>
-    <string name="ExportFragment_warning_this_will_export_the_contents_of_your_messages_to_storage_in_plaintext">Atenção, esta acção irá exportar as mensagens do Silence em texto simples para o seu armazenamento.</string>
+    <string name="ExportFragment_warning_this_will_export_the_contents_of_your_messages_to_storage_in_plaintext">Atenção, esta acção irá exportar as mensagens do Frozen Messenger em texto simples para o seu armazenamento.</string>
     <string name="ExportFragment_cancel">Cancelar</string>
     <string name="ExportFragment_exporting">Exportar</string>
     <string name="ExportFragment_exporting_plaintext_to_storage">A exportar em texto simples para o armazenamento…</string>
@@ -221,11 +221,11 @@
     <string name="ImportExportActivity_export">Exportar</string>
     <!--ImportFragment-->
     <string name="ImportFragment_import_system_sms_database">Importar base de dados de SMS do sistema\?</string>
-    <string name="ImportFragment_this_will_import_messages_from_the_system">"Isto irá importar as mensagens da base de dados  de SMS padrão para o Silence. Se já importou as mensagens da base de dados de SMS padrão anteriormente, uma nova importação originará a duplicação de mensagens."</string>
+    <string name="ImportFragment_this_will_import_messages_from_the_system">"Isto irá importar as mensagens da base de dados  de SMS padrão para o Frozen Messenger. Se já importou as mensagens da base de dados de SMS padrão anteriormente, uma nova importação originará a duplicação de mensagens."</string>
     <string name="ImportFragment_import">Importar</string>
     <string name="ImportFragment_cancel">Cancelar</string>
     <string name="ImportFragment_restore_encrypted_backup">Restaurar cópia de segurança cifrada\?</string>
-    <string name="ImportFragment_restoring_an_encrypted_backup_will_completely_replace_your_existing_keys">O restauro a partir de uma cópia de segurança cifrada irá substituir totalmente as suas chaves, definições e mensagens. Irá perder todas as informações que se encontrem na sua instalação actual do Silence, mas não na cópia de segurança. Após a importação o Silence será reiniciado.</string>
+    <string name="ImportFragment_restoring_an_encrypted_backup_will_completely_replace_your_existing_keys">O restauro a partir de uma cópia de segurança cifrada irá substituir totalmente as suas chaves, definições e mensagens. Irá perder todas as informações que se encontrem na sua instalação actual do Frozen Messenger, mas não na cópia de segurança. Após a importação o Frozen Messenger será reiniciado.</string>
     <string name="ImportFragment_import_plaintext_backup">Importar cópia de segurança em texto simples\?</string>
     <string name="ImportFragment_this_will_import_messages_from_a_plaintext_backup">Isto irá importar as mensagens de uma cópia de segurança em texto simples. Se você já importou esta cópia de segurança anteriormente, uma nova importação originará a duplicação de mensagens.</string>
     <string name="ImportFragment_importing">A importar</string>
@@ -238,7 +238,7 @@
     <!--KeyScanningActivity-->
     <string name="KeyScanningActivity_no_scanned_key_found_exclamation">Não foi encontrada qualquer chave!</string>
     <string name="KeyScanningActivity_install_barcode_Scanner">Instalar Scanner de Código de Barras\?</string>
-    <string name="KeyScanningActivity_this_application_requires_barcode_scanner_would_you_like_to_install_it">O Silence necessita de um Scanner de Código de Barras para códigos QR.</string>
+    <string name="KeyScanningActivity_this_application_requires_barcode_scanner_would_you_like_to_install_it">O Frozen Messenger necessita de um Scanner de Código de Barras para códigos QR.</string>
     <!--MessageDetailsRecipient-->
     <string name="MessageDetailsRecipient_failed_to_send">Falha ao enviar</string>
     <string name="MessageDetailsRecipient_new_identity">Nova identidade</string>
@@ -249,8 +249,8 @@
     <!--NotificationMmsMessageRecord-->
     <string name="NotificationMmsMessageRecord_multimedia_message">Mensagem multimédia</string>
     <!--MessageRecord-->
-    <string name="MessageRecord_message_encrypted_with_a_legacy_protocol_version_that_is_no_longer_supported">Recebeu uma mensagem cifrada utilizando uma versão antiga do Silence que já não é suportada. Por favor peça ao remetente para actualizar a instalação do Silence para a versão mais recente e reenviar-lhe a mensagem.</string>
-    <string name="MessageRecord_the_exchange_message_you_got_came_from_a_version_of_silence_that_is_too_outdated">A mensagem de troca de chaves recebida teve como origem uma versão do Silence demasiado antiga para poder comunicar com a sua versão. Tem que a enviar manualmente para iniciar uma sessão segura. Toque para enviar uma mensagem de troca de chaves.</string>
+    <string name="MessageRecord_message_encrypted_with_a_legacy_protocol_version_that_is_no_longer_supported">Recebeu uma mensagem cifrada utilizando uma versão antiga do Frozen Messenger que já não é suportada. Por favor peça ao remetente para actualizar a instalação do Frozen Messenger para a versão mais recente e reenviar-lhe a mensagem.</string>
+    <string name="MessageRecord_the_exchange_message_you_got_came_from_a_version_of_silence_that_is_too_outdated">A mensagem de troca de chaves recebida teve como origem uma versão do Frozen Messenger demasiado antiga para poder comunicar com a sua versão. Tem que a enviar manualmente para iniciar uma sessão segura. Toque para enviar uma mensagem de troca de chaves.</string>
     <string name="MessageRecord_left_group">Você abandonou o grupo.</string>
     <string name="MessageRecord_updated_group">Grupo actualizado.</string>
     <string name="MessageRecord_key_exchange_message">Mensagem de troca de chaves</string>
@@ -260,10 +260,10 @@
     <string name="PassphraseChangeActivity_enter_new_passphrase_exclamation">Não introduziu a palavra-passe!</string>
     <!--PassphrasePromptActivity-->
     <string name="PassphrasePromptActivity_enter_passphrase">Introduza a palavra-passe</string>
-    <string name="PassphrasePromptActivity_watermark_content_description">Ícone do Silence</string>
+    <string name="PassphrasePromptActivity_watermark_content_description">Ícone do Frozen Messenger</string>
     <string name="PassphrasePromptActivity_invalid_passphrase_exclamation">Palavra-passe inválida!</string>
     <!--ReceiveKeyActivity-->
-    <string name="ReceiveKeyActivity_the_signature_on_this_key_exchange_is_different">A assinatura desta troca de chaves difere da previamente recebida deste contacto. Isto pode significar ou que alguém está a tentar interceptar as suas comunicações ou simplesmente que este contacto terá reinstalado o Silence e tem agora uma nova chave de identidade.</string>
+    <string name="ReceiveKeyActivity_the_signature_on_this_key_exchange_is_different">A assinatura desta troca de chaves difere da previamente recebida deste contacto. Isto pode significar ou que alguém está a tentar interceptar as suas comunicações ou simplesmente que este contacto terá reinstalado o Frozen Messenger e tem agora uma nova chave de identidade.</string>
     <string name="ReceiveKeyActivity_the_signature_on_this_key_exchange_is_trusted_but">A assinatura desta troca de chaves é fiável, mas você tem a opção \"completar automaticamente a troca de chaves\" desactivada.</string>
     <string name="ReceiveKeyActivity_processing">A processar</string>
     <string name="ReceiveKeyActivity_processing_key_exchange">A processar troca de chaves…</string>
@@ -342,7 +342,7 @@
     <!--KeyCachingService-->
     <string name="KeyCachingService_silence_passphrase_cached">Toque para abrir.</string>
     <string name="KeyCachingService_silence_passphrase_cached_with_lock">Toque para abrir ou toque no cadeado para fechar.</string>
-    <string name="KeyCachingService_passphrase_cached">O Silence está desbloqueado</string>
+    <string name="KeyCachingService_passphrase_cached">O Frozen Messenger está desbloqueado</string>
     <string name="KeyCachingService_lock">Bloquear com palavra-passe</string>
     <!--MessageNotifier-->
     <string name="MessageNotifier_d_new_messages_in_d_conversations">%1$d novas mensagens em %2$d conversas</string>
@@ -359,10 +359,10 @@
     <string name="MessageNotifier_message_received">Mensagem recebida por %s.</string>
     <string name="MessageNotifier_reply">Responder</string>
     <!--QuickResponseService-->
-    <string name="QuickResponseService_quick_response_unavailable_when_Silence_is_locked">Resposta rápida indisponível enquanto o Silence estiver bloqueado!</string>
+    <string name="QuickResponseService_quick_response_unavailable_when_Silence_is_locked">Resposta rápida indisponível enquanto o Frozen Messenger estiver bloqueado!</string>
     <string name="QuickResponseService_problem_sending_message">Erro ao enviar a mensagem!</string>
     <!--SingleRecipientNotificationBuilder-->
-    <string name="SingleRecipientNotificationBuilder_silence">Silence</string>
+    <string name="SingleRecipientNotificationBuilder_silence">Frozen Messenger</string>
     <string name="SingleRecipientNotificationBuilder_new_message">Nova mensagem</string>
     <!--SubscriptionInfoCompat-->
     <string name="SubscriptionInfoCompat_slot">Ranhura %1$s</string>
@@ -430,7 +430,7 @@
     <string name="log_submit_activity__submitting">A submeter</string>
     <string name="log_submit_activity__posting_logs">A publicar registos no gist…</string>
     <!--database_migration_activity-->
-    <string name="database_migration_activity__would_you_like_to_import_your_existing_text_messages">Gostaria de importar as mensagens de texto existentes no dispositivo para a base de dados cifrada do Silence\?</string>
+    <string name="database_migration_activity__would_you_like_to_import_your_existing_text_messages">Gostaria de importar as mensagens de texto existentes no dispositivo para a base de dados cifrada do Frozen Messenger\?</string>
     <string name="database_migration_activity__the_default_system_database_will_not_be_modified">A base de dados padrão do sistema não será modificada.</string>
     <string name="database_migration_activity__skip">Ignorar</string>
     <string name="database_migration_activity__import">Importar</string>
@@ -458,7 +458,7 @@
     <!--prompt_passphrase_activity-->
     <string name="prompt_passphrase_activity__unlock">Desbloquear</string>
     <!--prompt_mms_activity-->
-    <string name="prompt_mms_activity__silence_requires_mms_settings_to_deliver_media_and_group_messages">O Silence precisa das definições de MMS para enviar ficheiros multimédia e mensagens de grupo através da sua operadora. O seu dispositivo não disponibiliza estas informações, que é o caso frequentemente em dispositivos bloqueados ou com configurações restritas.</string>
+    <string name="prompt_mms_activity__silence_requires_mms_settings_to_deliver_media_and_group_messages">O Frozen Messenger precisa das definições de MMS para enviar ficheiros multimédia e mensagens de grupo através da sua operadora. O seu dispositivo não disponibiliza estas informações, que é o caso frequentemente em dispositivos bloqueados ou com configurações restritas.</string>
     <string name="prompt_mms_activity__to_send_media_and_group_messages_tap_ok">Para enviar multimédia e mensagens de grupo, clique \'OK\' e preencha as definições solicitadas. Pode encontrar as definições de MMS da sua operadora se pesquisar pelo \'APN da sua operadora\'. Só necessitará de efectuar esta operação uma vez.</string>
     <!--recipient_preferences_activity-->
     <string name="recipient_preference_activity__blocked">Bloqueado</string>
@@ -528,8 +528,8 @@
     <string name="preferences__sms_mms">SMS e MMS</string>
     <string name="preferences__pref_all_sms_title">Receber todas as SMS</string>
     <string name="preferences__pref_all_mms_title">Receber todas as MMS</string>
-    <string name="preferences__use_silence_for_viewing_and_storing_all_incoming_text_messages">Utilizar o Silence para visualizar e armazenar todas as mensagens de texto a receber</string>
-    <string name="preferences__use_silence_for_viewing_and_storing_all_incoming_multimedia_messages">Utilizar o Silence para visualizar e armazenar todas as mensagens multimédia a receber</string>
+    <string name="preferences__use_silence_for_viewing_and_storing_all_incoming_text_messages">Utilizar o Frozen Messenger para visualizar e armazenar todas as mensagens de texto a receber</string>
+    <string name="preferences__use_silence_for_viewing_and_storing_all_incoming_multimedia_messages">Utilizar o Frozen Messenger para visualizar e armazenar todas as mensagens multimédia a receber</string>
     <string name="preferences__keyboard_settings">Opções de teclado</string>
     <string name="preferences__disable_emoji_drawer">Desactivar a gaveta de emojis</string>
     <string name="preferences__enable_this_option_if_your_keyboard_supports_emojis">Active esta opção se o seu teclado já suportar emojis.</string>
@@ -613,11 +613,11 @@
     <string name="preferences__default">Padrão</string>
     <string name="preferences__language">Idioma</string>
     <string name="preferences__make_default_sms_app">Utilizar como aplicação padrão para SMS</string>
-    <string name="preferences__make_silence_the_default_sms_mms_app">Tornar o Silence a aplicação padrão para SMS e MMS.</string>
+    <string name="preferences__make_silence_the_default_sms_mms_app">Tornar o Frozen Messenger a aplicação padrão para SMS e MMS.</string>
     <string name="preferences__submit_debug_log">Enviar registo de depuração</string>
     <string name="preferences__support_wifi_calling">Modo de compatibilidade \"Chamada Wi-Fi\"</string>
     <string name="preferences__enable_if_your_device_supports_sms_mms_delivery_over_wifi">Ative esta opção se o seu dispositivo utilizar a entrega de SMS/MMS por Wi-Fi (activar apenas quando a opção \"Chamada Wi-Fi\" estiver activada no dispositivo).</string>
-    <string name="preferences__about">Acerca do Silence</string>
+    <string name="preferences__about">Acerca do Frozen Messenger</string>
     <string name="preferences__about_version">Versão %s</string>
     <string name="preferences__privacy_policy">Política de privacidade</string>
     <string name="preferences__incognito_keyboard">Teclado incógnito</string>
@@ -634,7 +634,7 @@
     <string name="preferences__automatically_retrieve_mms_when_roaming">Obter automaticamente as MMS quando em roaming</string>
     <string name="preferences_chats__message_trimming">Apagar mensagens antigas</string>
     <string name="preferences_advanced__use_system_emoji">Utilizar emojis do sistema</string>
-    <string name="preferences_advanced__disable_silences_built_in_emoji_support">Desactivar o suporte nativo a emojis do Silence</string>
+    <string name="preferences_advanced__disable_silences_built_in_emoji_support">Desactivar o suporte nativo a emojis do Frozen Messenger</string>
     <!--****************************************-->
     <!--menus-->
     <!--****************************************-->
@@ -718,10 +718,10 @@
     <string name="text_secure_normal__menu_archived_conversations">Conversas arquivadas</string>
     <!--reminder_header-->
     <string name="reminder_header_sms_default_title">Utilizar como a aplicação de SMS padrão\?</string>
-    <string name="reminder_header_sms_default_text_mandatory">O Silence tem de estar definido como aplicação a de SMS/MMS padrão para receber mensagens.</string>
+    <string name="reminder_header_sms_default_text_mandatory">O Frozen Messenger tem de estar definido como aplicação a de SMS/MMS padrão para receber mensagens.</string>
     <string name="reminder_header_sms_default_button">Definir</string>
     <string name="reminder_header_sms_import_title">Importar SMS do sistema?</string>
-    <string name="reminder_header_sms_import_text">Toque para copiar as SMS do seu dispositivo para a base de dados cifrada do Silence.</string>
+    <string name="reminder_header_sms_import_text">Toque para copiar as SMS do seu dispositivo para a base de dados cifrada do Frozen Messenger.</string>
     <string name="reminder_header_sms_import_button">Importar</string>
     <string name="reminder_header_rate_title">Avaliar esta aplicação</string>
     <string name="reminder_header_rate_text">Se você gosta desta aplicação, conceda-nos um pouco do seu tempo para a avaliar.</string>
@@ -761,7 +761,7 @@
     <string name="RingtonePreference_ringtone_silent">Nenhum</string>
     <string name="RingtonePreference_ringtone_default">Toque padrão</string>
     <string name="MediaPreviewActivity_unable_to_write_to_external_storage_without_permission">Impossível guardar para o cartão SD sem permissões</string>
-    <string name="MediaPreviewActivity_silence_needs_the_storage_permission_in_order_to_write_to_external_storage_but_it_has_been_permanently_denied">O Silence precisa da permissão de Armazenamento para conseguir guardar para o cartão SD, que foi negada de forma permanente. Por favor, navegue até às definições da aplicação, seleccione \"Permissões\" e active a permissão de \"Armazenamento\".</string>
+    <string name="MediaPreviewActivity_silence_needs_the_storage_permission_in_order_to_write_to_external_storage_but_it_has_been_permanently_denied">O Frozen Messenger precisa da permissão de Armazenamento para conseguir guardar para o cartão SD, que foi negada de forma permanente. Por favor, navegue até às definições da aplicação, seleccione \"Permissões\" e active a permissão de \"Armazenamento\".</string>
     <string name="share_identity_fingerprint">Partilhar a minha identidade</string>
     <string name="preferences_advanced__always_ask_for_the_sim_card_to_use_when_sending_messages">Perguntar sempre pelo cartão SIM a utilizar ao enviar mensagens</string>
     <string name="preferences_advanced__always_ask_for_sim_card">Perguntar sempre pelo cartão SIM</string>
@@ -771,31 +771,31 @@
     <string name="message_details_header__type">Tipo</string>
     <string name="conversation_activity__via_sim_name">Via %1$s</string>
     <string name="contact_selection_list_fragment__show_contacts">Mostrar contactos</string>
-    <string name="contact_selection_list_fragment__silence_needs_access_to_your_contacts_in_order_to_display_them">O Silence precisa da permissão de Contactos para mostrar os seus contactos.</string>
-    <string name="ContactSelectionListFragment_silence_requires_the_contacts_permission_in_order_to_display_your_contacts">O Silence precisa da permissão de Contactos para mostrar os seus contactos, que foi negada de forma permanente. Por favor, navegue até às definições da aplicação, seleccione \"Permissões\" e active a permissão de \"Contactos\".</string>
+    <string name="contact_selection_list_fragment__silence_needs_access_to_your_contacts_in_order_to_display_them">O Frozen Messenger precisa da permissão de Contactos para mostrar os seus contactos.</string>
+    <string name="ContactSelectionListFragment_silence_requires_the_contacts_permission_in_order_to_display_your_contacts">O Frozen Messenger precisa da permissão de Contactos para mostrar os seus contactos, que foi negada de forma permanente. Por favor, navegue até às definições da aplicação, seleccione \"Permissões\" e active a permissão de \"Contactos\".</string>
     <string name="NotificationChannel_other">Outro</string>
     <string name="NotificationChannel_locked_status">Estado do bloqueio</string>
     <string name="NotificationChannel_failures">Falhas</string>
     <string name="NotificationChannel_messages">Mensagens</string>
-    <string name="ImportExportFragment_silence_needs_the_storage_permission_in_order_to_write_to_external_storage">O Silence precisa da permissão de Armazenamento para conseguir escrever para o cartão SD.</string>
-    <string name="ImportExportFragment_silence_needs_the_storage_permission_in_order_to_write_to_external_storage_but_it_has_been_permanently_denied">O Silence precisa da permissão de Armazenamento para conseguir escrever para o cartão SD, que foi negada de forma permanente. Por favor, navegue até às definições da aplicação, seleccione \"Permissões\" e active a permissão de \"Armazenamento\".</string>
-    <string name="ImportExportFragment_silence_needs_the_storage_permission_in_order_to_read_from_external_storage">O Silence precisa da permissão de Armazenamento para conseguir ler do cartão SD.</string>
-    <string name="ImportExportFragment_silence_needs_the_storage_permission_in_order_to_read_from_external_storage_but_it_has_been_permanently_denied">O Silence precisa da permissão de Armazenamento para conseguir ler do cartão SD, que foi negada de forma permanente. Por favor, navegue até às definições da aplicação, seleccione \"Permissões\" e active a permissão de \"Armazenamento\".</string>
-    <string name="ImportExportFragment_silence_needs_the_sms_permission_in_order_to_import_sms_messages_toast">O Silence precisa da permissão de SMS para importar mensagens SMS</string>
-    <string name="ImportExportFragment_silence_needs_the_sms_permission_in_order_to_import_sms_messages">O Silence precisa da permissão de SMS para importar mensagens SMS, que foi negada de forma permanente. Por favor, navegue até às definições do aplicativo, seleccione \"Permissões\" e active a permissão de \"SMS\".</string>
-    <string name="WelcomeActivity_silence_requires_the_phone_and_sms_permissions_in_order_to_work_but_it_has_been_permanently_denied">O Silence precisa das permissões de Telefone e SMS para funcionar, mas elas foram permanentemente negadas. Por favor, navegue até às definições da aplicação, seleccione \"Permissões\", e active as permissões \"Telefone\" e \"SMS\".</string>
-    <string name="WelcomeActivity_silence_needs_the_phone_permission_in_order_to_manage_encryption_keys_and_bind_them_to_your_sim_cards_and_sms_permission_in_order_to_receive_sms_messages">O Silence necessita da permissão de Telefone para gerir as chaves de encriptação e ligá-las aos seus cartões SIM, e da permissão de SMS para receber mensagens SMS.</string>
-    <string name="WelcomeActivity_you_need_to_grant_some_permissions_to_silence_in_order_to_continue_to_use_it">Precisa de conceder algumas permissões ao Silence para continuar a usá-lo. Toque em para prosseguir.</string>
-    <string name="WelcomeActivity_you_need_to_grant_some_permissions_to_silence">Precisa de conceder algumas permissões ao Silence.</string>
+    <string name="ImportExportFragment_silence_needs_the_storage_permission_in_order_to_write_to_external_storage">O Frozen Messenger precisa da permissão de Armazenamento para conseguir escrever para o cartão SD.</string>
+    <string name="ImportExportFragment_silence_needs_the_storage_permission_in_order_to_write_to_external_storage_but_it_has_been_permanently_denied">O Frozen Messenger precisa da permissão de Armazenamento para conseguir escrever para o cartão SD, que foi negada de forma permanente. Por favor, navegue até às definições da aplicação, seleccione \"Permissões\" e active a permissão de \"Armazenamento\".</string>
+    <string name="ImportExportFragment_silence_needs_the_storage_permission_in_order_to_read_from_external_storage">O Frozen Messenger precisa da permissão de Armazenamento para conseguir ler do cartão SD.</string>
+    <string name="ImportExportFragment_silence_needs_the_storage_permission_in_order_to_read_from_external_storage_but_it_has_been_permanently_denied">O Frozen Messenger precisa da permissão de Armazenamento para conseguir ler do cartão SD, que foi negada de forma permanente. Por favor, navegue até às definições da aplicação, seleccione \"Permissões\" e active a permissão de \"Armazenamento\".</string>
+    <string name="ImportExportFragment_silence_needs_the_sms_permission_in_order_to_import_sms_messages_toast">O Frozen Messenger precisa da permissão de SMS para importar mensagens SMS</string>
+    <string name="ImportExportFragment_silence_needs_the_sms_permission_in_order_to_import_sms_messages">O Frozen Messenger precisa da permissão de SMS para importar mensagens SMS, que foi negada de forma permanente. Por favor, navegue até às definições do aplicativo, seleccione \"Permissões\" e active a permissão de \"SMS\".</string>
+    <string name="WelcomeActivity_silence_requires_the_phone_and_sms_permissions_in_order_to_work_but_it_has_been_permanently_denied">O Frozen Messenger precisa das permissões de Telefone e SMS para funcionar, mas elas foram permanentemente negadas. Por favor, navegue até às definições da aplicação, seleccione \"Permissões\", e active as permissões \"Telefone\" e \"SMS\".</string>
+    <string name="WelcomeActivity_silence_needs_the_phone_permission_in_order_to_manage_encryption_keys_and_bind_them_to_your_sim_cards_and_sms_permission_in_order_to_receive_sms_messages">O Frozen Messenger necessita da permissão de Telefone para gerir as chaves de encriptação e ligá-las aos seus cartões SIM, e da permissão de SMS para receber mensagens SMS.</string>
+    <string name="WelcomeActivity_you_need_to_grant_some_permissions_to_silence_in_order_to_continue_to_use_it">Precisa de conceder algumas permissões ao Frozen Messenger para continuar a usá-lo. Toque em para prosseguir.</string>
+    <string name="WelcomeActivity_you_need_to_grant_some_permissions_to_silence">Precisa de conceder algumas permissões ao Frozen Messenger.</string>
     <string name="WelcomeActivity_action_required">Acção necessária!</string>
     <string name="WelcomeActivity_continue">Prosseguir</string>
-    <string name="WelcomeActivity_silence_needs_access_to_your_contacts_phone_status_and_sms">O Silence necessita de ter acesso aos seus contactos, estado do telefone e mensagens SMS para se ligar a amigos, gerir as suas chaves de encriptação e conversas.</string>
-    <string name="WelcomeActivity_encrypt_your_messages">Cifre as suas mensagens com utilizadores do Silence e continue a utilizar mensagens de SMS/MMS regulares com as outras pessoas.</string>
+    <string name="WelcomeActivity_silence_needs_access_to_your_contacts_phone_status_and_sms">O Frozen Messenger necessita de ter acesso aos seus contactos, estado do telefone e mensagens SMS para se ligar a amigos, gerir as suas chaves de encriptação e conversas.</string>
+    <string name="WelcomeActivity_encrypt_your_messages">Cifre as suas mensagens com utilizadores do Frozen Messenger e continue a utilizar mensagens de SMS/MMS regulares com as outras pessoas.</string>
     <string name="WelcomeActivity_improve_your_privacy_talk_to_everyone">Melhore a sua privacidade, fale com qualquer pessoa</string>
-    <string name="ConversationActivity_silence_needs_sms_permission_in_order_to_send_an_sms">O Silence precisa da permissão de SMS para enviar uma SMS, que foi permanentemente negada. Por favor, navegue até às definições do aplicativo, seleccione \"Permissões\" e active a permissão \"SMS\".</string>
+    <string name="ConversationActivity_silence_needs_sms_permission_in_order_to_send_an_sms">O Frozen Messenger precisa da permissão de SMS para enviar uma SMS, que foi permanentemente negada. Por favor, navegue até às definições do aplicativo, seleccione \"Permissões\" e active a permissão \"SMS\".</string>
     <string name="ConversationItem_via_s">via %s</string>
-    <string name="AttachmentManager_silence_requires_contacts_permission_in_order_to_attach_contact_information">O Silence requer a permissão de Contactos a fim de anexar informações dos seus contactos, que foi permanentemente negada. Por favor navegue até ao menu de definições da aplicação, seleccione \"Permissões\" e active a permissão de \"Contactos\".</string>
-    <string name="AttachmentManager_silence_requires_the_external_storage_permission_in_order_to_attach_photos_videos_or_audio">O Silence requer a permissão de Armazenamento Externo para poder anexar fotos, vídeos ou áudio, que foi permanentemente negada. Por favor navegue até ao menu de definições da aplicação, seleccione \"Permissões\" e active a permissão de \"Armazenamento\".</string>
+    <string name="AttachmentManager_silence_requires_contacts_permission_in_order_to_attach_contact_information">O Frozen Messenger requer a permissão de Contactos a fim de anexar informações dos seus contactos, que foi permanentemente negada. Por favor navegue até ao menu de definições da aplicação, seleccione \"Permissões\" e active a permissão de \"Contactos\".</string>
+    <string name="AttachmentManager_silence_requires_the_external_storage_permission_in_order_to_attach_photos_videos_or_audio">O Frozen Messenger requer a permissão de Armazenamento Externo para poder anexar fotos, vídeos ou áudio, que foi permanentemente negada. Por favor navegue até ao menu de definições da aplicação, seleccione \"Permissões\" e active a permissão de \"Armazenamento\".</string>
     <string name="media_overview_activity__no_media">Sem mídia</string>
     <string name="AndroidManifest__all_media_named">Toda a mídia com %1$s</string>
     <string name="media_preview_activity__media_content_description">Visualização da mídia</string>
@@ -803,7 +803,7 @@
     <string name="conversation__menu_view_all_media">Toda a mídia</string>
     <string name="AndroidManifest__all_media">Toda a mídia</string>
     <string name="ConfirmIdentityDialog_accept">Aceitar</string>
-    <string name="ConfirmIdentityDialog_the_signature_on_this_key_exchange_is_different">A chave de indentificação para %1$s foi alterada. Isto significa que ou alguém está a intercetar esta comunicação ou que %2$s simplesmente reinstalou Silence e que agora possui uma nova chave de identificação.</string>
+    <string name="ConfirmIdentityDialog_the_signature_on_this_key_exchange_is_different">A chave de indentificação para %1$s foi alterada. Isto significa que ou alguém está a intercetar esta comunicação ou que %2$s simplesmente reinstalou Frozen Messenger e que agora possui uma nova chave de identificação.</string>
     <string name="NotificationMmsMessageRecord_error_downloading_mms_message">Erro ao descarregar MMS, toque para tentar novamente</string>
     <string name="NotificationMmsMessageRecord_downloading_mms_message">A descarregar MMS</string>
 </resources>

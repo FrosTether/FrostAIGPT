@@ -102,15 +102,20 @@ final class FrostHome {
     ScrollView scroll=new ScrollView(a); LinearLayout box=column();
     scroll.addView(box); online.addView(scroll,-1,-1);
     if(index==0){
-      box.addView(label("Phone is optional. Chat and your Frost.me identity work without access to your SMS. To send and receive carrier texts, choose Frosted as the default SMS app first, then allow Phone permissions."));
-      action(box,a.defaultPhone()?"Grant Phone permissions":"Choose Frosted as default SMS app",v->a.optInPhone());
+      box.addView(label("Phone is optional. Chat and your Frost.me identity work without access to your SMS. To send and receive carrier texts, choose Frozen Messenger as the default SMS app first, then allow Phone permissions."));
+      action(box,a.defaultPhone()?"Grant Phone permissions":"Choose Frozen Messenger as default SMS app",v->a.optInPhone());
       action(box,"Continue to Chat without SMS",v->select(2));
+      if(Build.VERSION.SDK_INT>=33){
+        box.addView(label("If Android says the app was denied access to SMS: open the app settings below, tap the ⋮ menu, choose “Allow restricted settings”, then come back and try again. Android asks for this when an app wasn’t installed from a store."));
+        action(box,"Open app settings",v->a.openAppSettings());
+      }
       return;
     }
     if(!unlocked){
       box.addView(label("froZen Off the Record\n\nCreate your password-protected WAV or open your existing encrypted WAV. Legacy 25-word keys still work."));
       action(box,"Create Qoin.me / Frost.me WAV",v->keyFlow.startNamedSave());
       action(box,"Open private WAV (device or Drive)",v->pick());
+      action(box,"Restore identity from another phone’s WAV",v->keyFlow.startRestore());
       action(box,"Link a Frost.me key or save a backup",v->a.openFrostIdentity(sub));
       return;
     }
@@ -245,7 +250,7 @@ final class FrostHome {
           }catch(Exception ignored){}
           finally{Arrays.fill(pass,'\0');}
           final boolean ok=match;
-          a.runOnUiThread(()->{busy=false;if(closed)return;if(!ok){note("WAV, passphrase or active SIM identity did not match.");return;}localAlias=alias[0];unlocked=true;select(selected);});
+          a.runOnUiThread(()->{busy=false;if(closed)return;if(!ok){note("That password didn’t open this WAV, or it holds a different identity. To move an identity from another phone, use Restore identity.");return;}localAlias=alias[0];unlocked=true;select(selected);});
         }).start();
       }).show();
     return true;
@@ -353,7 +358,7 @@ final class FrostHome {
         pendingChatBackup=decoded;
         try{a.startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
             .addCategory(Intent.CATEGORY_OPENABLE).setType("audio/wav")
-            .putExtra(Intent.EXTRA_TITLE,"Frosted-Messenger-Chat-Backup.wav"),CHAT_SAVE);}
+            .putExtra(Intent.EXTRA_TITLE,"Frozen-Messenger-Chat-Backup.wav"),CHAT_SAVE);}
         catch(Exception e){wipe(pendingChatBackup);pendingChatBackup=null;note("No save location available.");}
       });
     }

@@ -23,7 +23,7 @@ gai izango da saiootan sartzeko.</string>
   <string name="ApplicationPreferencesActivity_sms_enabled">Sarrerako SMSak Gaituta</string>
   <string name="ApplicationPreferencesActivity_tap_to_change_your_default_sms_app">Ukitu zure SMS aplikazio lehenetsia aldatzeko</string>
   <string name="ApplicationPreferencesActivity_sms_disabled">Sarrerako SMSak Desgaituta</string>
-  <string name="ApplicationPreferencesActivity_tap_to_make_silence_your_default_sms_app">Ukitu Silence zure SMS aplikazio lehenetsia bihurtzeko</string>
+  <string name="ApplicationPreferencesActivity_tap_to_make_silence_your_default_sms_app">Ukitu Frozen Messenger zure SMS aplikazio lehenetsia bihurtzeko</string>
   <string name="ApplicationPreferencesActivity_on">piztuta</string>
   <string name="ApplicationPreferencesActivity_On">Aktibatuta</string>
   <string name="ApplicationPreferencesActivity_off">desaktibatuta</string>
@@ -58,7 +58,7 @@ gai izango da saiootan sartzeko.</string>
   <string name="ConversationItem_error_received_stale_key_exchange_message">Errorea, jaso da iraungita dagoen datu-trukerako gakoaren mezua.</string>
   <string name="ConversationItem_group_action_left">%1$s taldea utzi du</string>
   <string name="ConversationItem_click_for_details">Sakatu xehetasunetarako</string>
-  <string name="ConversationItem_xmpp_address_update_silence">XMPP helbidea. Eguneratu Silence ezaugarri hau gaitzeko.</string>
+  <string name="ConversationItem_xmpp_address_update_silence">XMPP helbidea. Eguneratu Frozen Messenger ezaugarri hau gaitzeko.</string>
   <!--ConversationActivity-->
   <string name="ConversationActivity_initiate_secure_session_question">Hasi saio segurua?</string>
   <string name="ConversationActivity_initiate_secure_session_with_s_question">%s-(r)ekin saio segurua abiatu?</string>
@@ -171,7 +171,7 @@ Babeskopia hau lehenago inportatu baduzu, mezu bikoiztuak sortu daitezke.
   <string name="PassphraseChangeActivity_incorrect_old_passphrase_exclamation">Pasahitz zahar ez zuzena!</string>
   <!--PassphrasePromptActivity-->
   <string name="PassphrasePromptActivity_enter_passphrase">Pasahitza sartu</string>
-  <string name="PassphrasePromptActivity_watermark_content_description">Silence ikonoa</string>
+  <string name="PassphrasePromptActivity_watermark_content_description">Frozen Messenger ikonoa</string>
   <string name="PassphrasePromptActivity_invalid_passphrase_exclamation">Pasahitz baliogabea!</string>
   <!--ReceiveKeyActivity-->
   <string name="ReceiveKeyActivity_the_signature_on_this_key_exchange_is_trusted_but">Gakoaren
@@ -242,7 +242,7 @@ Gakoaren elkar-trukeraro mezua jaso da protokoloaren bertsio baliogabe baterako.
   <string name="MessageNotifier_reply">Erantzun</string>
   <!--QuickResponseService-->
   <!--SingleRecipientNotificationBuilder-->
-  <string name="SingleRecipientNotificationBuilder_silence">Silence</string>
+  <string name="SingleRecipientNotificationBuilder_silence">Frozen Messenger</string>
   <string name="SingleRecipientNotificationBuilder_new_message">Mezu berria</string>
   <!--SubscriptionInfoCompat-->
   <!--change_passphrase_activity-->

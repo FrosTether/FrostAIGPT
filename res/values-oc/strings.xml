@@ -58,7 +58,7 @@
     <string name="ApplicationPreferencesActivity_incoming_summary">Recepcion dels messatges %s</string>
     <string name="ApplicationPreferencesActivity_Off">Desactivada</string>
     <string name="ApplicationPreferencesActivity_off">desactivada</string>
-    <string name="ApplicationPreferencesActivity_tap_to_make_silence_your_default_sms_app">Tocatz per definir Silence coma vòstra aplicacion SMS per defaut</string>
+    <string name="ApplicationPreferencesActivity_tap_to_make_silence_your_default_sms_app">Tocatz per definir Frozen Messenger coma vòstra aplicacion SMS per defaut</string>
     <string name="ApplicationPreferencesActivity_sms_disabled">SMS dintrants desactivats</string>
     <string name="ApplicationPreferencesActivity_tap_to_change_your_default_sms_app">Tocatz per cambiar l’aplicacion de SMS per defaut</string>
     <string name="ApplicationPreferencesActivity_sms_enabled">SMS dintrants activats</string>
@@ -78,7 +78,7 @@
     <string name="preferences_app_protection__blocked_contacts">Contactes blocats</string>
     <string name="preferences__privacy_policy">Politica de vida privada</string>
     <string name="preferences__about_version">Version %s</string>
-    <string name="preferences__about">A prepaus de Silence</string>
+    <string name="preferences__about">A prepaus de Frozen Messenger</string>
     <string name="VerifyIdentityActivity_verified_exclamation">Verificat !</string>
     <string name="VerifyIdentityActivity_not_verified_exclamation">PAS verificat !</string>
     <string name="VerifyIdentityActivity_display_your_qr_code">Far veire vòstre còdi QR</string>
@@ -96,7 +96,7 @@
     <string name="ConfirmIdentityDialog_you_may_wish_to_verify_this_contact">Deuriatz verificar aqueste contacte.</string>
     <string name="ReceiveKeyActivity_processing_key_exchange">Tractament de l’escambi de claus…</string>
     <string name="ReceiveKeyActivity_processing">Tractament</string>
-    <string name="PassphrasePromptActivity_watermark_content_description">Icòna Silence</string>
+    <string name="PassphrasePromptActivity_watermark_content_description">Icòna Frozen Messenger</string>
     <string name="MessageRecord_key_exchange_message">Messatge d’escambi de claus</string>
     <string name="MessageRecord_updated_group">Grop actualizat.</string>
     <string name="MessageRecord_left_group">Avètz quitat lo grop.</string>
@@ -106,7 +106,7 @@
     <string name="MmsDownloader_error_storing_mms">Error en salvagardant los MMS !</string>
     <string name="MessageDetailsRecipient_new_identity">Nòva identitat</string>
     <string name="MessageDetailsRecipient_failed_to_send">Fracàs mandadís</string>
-    <string name="KeyScanningActivity_this_application_requires_barcode_scanner_would_you_like_to_install_it">Silence fa mestièr Barcode Scanner pels còdis QR.</string>
+    <string name="KeyScanningActivity_this_application_requires_barcode_scanner_would_you_like_to_install_it">Frozen Messenger fa mestièr Barcode Scanner pels còdis QR.</string>
     <string name="KeyScanningActivity_install_barcode_Scanner">Installar Barcad Scannar \?</string>
     <string name="KeyScanningActivity_no_scanned_key_found_exclamation">Cap de clau numerizada pas trobada !</string>
     <string name="ImportFragment_restoring_encrypted_backup">Restauracion de la salvagarda chifrada…</string>
