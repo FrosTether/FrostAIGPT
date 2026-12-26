@@ -1,3 +1,4 @@
+import { direct } from './direct.js';
 import { roomsPanel } from './rooms.js';
 import { socialsPanel } from './socials.js';
 import converse from './converse/converse.min.js';
@@ -18,7 +19,25 @@ window.frostedRooms = rooms;
 window.frostedSocials = { open: socials.openMine };
 const gateway = new URLSearchParams(location.search).get('gateway');
 const client = window.converse || converse;
-client.plugins.add('frosted-backup', {initialize() { api = this._converse.api; }});
+client.plugins.add('frosted-backup', {initialize() { api = this._converse.api;
+  if (!gateway) window.frozenDirect = direct(api, bridge, attrs => client.env.$msg(attrs));
+}});
+window.newConversation = async () => {
+  if (!api?.connection.connected()) {
+    show(plainCard('Sign in to chat', 'Use your XMPP address and password on the login screen. You can also restore a saved account.', el('button',{className:'fk-gold',textContent:'Restore from WAV',onclick:openSignIn})));
+    return;
+  }
+  const input = field('friend@provider.example', 'text', 'off');
+  const go = el('button', {className:'fk-gold',textContent:'Open conversation'});
+  const c = plainCard('New chat', 'Enter an XMPP address. Check the lock and verify devices before sharing private messages.',input,go);
+  go.onclick = async () => {
+    const peer = input.value.trim().toLowerCase();
+    if (!/^[a-z0-9._+=-]{1,128}@[a-z0-9.-]{1,190}$/.test(peer)) return c.status('Enter an address including the server.',true);
+    try { await api.chats.open(peer); close(); }
+    catch { c.status('Could not open this conversation.',true); }
+  };
+  show(c); input.focus();
+};
 client.plugins.add('frosted-rooms', {
   initialize() {
     const api = this._converse.api;
