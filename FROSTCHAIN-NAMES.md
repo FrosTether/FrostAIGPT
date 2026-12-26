@@ -11,7 +11,9 @@ One name, `name.frostchain`, that leads to a person's Wownero address, Qoin addr
 
 Both are real Opus files. Whatever makes one (this page, or the app on Android 10 and later) reads the key back out of it before offering it, and gives a WAV holding the same key if that fails. Every reader takes both.
 
-Each has its own password of 15 characters or more. There are no recovery words. The main file is an ordinary fOTR sound key with one more field, `frostchain: { v: 1, address, wownero }`, so the app restores it as before. The spend keys are fresh randomness, never worked out from the identity, so losing the main file to someone does not lose the money. They are also separate from the messaging keys, and the app never holds them.
+The page locks both with one passkey, so there is nothing to type (`site/passkey.js`). The passkey's WebAuthn PRF extension makes a different secret for each file, and that secret takes the password's place in the file format. Opening the wallet file never makes the spend file's secret. People can choose two passwords of 15 characters or more instead, and files made that way keep opening. The app can't use a passkey yet, so it only opens files that have a password.
+
+A file opens with one key. A spare passkey therefore gets its own copy of each file, with the same name, addresses and keys inside. Old copies still open the old way, so this adds a way in and doesn't cancel one. Losing every passkey loses the files. There are no recovery words. The main file is an ordinary fOTR sound key with one more field, `frostchain: { v: 1, address, wownero }`, so the app restores it as before. The spend keys are fresh randomness, never worked out from the identity, so losing the main file to someone does not lose the money. They are also separate from the messaging keys, and the app never holds them.
 
 The files are linked by the Qoin address. Its first half is the lock of the spend key and its second half is the hash of the messaging identity, so opening both shows whether they belong together, and the main file gives away nothing about the spend key.
 

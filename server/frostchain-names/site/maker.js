@@ -2,10 +2,11 @@ import { validName } from '../address.js';
 import { wavSamples } from '../../../assets/frosted/demodulate.js';
 import { toOpus } from '../../../assets/frosted/opus.js';
 import { longEnough, makePair, openFrost, openSpend, saveAgain, suggestPassword, withWallet } from '../soundkey.js';
+import { canUsePasskeys, newPasskey, unlock } from './passkey.js';
 import { contactProblem, newWallet, startHeight, wowneroJson } from '../wallet.js';
 
 const $ = (id) => document.getElementById(id);
-let me = null, password = '', files = null, saved = new Set(), busy = false;
+let me = null, password = '', passkeys = canUsePasskeys(), byPasskey = false, newest, files = null, saved = new Set(), busy = false;
 
 const REASONS = {
   taken: 'Someone already has that name. Choose another.', reserved: 'That name is kept back. Choose another.', released: 'That name is taken.',
@@ -45,8 +46,19 @@ $('name').addEventListener('input', () => {
 for (const radio of document.querySelectorAll('input[name=from]')) radio.addEventListener('change', () => {
   $('old').hidden = from() !== 'old';
   $('spendbox').hidden = from() === 'old';
-  $('go').textContent = from() === 'old' ? 'Open my file' : 'Make my files';
+  showLock();
 });
+function showLock() {
+  const old = from() === 'old';
+  $('passwords').hidden = passkeys;
+  $('lockHint').hidden = !passkeys;
+  $('lockHint').textContent = old ? 'Your fingerprint, face or screen lock opens it.' : 'No password. You’ll make a passkey, and your fingerprint, face or screen lock opens both files.';
+  $('go').textContent = !old ? 'Make my files' : passkeys ? 'Open with my passkey' : 'Open with password';
+  $('how').textContent = !passkeys ? 'Use a passkey instead' : old ? 'It has a password' : 'Use passwords instead';
+  $('how').hidden = !canUsePasskeys();
+}
+$('how').onclick = () => { passkeys = !passkeys; showLock(); };
+showLock();
 $('suggest').onclick = () => { $('password').value = suggestPassword(); $('spend').value = suggestPassword(); };
 
 /** Any sound file the browser can play, as one channel at 48 kHz. */
@@ -87,6 +99,8 @@ function showPerson(name) {
 
 function showWallet() {
   $('wallet').hidden = !me.wallet;
+  $('relock').hidden = !canUsePasskeys();
+  $('relock').textContent = byPasskey ? 'Add a spare passkey' : 'Swap its password for a passkey';
   if (!me.wallet) return;
   $('made').textContent = new Date(me.wallet.made).toLocaleDateString(undefined, { dateStyle: 'long' });
   $('note').value = me.wallet.note;
@@ -135,14 +149,21 @@ async function asOpus(wav, check) {
 const frostFile = (wav, address) => asOpus(wav, async (samples) => (await openFrost(samples, password)).address === address);
 
 async function make(name, existing) {
-  const spendPassword = $('spend').value;
+  let spendPassword = $('spend').value;
+  if (passkeys) {
+    say('status', 'Follow the passkey prompts. The second one checks that it works.');
+    ({ keys: [password, spendPassword], id: newest } = await newPasskey(name));
+    say('status', 'Making your files…');
+  } else if (!longEnough(password) || !longEnough(spendPassword)) throw new Error('Use at least 15 characters for each password.');
+  byPasskey = passkeys;
   const pair = await makePair({ name, password, spendPassword, existing });
   const spend = await asOpus(pair.spendWav, async (samples) => (await openSpend(samples, spendPassword, pair.person)).belongs);
   me = pair.person; saved = new Set();
   files = { spend, name }; hideKeys();
+  $('passkeyNotice').hidden = !byPasskey; $('saveWav').hidden = byPasskey;
   $('files').hidden = false; $('again').hidden = true; $('release').hidden = true;
   showPerson(name);
-  return 'Both files are ready. Check that you have written down both passwords, save the files, then take the name.';
+  return byPasskey ? 'Both files are ready. Save them, then take the name.' : 'Both files are ready. Check that you have written down both passwords, save the files, then take the name.';
 }
 
 $('form').addEventListener('submit', (event) => {
@@ -150,14 +171,18 @@ $('form').addEventListener('submit', (event) => {
   $('done').hidden = true;
   if (from() === 'old') return run('status', 'Opening your file…', async () => {
     if (me && !me.wownero && !$('spendbox').hidden) return make(await freeName(), me);
-    password = $('password').value;
-    me = await openFrost(await samplesOf($('file').files[0]), password);
+    const samples = await samplesOf($('file').files[0]);
+    const key = passkeys ? (await unlock(['wallet']))[0] : $('password').value;
+    try { me = await openFrost(samples, key); } catch (e) {
+      throw passkeys && /^Wrong password/.test(e.message) ? new Error('That passkey doesn’t open this file. Pick another passkey, or choose “It has a password”.') : e;
+    }
+    password = key; byPasskey = passkeys;
     files = null; $('files').hidden = true; $('ready').hidden = true; hideKeys();
     if (!me.wownero) {
       if (!$('name').value) $('name').value = me.name;
-      $('spendbox').hidden = false; $('go').textContent = 'Add the addresses and make the spend file';
+      $('spendbox').hidden = false; passkeys = canUsePasskeys(); showLock(); $('go').textContent = 'Add the addresses and make the spend file';
       return (me.address ? 'This file is from before Wownero addresses were added. Making a new pair gives you a Wownero address and a new Qoin address, so keep the old spend file too.' : 'This file has your identity but no receive addresses yet.')
-        + ' Choose a password for a new spend file, then press the button again. Your messaging identity stays the same.';
+        + (passkeys ? ' Press the button again to make a passkey and both files.' : ' Choose a password for a new spend file, then press the button again.') + ' Your messaging identity stays the same.';
     }
     const { ok, fotrId } = me.name ? await ask('/api/names/' + me.name) : {};
     const owned = ok && fotrId === me.fotrId;
@@ -170,7 +195,6 @@ $('form').addEventListener('submit', (event) => {
   password = $('password').value;
   run('status', 'Making your files. This takes a few seconds…', async () => {
     const name = await freeName();
-    if (!longEnough(password) || !longEnough($('spend').value)) throw new Error('Use at least 15 characters for each password.');
     return make(name);
   });
 });
@@ -218,13 +242,39 @@ function hideKeys() {
   wallet = null; $('spendKeys').hidden = $('keys').hidden = true;
   for (const id of ['walletAddress', 'walletSpend', 'walletView', 'walletHeight']) $(id).textContent = '';
 }
-$('check').onclick = () => run('checked', 'Opening…', async () => {
+// A file opens with one key, so a new passkey gets a new copy of each file: first the wallet file, then the spend
+// file. The name, the addresses and the money stay the same, and the old copies still open the old way.
+$('relock').onclick = () => run('walletStatus', 'Follow the passkey prompts…', async () => {
+  const before = password, spare = byPasskey, made = await newPasskey((me.name || 'my') + (spare ? '-spare' : ''));
+  [password] = made.keys;
+  try { save(await frostFile(await saveAgain(me, password), me.address), (me.name || 'my') + (spare ? '.spare' : '') + '.wallet'); } catch (e) { password = before; throw e; }
+  newest = made.id; byPasskey = true; $('relock').textContent = 'Add a spare passkey'; $('saveWav').hidden = true;
+  return (spare ? 'Saved a copy for your new passkey. Keep the old copy too; it still opens with the old passkey.'
+    : 'Saved with your passkey. The copy you had still opens with its password, so delete it once this one works.')
+    + ' Your name and addresses are the same. Now open your spend file below and save a copy of it for the new passkey.';
+});
+$('relockSpend').onclick = () => run('checked', 'Follow the passkey prompt…', async () => {
+  const [key] = await unlock(['spend'], newest);
+  if (key === wallet.key) throw new Error('This file already opens with that passkey. Pick the other one, or add a spare passkey to your wallet file first.');
+  const file = await asOpus(await wallet.reseal(key), async (samples) => (await openSpend(samples, key, me)).belongs);
+  save(file, (me.name || 'my') + (wallet.withPasskey ? '.spare' : '') + '.spend');
+  return wallet.withPasskey ? 'Saved a copy for the other passkey. Keep both copies.' : 'Saved with your passkey. The copy you had still opens with its password, so delete it once this one works.';
+});
+$('check').onclick = () => openSpendFile(false);
+$('checkPasskey').onclick = () => openSpendFile(true);
+$('checkPasskey').hidden = !canUsePasskeys();
+const openSpendFile = (withPasskey) => run('checked', 'Opening…', async () => {
   hideKeys();
   if (!me?.address) throw new Error('Open your wallet file first.');
-  const { belongs, wownero, made } = await openSpend(await samplesOf($('spendfile').files[0]), $('spendpass').value, me);
+  const samples = await samplesOf($('spendfile').files[0]);
+  const key = withPasskey ? (await unlock(['spend']))[0] : $('spendpass').value;
+  const { belongs, wownero, made, reseal } = await openSpend(samples, key, me).catch((e) => {
+    throw withPasskey && /^Wrong password/.test(e.message) ? new Error('That passkey doesn’t open this file. Pick another passkey, or type its password.') : e;
+  });
   if (!belongs) throw new Error('This spend file is for different addresses.');
   if (wownero) {
-    wallet = { ...wownero, made }; $('spendKeys').hidden = false;
+    wallet = { ...wownero, made, reseal, key, withPasskey }; $('relockSpend').hidden = !canUsePasskeys();
+    $('relockSpend').textContent = withPasskey ? 'Save a copy for my other passkey' : 'Swap its password for my passkey'; $('spendKeys').hidden = false;
     if (!me.wallet) { // a file from before the wallet part, which the spend file can complete
       me = await withWallet(me, newWallet(wownero.view, made)); showWallet();
       return 'They belong together. Your wallet file was missing its wallet part, so I added it. Save the wallet file again to keep it.';

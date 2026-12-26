@@ -2,7 +2,8 @@
 //   the wallet file  their messaging identity, two receive addresses, Qoin and Wownero, and wallet.js's part.
 //                    The main file, name.wallet.opus. Files from before the wallet part are "Frost files".
 //   the spend file   the keys that can spend from those addresses. The wallet file never contains them.
-// Each is sound plus a password, no 25 words. The wallet file is a fOTR sound key, which Frozen Messenger's
+// Each is sound plus a password, no 25 words. The page makes that password from a passkey (site/passkey.js)
+// unless the person asks to type one. The wallet file is a fOTR sound key, which Frozen Messenger's
 // Restore identity reads. The spend file is a tape (see sealTape). They are linked through the Qoin address,
 // which is made from both: its first half is the lock of the spend key, its second half the hash of the
 // messaging identity.
@@ -185,7 +186,7 @@ export async function makePair({ name, password, spendPassword, existing }) {
 
 /**
  * Opens a spend file and proves its keys make the addresses it names. `belongs` says whether they are the
- * Frost file's own. `wownero` has what a Wownero wallet needs to spend, or is null in older files.
+ * wallet file's own. `reseal` makes the same file with another lock. `wownero` has what a Wownero wallet needs to spend, or is null in older files.
  */
 export async function openSpend(samples, password, person) {
   const data = await openTape(samples, password);
@@ -195,5 +196,6 @@ export async function openSpend(samples, password, person) {
   seed.fill(0);
   const wownero = data.wowneroSpend ? wowneroKeys(unhex(data.wowneroSpend)) : null;
   if ((wownero?.address || '') !== (data.wownero || '')) throw new Error(DAMAGED);
-  return { belongs: data.address === person.address && (data.wownero || '') === person.wownero, wownero, made: data.made };
+  return { belongs: data.address === person.address && (data.wownero || '') === person.wownero, wownero, made: data.made,
+    reseal: (newPassword) => sealTape(data, newPassword) };
 }

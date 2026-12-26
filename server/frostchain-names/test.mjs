@@ -103,6 +103,8 @@ test('the wallet part can watch but not spend, and keeps contacts through saving
   assert.deepEqual([watch.address, watch.viewkey, 'spendkey' in watch], [wownero.address, wownero.view, false]);
   assert.equal(full.spendkey, wownero.spend);
 
+  const relocked = await (await openSpend(wavSamples(alice.spendWav), spendPassword, alice.person)).reseal('passkey1-made by a fingerprint');
+  assert.equal((await openSpend(wavSamples(relocked), 'passkey1-made by a fingerprint', alice.person)).belongs, true);
   // New keys for the same person keep what they wrote down.
   const again = await makePair({ name: 'alice', password, spendPassword, existing: changed });
   assert.equal(again.person.wallet.note, 'rent');

@@ -15,21 +15,24 @@
 <div id="old" hidden><label for="file">Wallet file</label><input type="file" id="file" accept="audio/*,.wav,.opus,.ogg,.mp3,.m4a">
 <p class="hint">A copy downloaded from a music site works too.</p></div>
 
+<p id="lockHint">No password. You’ll make a passkey, and your fingerprint, face or screen lock opens both files.</p>
+<div id="passwords" hidden>
 <label for="password">Password for the wallet file</label><input type="text" id="password" autocomplete="off" autocapitalize="none" spellcheck="false">
 <div id="spendbox"><label for="spend">A different password for the spend file</label><input type="text" id="spend" autocomplete="off" autocapitalize="none" spellcheck="false">
 <button type="button" class="quiet" id="suggest">Suggest two strong passwords</button>
-<p class="hint">Write both down and keep them away from the files. There are no recovery words, and nobody can reset a password.</p></div>
-<button type="submit" id="go">Make my files</button>
+<p class="hint">Write both down and keep them away from the files. There are no recovery words, and nobody can reset a password.</p></div></div>
+<button type="submit" id="go">Make my files</button><button type="button" class="quiet" id="how">Use passwords instead</button>
 </form>
 <p id="status" role="status"></p>
 
 <section id="files" hidden>
 <h2>Save both files</h2>
-<button type="button" id="saveFrost">Save wallet file</button><p><b>name.wallet.opus.</b> Your messaging identity, your two receive addresses, and what a wallet needs to watch them. It can’t spend. In Frozen Messenger choose “Open private Opus file”, or “Restore identity from another phone’s Opus file” if the identity isn’t on that phone yet.</p>
+<button type="button" id="saveFrost">Save wallet file</button><p><b>name.wallet.opus.</b> Your messaging identity, your two receive addresses, and what a wallet needs to watch them. It can’t spend.</p>
 <p><button type="button" class="quiet" id="saveWav">Save it as WAV, for app versions that only open WAVs</button></p>
-<button type="button" id="saveSpend">Save spend file</button><p><b>name.spend.opus.</b> Five minutes of sound. The only keys that can spend what you receive are in four of those seconds, and your password picks which four.</p>
-<p class="notice"><b>Backups.</b> The wallet file still opens after a music site such as SoundCloud re-encodes it, so a private track can be a spare copy. Anyone who gets hold of it can try passwords for as long as they like, and opening it lets them write messages as you and see what Wownero you receive. Never upload the spend file: keep it offline.</p>
-<p class="notice"><b>Wownero is real money.</b> This page is new and nobody independent has checked it. Before you give out the address, open your spend file below, restore it in a Wownero wallet, and try a small payment. If you lose the spend file or its password, the money is gone.</p>
+<button type="button" id="saveSpend">Save spend file</button><p><b>name.spend.opus.</b> Five minutes of sound. The only keys that can spend what you receive are in four of those seconds, and your key picks which four.</p>
+<p class="notice"><b>Backups.</b> The wallet file still opens after a music site such as SoundCloud re-encodes it, so a private track can be a spare copy. A passkey can’t be guessed. A password can, by anyone who gets hold of the file, and opening it lets them write messages as you and see what Wownero you receive. Never upload the spend file: keep it offline.</p>
+<p class="notice"><b>Wownero is real money.</b> This page is new and nobody independent has checked it. Before you give out the address, open your spend file below, restore it in a Wownero wallet, and try a small payment. If you lose the spend file or what opens it, the money is gone.</p>
+<p class="notice" id="passkeyNotice"><b>Your passkey is the only key.</b> Google Password Manager and iCloud Keychain copy it to your other devices. If you delete it, or lose that account, nobody can open these files for you. So open your wallet file here again and add a spare passkey, on a different account or a security key.</p>
 </section>
 
 <section id="ready" hidden>
@@ -47,7 +50,7 @@
 <button type="button" class="quiet" id="addContact">Add contact</button>
 <label for="note">Private note</label><textarea id="note" rows="3" maxlength="1000"></textarea>
 <p id="walletStatus" role="status"></p>
-<button type="button" id="saveWallet">Save wallet file</button>
+<button type="button" id="saveWallet">Save wallet file</button><button type="button" class="quiet" id="relock" hidden>Swap its password for a passkey</button>
 <h3>Watch it in a Wownero wallet</h3>
 <p>This makes a small file that shows what you receive but can’t spend it. Load it in the Wownero command line wallet with <b>--generate-from-json</b>. Delete it afterwards: it isn’t locked.</p>
 <button type="button" class="quiet" id="watchOnly">Save watch-only setup file</button>
@@ -58,9 +61,10 @@
 <details><summary>Open a spend file</summary>
 <p class="hint">Open or make your wallet file above first. This checks that the two belong together, then lets you see the keys a Wownero wallet needs.</p>
 <label for="spendfile">Spend file</label><input type="file" id="spendfile" accept="audio/*,.wav,.opus,.ogg">
-<label for="spendpass">Its password</label><input type="password" id="spendpass" autocomplete="off">
-<button type="button" class="quiet" id="check">Open it</button><p id="checked" role="status"></p>
-<div id="spendKeys" hidden><button type="button" class="quiet" id="fullWallet">Save full wallet setup file (can spend)</button><button type="button" class="quiet" id="reveal">Show the Wownero wallet keys</button>
+<button type="button" class="quiet" id="checkPasskey">Open with my passkey</button>
+<label for="spendpass">Or its password, if it has one</label><input type="password" id="spendpass" autocomplete="off">
+<button type="button" class="quiet" id="check">Open with password</button><p id="checked" role="status"></p>
+<div id="spendKeys" hidden><button type="button" class="quiet" id="relockSpend" hidden>Swap its password for my passkey</button><button type="button" class="quiet" id="fullWallet">Save full wallet setup file (can spend)</button><button type="button" class="quiet" id="reveal">Show the Wownero wallet keys</button>
 <div id="keys" hidden><p class="notice">Anyone who sees the spend key can take the money. Don’t photograph it or paste it anywhere but your wallet.</p>
 <h3>Address</h3><code id="walletAddress"></code><h3>Secret spend key</h3><code id="walletSpend"></code><h3>Secret view key</h3><code id="walletView"></code>
 <p class="hint">In a Wownero wallet choose “restore from keys”. In the command line wallet, use <b>--generate-from-spend-key</b>. If it asks for a height, use <span id="walletHeight"></span>. If it asks for a date, use <span id="walletDate"></span>.</p>
