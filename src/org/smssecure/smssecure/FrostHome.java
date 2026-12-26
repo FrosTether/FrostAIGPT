@@ -33,7 +33,7 @@ final class FrostHome {
   private final int sub;
   private final FotrKeyFlow keyFlow;
   private final FrostAudioFlow audio;
-  private String localAlias, address;
+  private String localAlias, address, wownero;
   private final LinearLayout root,bar,online;
   private final FrameLayout phone;
   private WebView web;
@@ -120,15 +120,16 @@ final class FrostHome {
       return;
     }
     if(!unlocked){
-      box.addView(label("froZen Off the Record\n\nCreate your password-protected WAV or open your existing encrypted WAV. Legacy 25-word keys still work."));
-      action(box,"Create Qoin.me / Frost.me WAV",v->keyFlow.startNamedSave());
-      action(box,"Open private WAV (device or Drive)",v->pick());
-      action(box,"Restore identity from another phone’s WAV",v->keyFlow.startRestore());
+      box.addView(label("froZen Off the Record\n\nCreate your password-protected Opus file or open the one you have. Older WAV files and legacy 25-word keys still work."));
+      action(box,"Create Qoin.me / Frost.me Opus file",v->keyFlow.startNamedSave());
+      action(box,"Open private Opus file (device or Drive)",v->pick());
+      action(box,"Restore identity from another phone’s Opus file",v->keyFlow.startRestore());
       action(box,"Link a Frost.me key or save a backup",v->a.openFrostIdentity(sub));
       return;
     }
     if(localAlias!=null) box.addView(label(localAlias+".frostchain\n"+localAlias+".qoin.me  /  "+localAlias+".frost.me\n\n"
-        +(address!=null?"Receive address\n"+address:"No receive address yet. “My .frostchain link” makes one.")));
+        +(address==null?"No receive address yet. “My .frostchain link” makes one."
+          :(wownero==null?"No Wownero address yet. “My .frostchain link” adds one.":"Wownero address\n"+wownero)+"\n\nQoin address (test Qoin only)\n"+address)));
     action(box,"My .frostchain link",v->frostchainLink());
     if(index==1){
       box.addView(label("Meta · Encrypted audio\n\nTurn a message into a sound file and send it in Messenger like any other audio. Facebook can hear it, but only the person you made it for can open it. Swap audio addresses first."));
@@ -149,14 +150,14 @@ final class FrostHome {
       action(box,"Find by username",v->prompt(false));
       action(box,"Export public Frost.me contact card",v->prompt(true));
     }
-    action(box,"Lock online tabs",v->{unlocked=false;localAlias=null;address=null;select(selected);});
+    action(box,"Lock online tabs",v->{unlocked=false;localAlias=null;address=null;wownero=null;select(selected);});
   }
   /** Shares the link if the site shows this name with this phone's own address. Otherwise opens the page that makes both. */
   private void frostchainLink(){
     if(busy||!unlocked)return;
     final String name=localAlias, mine=address;
     final String page=NAMES+"/"+(name==null?"":"#"+name);
-    if(name==null||mine==null){openNames(page);return;}
+    if(name==null||mine==null||wownero==null){openNames(page);return;}
     busy=true;
     new Thread(()->{
       int status=0; String theirs=null;
@@ -178,14 +179,14 @@ final class FrostHome {
         if(closed||!unlocked)return;
         if(same)a.startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain")
             .putExtra(Intent.EXTRA_TEXT,NAMES+"/"+name),"Share your link"));
-        else if(code==200)note("Someone else has "+name+".frostchain. Choose another name in a new WAV.");
+        else if(code==200)note("Someone else has "+name+".frostchain. Choose another name in a new Opus file.");
         else if(code==404||code==410)openNames(page);
         else note("Can’t reach the name site. Try again later.");
       });
     },"FrostchainName").start();
   }
   private void openNames(String page){
-    note("Choose “Use the WAV I already have” and pick this phone’s WAV.");
+    note("Choose “Use the one I already have” and pick this phone’s Opus file.");
     try{a.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(page)));}
     catch(Exception e){note("No browser found.");}
   }
@@ -298,8 +299,8 @@ final class FrostHome {
           }catch(Exception ignored){}
           finally{Arrays.fill(pass,'\0');}
           final boolean ok=match;
-          final String receive=match?FotrKeyFlow.receiveAddress(a,master,sub):null;
-          a.runOnUiThread(()->{busy=false;if(closed)return;if(!ok){note("That password didn’t open this WAV, or it holds a different identity. To move an identity from another phone, use Restore identity.");return;}localAlias=alias[0];address=receive;unlocked=true;select(selected);});
+          final JSONObject receive=match?FotrKeyFlow.receiveAddresses(a,master,sub):null;
+          a.runOnUiThread(()->{busy=false;if(closed)return;if(!ok){note("That password didn’t open this file, or it holds a different identity. To move an identity from another phone, use Restore identity.");return;}localAlias=alias[0];address=receive==null?null:receive.optString("address",null);wownero=receive==null?null:receive.optString("wownero",null);unlocked=true;select(selected);});
         }).start();
       }).show();
     return true;
@@ -439,8 +440,7 @@ final class FrostHome {
       byte[] decoded;
       try{decoded=android.util.Base64.decode(base64,android.util.Base64.DEFAULT);}
       catch(IllegalArgumentException invalid){return;}
-      if(decoded.length<44||decoded.length>MAX_CHAT_BACKUP||decoded[0]!='R'||decoded[1]!='I'||
-          decoded[2]!='F'||decoded[3]!='F'||decoded[8]!='W'||decoded[9]!='A'||decoded[10]!='V'||decoded[11]!='E'){
+      if(decoded.length>MAX_CHAT_BACKUP||!FotrSound.isOpus(decoded)&&!FotrSound.isWav(decoded)){
         wipe(decoded);return;
       }
       a.runOnUiThread(()->{
@@ -448,8 +448,8 @@ final class FrostHome {
             !localChatPage(sender.getUrl())){wipe(decoded);return;}
         pendingChatBackup=decoded;
         try{a.startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
-            .addCategory(Intent.CATEGORY_OPENABLE).setType("audio/wav")
-            .putExtra(Intent.EXTRA_TITLE,"Frozen-Messenger-Chat-Backup.wav"),CHAT_SAVE);}
+            .addCategory(Intent.CATEGORY_OPENABLE).setType(FotrSound.type(decoded))
+            .putExtra(Intent.EXTRA_TITLE,"Frozen-Messenger-Chat-Backup"+(FotrSound.isOpus(decoded)?".opus":".wav")),CHAT_SAVE);}
         catch(Exception e){wipe(pendingChatBackup);pendingChatBackup=null;note("No save location available.");}
       });
     }

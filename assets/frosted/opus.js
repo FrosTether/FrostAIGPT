@@ -1,6 +1,11 @@
 // Turns a WAV made here into a real .opus file, with the browser's own Opus encoder. The keys are in the
 // sound itself, so they survive this. Resolves to null in browsers that can't encode Opus.
-import { concat } from './address.js';
+const concat = (...parts) => {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let at = 0;
+  for (const p of parts) { out.set(p, at); at += p.length; }
+  return out;
+};
 
 const CRC = Uint32Array.from({ length: 256 }, (_, n) => {
   let c = n << 24;
@@ -32,8 +37,9 @@ export async function toOpus(samples) {
     error(e) { failure = e; },
   });
   encoder.configure(config);
-  const padded = new Float32Array(Math.ceil((samples.length + 4800) / 960) * 960); // room for the encoder's delay
-  padded.set(samples);
+  // A tenth of a second of silence at each end, so the encoder's delay can't cut into the first or last bit.
+  const padded = new Float32Array(Math.ceil((samples.length + 9600) / 960) * 960);
+  padded.set(samples, 4800);
   for (let at = 0; at < padded.length; at += 48000) {
     const data = padded.slice(at, at + 48000);
     const audio = new AudioData({ format: 'f32-planar', sampleRate: 48000, numberOfFrames: data.length, numberOfChannels: 1, timestamp: Math.round(at / 0.048), data });

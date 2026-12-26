@@ -56,7 +56,11 @@ const checksum = async (body) => (await sha256(concat(enc.encode(CHECK_TAG), bod
 export async function encodeAddress(lock, identityHash) {
   if (lock.length !== 32 || identityHash.length !== 32) throw new Error('An address needs two 32-byte halves.');
   const body = concat(PREFIX, lock, identityHash);
-  const bytes = concat(body, await checksum(body));
+  return toBase58(concat(body, await checksum(body)));
+}
+
+/** Monero's base58, for the 70 bytes every address here has. */
+export function toBase58(bytes) {
   let text = '';
   for (let i = 0; i < LENGTH; i += 8) {
     const block = bytes.slice(i, i + 8);
@@ -65,8 +69,7 @@ export async function encodeAddress(lock, identityHash) {
   return text;
 }
 
-/** Returns { lock, identityHash }, or null when this is not a Frostchain address. */
-export async function decodeAddress(text) {
+export function fromBase58(text) {
   if (typeof text !== 'string' || text.length !== 97) return null;
   const parts = [];
   for (let i = 0; i < text.length; i += 11) {
@@ -75,7 +78,14 @@ export async function decodeAddress(text) {
     if (!block) return null;
     parts.push(block);
   }
-  const bytes = concat(...parts), body = bytes.slice(0, LENGTH - 4), check = await checksum(body);
+  return concat(...parts);
+}
+
+/** Returns { lock, identityHash }, or null when this is not a Frostchain address. */
+export async function decodeAddress(text) {
+  const bytes = fromBase58(text);
+  if (!bytes) return null;
+  const body = bytes.slice(0, LENGTH - 4), check = await checksum(body);
   if (bytes[0] !== PREFIX[0] || bytes[1] !== PREFIX[1] || check.some((b, i) => b !== bytes[LENGTH - 4 + i])) return null;
   return { lock: body.slice(2, 34), identityHash: body.slice(34) };
 }
@@ -91,6 +101,10 @@ export function fotrId(hash) {
   return 'FR-' + code;
 }
 
-/** The exact text the identity key signs. `action` is "claim" or "release", `time` is in milliseconds. */
-export const statement = (action, name, address, time) =>
-  enc.encode(['FROSTCHAIN_NAME_V1', action, name, address, String(time)].join('\n'));
+/**
+ * The exact text the identity key signs. `action` is "claim" or "release", `time` is in milliseconds.
+ * Files made before Wownero addresses were added sign the first version, without one.
+ */
+export const statement = (action, name, address, wownero, time) => enc.encode((wownero
+  ? ['FROSTCHAIN_NAME_V2', action, name, address, wownero, String(time)]
+  : ['FROSTCHAIN_NAME_V1', action, name, address, String(time)]).join('\n'));

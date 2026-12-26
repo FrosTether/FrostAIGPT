@@ -1,8 +1,8 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Make a Frostchain name</title><link rel="stylesheet" href="/_/style.css"></head>
 <body><header><a class="brand" href="/">Frostchain names</a></header><main>
-<h1>One name for messages and Qoin</h1>
-<p>Take <b>name.frostchain</b> and people can find where to send you Qoin and how to check your messages. Later it will also work as name.qoin.me and name.frost.me. Your files are made on this device and are never uploaded.</p>
+<h1>One name for messages, Wownero and Qoin</h1>
+<p>Take <b>name.frostchain</b> and people can find where to send you Wownero or Qoin and how to check your messages. Later it will also work as name.qoin.me and name.frost.me. Your files are made on this device and are never uploaded.</p>
 
 <form id="form" novalidate>
 <label for="name">Name</label>
@@ -11,7 +11,7 @@
 
 <fieldset><legend>Your Frost file</legend>
 <label class="choice"><input type="radio" name="from" value="new" checked> Make me a new one</label>
-<label class="choice"><input type="radio" name="from" value="old"> Use the WAV I already have from Frozen Messenger or this page</label></fieldset>
+<label class="choice"><input type="radio" name="from" value="old"> Use the one I already have from Frozen Messenger or this page</label></fieldset>
 <div id="old" hidden><label for="file">Frost file</label><input type="file" id="file" accept="audio/*,.wav,.opus,.ogg,.mp3,.m4a">
 <p class="hint">A copy downloaded from a music site works too.</p></div>
 
@@ -25,22 +25,28 @@
 
 <section id="files" hidden>
 <h2>Save both files</h2>
-<button type="button" id="saveFrost">Save Frost file</button><p>Your messaging identity and your receive address. In Frozen Messenger choose “Open private WAV”, or “Restore identity from another phone’s WAV” if the identity isn’t on that phone yet.</p>
-<button type="button" id="saveSpend">Save spend file</button><p>Five minutes of sound. The only key that can spend what you receive is in four of those seconds, and your password picks which four.</p>
+<button type="button" id="saveFrost">Save Frost file</button><p>Your messaging identity and your two receive addresses. In Frozen Messenger 0.15.24 or later choose “Open private Opus file”, or “Restore identity from another phone’s Opus file” if the identity isn’t on that phone yet.</p>
+<p><button type="button" class="quiet" id="saveWav">Save it as WAV too, for older app versions</button></p>
+<button type="button" id="saveSpend">Save spend file</button><p>Five minutes of sound. The only keys that can spend what you receive are in four of those seconds, and your password picks which four.</p>
 <p class="notice"><b>Backups.</b> The Frost file still opens after a music site such as SoundCloud re-encodes it, so a private track can be a spare copy. Anyone who gets hold of it can try passwords for as long as they like, and opening it lets them write messages as you. Never upload the spend file: keep it offline.</p>
+<p class="notice"><b>Wownero is real money.</b> This page is new and nobody independent has checked it. Before you give out the address, open your spend file below, restore it in a Wownero wallet, and try a small payment. If you lose the spend file or its password, the money is gone.</p>
 </section>
 
 <section id="ready" hidden>
-<h2 id="who"></h2><code id="address"></code><p class="hint">fOTR ID <span id="fotr"></span></p>
+<h2 id="who"></h2><div id="wowbox"><h3>Wownero address</h3><code id="wownero"></code></div><h3>Qoin address</h3><code id="address"></code><p class="hint">fOTR ID <span id="fotr"></span></p>
 <button type="button" id="claim">Take this name</button><button type="button" class="quiet" id="release" hidden>Take my page down</button><button type="button" class="quiet" id="again" hidden>Save a clean copy for the app</button>
-<p class="hint">This makes your name, address and public keys visible to anyone. This site keeps the name for you until Frostchain nodes are running.</p>
+<p class="hint">This makes your name, addresses and public keys visible to anyone. This site keeps the name for you until Frostchain nodes are running.</p>
 </section>
 
 <section id="done" hidden><h2>Your link</h2><p><a id="link"></a></p><button type="button" id="share">Copy link</button></section>
 
-<details><summary>Check that a spend file belongs to my Frost file</summary>
-<p class="hint">Open your Frost file above first.</p>
+<details><summary>Open a spend file</summary>
+<p class="hint">Open or make your Frost file above first. This checks that the two belong together, then lets you see the keys a Wownero wallet needs.</p>
 <label for="spendfile">Spend file</label><input type="file" id="spendfile" accept="audio/*,.wav,.opus,.ogg">
 <label for="spendpass">Its password</label><input type="password" id="spendpass" autocomplete="off">
-<button type="button" class="quiet" id="check">Check it</button><p id="checked" role="status"></p></details>
+<button type="button" class="quiet" id="check">Open it</button><p id="checked" role="status"></p>
+<div id="wallet" hidden><button type="button" class="quiet" id="reveal">Show the Wownero wallet keys</button>
+<div id="keys" hidden><p class="notice">Anyone who sees the spend key can take the money. Don’t photograph it or paste it anywhere but your wallet.</p>
+<h3>Address</h3><code id="walletAddress"></code><h3>Secret spend key</h3><code id="walletSpend"></code><h3>Secret view key</h3><code id="walletView"></code>
+<p class="hint">In a Wownero wallet choose “restore from keys”. In the command line wallet, use <b>--generate-from-spend-key</b>. If it asks for a date, use <span id="walletDate"></span>.</p></div></div></details>
 </main><script type="module" src="/_/maker.js"></script></body></html>

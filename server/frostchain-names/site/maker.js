@@ -1,7 +1,7 @@
 import { validName } from '../address.js';
-import { wavSamples } from '../demodulate.js';
-import { toOpus } from '../ogg.js';
-import { checkSpend, longEnough, makePair, openFrost, saveAgain, suggestPassword } from '../soundkey.js';
+import { wavSamples } from '../../../assets/frosted/demodulate.js';
+import { toOpus } from '../../../assets/frosted/opus.js';
+import { longEnough, makePair, openFrost, openSpend, saveAgain, suggestPassword } from '../soundkey.js';
 
 const $ = (id) => document.getElementById(id);
 let me = null, password = '', files = null, saved = new Set(), busy = false;
@@ -25,7 +25,8 @@ async function ask(path, options) {
 /** '' when the name is free, otherwise why not. */
 async function whyNot(name) {
   if (!validName(name)) return REASONS.bad_name;
-  const { ok, status, error } = await ask('/api/names/' + name);
+  const { ok, status, error, fotrId } = await ask('/api/names/' + name);
+  if (ok && from() === 'old' && fotrId === me?.fotrId) return ''; // already theirs
   return status === 404 ? '' : ok ? REASONS.taken : REASONS[error] || 'Couldn’t check that name. Try again.';
 }
 
@@ -75,23 +76,31 @@ async function run(where, message, work) {
 
 function showPerson(name) {
   $('ready').hidden = false;
-  $('who').textContent = name ? name + '.frostchain' : 'Your address';
+  $('who').textContent = name ? name + '.frostchain' : 'Your addresses';
+  $('wownero').textContent = me.wownero; $('wowbox').hidden = !me.wownero;
   $('address').textContent = me.address;
   $('fotr').textContent = me.fotrId;
   $('claim').disabled = !!files && saved.size < 2;
 }
 
+// A real .opus where the browser can write one, but only after `check` has read the key back out of it.
+async function asOpus(wav, check) {
+  try {
+    const opus = await toOpus(wavSamples(wav));
+    if (opus && await check(await samplesOf(new Blob([opus])))) return { bytes: opus, ext: 'opus', type: 'audio/ogg' };
+  } catch { /* the WAV holds the same key */ }
+  return { bytes: wav, ext: 'wav', type: 'audio/wav' };
+}
+const frostFile = (wav, address) => asOpus(wav, async (samples) => (await openFrost(samples, password)).address === address);
+
 async function make(name, existing) {
   const spendPassword = $('spend').value;
   const pair = await makePair({ name, password, spendPassword, existing });
-  // A real .opus where the browser can write one, but only after reading the key back out of it.
-  let spend = { bytes: pair.spendWav, ext: 'wav', type: 'audio/wav' };
-  try {
-    const opus = await toOpus(wavSamples(pair.spendWav));
-    if (opus && await checkSpend(await samplesOf(new Blob([opus])), spendPassword, pair.person.address)) spend = { bytes: opus, ext: 'opus', type: 'audio/ogg' };
-  } catch { /* the WAV holds the same key */ }
+  const frost = await frostFile(pair.frostWav, pair.person.address);
+  const spend = await asOpus(pair.spendWav, async (samples) => (await openSpend(samples, spendPassword, pair.person)).belongs);
   me = pair.person; saved = new Set();
-  files = { frost: pair.frostWav, spend, name };
+  files = { frost, spend, name, frostWav: pair.frostWav };
+  $('saveWav').hidden = frost.ext === 'wav'; hideKeys();
   $('files').hidden = false; $('again').hidden = true; $('release').hidden = true;
   showPerson(name);
   return 'Both files are ready. Check that you have written down both passwords, save the files, then take the name.';
@@ -101,14 +110,15 @@ $('form').addEventListener('submit', (event) => {
   event.preventDefault();
   $('done').hidden = true;
   if (from() === 'old') return run('status', 'Opening your file…', async () => {
-    if (me && !me.address && !$('spendbox').hidden) return make(await freeName(), me);
+    if (me && !me.wownero && !$('spendbox').hidden) return make(await freeName(), me);
     password = $('password').value;
     me = await openFrost(await samplesOf($('file').files[0]), password);
-    files = null; $('files').hidden = true;
-    if (!me.address) {
+    files = null; $('files').hidden = true; $('ready').hidden = true; hideKeys();
+    if (!me.wownero) {
       if (!$('name').value) $('name').value = me.name;
-      $('spendbox').hidden = false; $('go').textContent = 'Add an address and make the spend file';
-      return 'This file has your identity but no receive address yet. Choose a password for a new spend file, then press the button again. Your messaging identity stays the same.';
+      $('spendbox').hidden = false; $('go').textContent = 'Add the addresses and make the spend file';
+      return (me.address ? 'This file is from before Wownero addresses were added. Making a new pair gives you a Wownero address and a new Qoin address, so keep the old spend file too.' : 'This file has your identity but no receive addresses yet.')
+        + ' Choose a password for a new spend file, then press the button again. Your messaging identity stays the same.';
     }
     const { ok, fotrId } = me.name ? await ask('/api/names/' + me.name) : {};
     const owned = ok && fotrId === me.fotrId;
@@ -133,9 +143,11 @@ async function freeName() {
 }
 
 const keep = (which) => { saved.add(which); $('claim').disabled = saved.size < 2; };
-$('saveFrost').onclick = () => { download(files.frost, files.name + '.frost.wav', 'audio/wav'); keep('frost'); };
-$('saveSpend').onclick = () => { download(files.spend.bytes, `${files.name}.spend.${files.spend.ext}`, files.spend.type); keep('spend'); };
-$('again').onclick = () => run('status', 'Making a clean copy…', async () => { download(await saveAgain(me, password), (me.name || 'my') + '.frost.wav', 'audio/wav'); return 'Saved. This copy opens in the app.'; });
+const save = (file, name) => download(file.bytes, `${name}.${file.ext}`, file.type);
+$('saveFrost').onclick = () => { save(files.frost, files.name + '.frost'); keep('frost'); };
+$('saveWav').onclick = () => download(files.frostWav, files.name + '.frost.wav', 'audio/wav');
+$('saveSpend').onclick = () => { save(files.spend, files.name + '.spend'); keep('spend'); };
+$('again').onclick = () => run('status', 'Making a clean copy…', async () => { save(await frostFile(await saveAgain(me, password), me.address), (me.name || 'my') + '.frost'); return 'Saved. This copy opens in the app.'; });
 
 function finish(url) {
   $('done').hidden = false; $('link').href = url; $('link').textContent = url.replace('https://', '');
@@ -162,11 +174,24 @@ $('release').onclick = () => run('status', 'Taking your page down…', async () 
 $('share').onclick = async () => {
   try { await navigator.clipboard.writeText($('link').href); $('share').textContent = 'Copied'; } catch { $('share').textContent = 'Press and hold the link to copy it'; }
 };
-$('check').onclick = () => run('checked', 'Checking…', async () => {
+let wallet = null;
+function hideKeys() {
+  wallet = null; $('wallet').hidden = $('keys').hidden = true;
+  for (const id of ['walletAddress', 'walletSpend', 'walletView']) $(id).textContent = '';
+}
+$('check').onclick = () => run('checked', 'Opening…', async () => {
+  hideKeys();
   if (!me?.address) throw new Error('Open your Frost file first.');
-  if (!await checkSpend(await samplesOf($('spendfile').files[0]), $('spendpass').value, me.address)) throw new Error('This spend file is for a different address.');
-  return 'They belong together. This file can spend what that address receives.';
+  const { belongs, wownero, made } = await openSpend(await samplesOf($('spendfile').files[0]), $('spendpass').value, me);
+  if (!belongs) throw new Error('This spend file is for different addresses.');
+  if (wownero) { wallet = { ...wownero, made }; $('wallet').hidden = false; }
+  return 'They belong together. This file can spend what those addresses receive.';
 });
+$('reveal').onclick = () => {
+  $('walletAddress').textContent = wallet.address; $('walletSpend').textContent = wallet.spend; $('walletView').textContent = wallet.view;
+  $('walletDate').textContent = new Date(wallet.made - 86_400_000).toISOString().slice(0, 10); // a day early, for time zones
+  $('keys').hidden = false;
+};
 
 // Links from the app and from free names arrive as /#name.
 const wanted = decodeURIComponent(location.hash.slice(1));

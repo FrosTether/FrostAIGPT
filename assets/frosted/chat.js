@@ -2,6 +2,8 @@ import { roomsPanel } from './rooms.js';
 import { socialsPanel } from './socials.js';
 import converse from './converse/converse.min.js';
 import { makeSoundKey, openSoundKey, wavToBase64 } from './fotr.js';
+import { wavSamples } from './demodulate.js';
+import { toOpus } from './opus.js';
 import { directory, phonePanel } from './phone.js';
 const bridge = window.FrostedBackup;
 let api = null;
@@ -122,10 +124,10 @@ function card(title, text, ...rows) {
 }
 
 function openSignIn() {
-  const file = el('input', { type: 'file', accept: 'audio/wav,audio/x-wav,.wav', className: 'fk-file' });
+  const file = el('input', { type: 'file', accept: 'audio/*,.opus,.ogg,.wav', className: 'fk-file' });
   const pass = field('Passphrase', 'password', 'current-password');
   const go = el('button', { className: 'fk-gold', textContent: 'Sign in' });
-  const c = card('Sign in with your sound key', 'Pick your sound key (.wav) and type its passphrase.',
+  const c = card('Sign in with your sound key', 'Pick your sound key (.opus or .wav) and type its passphrase.',
     file, pass, go);
   go.onclick = async () => {
     if (!file.files[0]) return c.status('Pick your sound key file first.', true);
@@ -154,6 +156,15 @@ function openSignIn() {
   show(c);
 }
 
+/** The backup as .opus once it has been read back from it, or the WAV when this phone can't write Opus. */
+async function asOpus(wav, passphrase, id) {
+  try {
+    const opus = await toOpus(wavSamples(wav));
+    if (opus && (await openSoundKey(opus.buffer, passphrase)).id === id) return opus.buffer;
+  } catch (e) { console.warn('Keeping the WAV backup:', e.message); }
+  return wav;
+}
+
 function openSave() {
   if (!api || !api.connection.connected()) return;
   const jid = bare(api.user.jid());
@@ -163,7 +174,7 @@ function openSave() {
   const existingLabel = el('div', { className: 'fk-note', textContent:
     'Optional: pick your Phone sound key to put both in one file. Enter the old backup password below if it differs.' });
   const oldPass = field('Old backup password (if different)', 'password', 'current-password');
-  const existingFile = el('input', { type: 'file', accept: 'audio/wav,audio/x-wav,.wav', className: 'fk-file' });
+  const existingFile = el('input', { type: 'file', accept: 'audio/*,.opus,.ogg,.wav', className: 'fk-file' });
   const go = el('button', { className: 'fk-gold', textContent: 'Make sound key' });
   const c = card('Save your fOTR sound key',
     'This seals ' + jid + ' and your fOTR identity into a sound file, locked with your passphrase. ' +
@@ -193,7 +204,7 @@ function openSave() {
       const { wav, id } = await makeSoundKey({ jid, password: pw.value, passphrase: p1.value, existing });
       if (!bridge) throw new Error('Saving files works in Frozen Messenger.');
       if (wav.byteLength > 4 * 1024 * 1024) throw new Error('Combined backup exceeds the supported size. Keep your existing backup.');
-      bridge.saveBackup(wavToBase64(wav));
+      bridge.saveBackup(wavToBase64(await asOpus(wav, p1.value, id)));
       localStorage.setItem('fotr_id:' + jid, id);
       tellApp();
       pw.value = p1.value = p2.value = oldPass.value = '';
@@ -209,7 +220,7 @@ function openSave() {
 
 function openMenu() {
   const signedIn = api && api.connection.connected();
-  const rows = [el('button', {className:'fk-gold',textContent:'Restore Chat account from WAV',onclick:openSignIn})];
+  const rows = [el('button', {className:'fk-gold',textContent:'Restore Chat account from Opus file',onclick:openSignIn})];
   if (signedIn) rows.push(el('button',{className:'fk-outline',textContent:'Save encrypted Chat backup',onclick:openSave}));
   show(card('fOTR backups', 'Backup files are private credentials, not chat messages. Phone identity is managed in the native tab. Chat backup fingerprints do not verify peers; check OMEMO devices separately.', ...rows));
 }

@@ -1,13 +1,16 @@
 // The two sound files behind a name, made and opened on the person's own device:
-//   the Frost file   their messaging identity and their receive address. This is the main file.
-//   the spend file   the one key that can spend from that address. The Frost file never contains it.
+//   the Frost file   their messaging identity and their two receive addresses, Qoin and Wownero. The main file.
+//   the spend file   the keys that can spend from those addresses. The Frost file never contains them.
 // Each is sound plus a password, no 25 words. The Frost file is a fOTR sound key, which Frozen Messenger's
-// Restore identity reads. The spend file is a tape (see sealTape). They are linked through the address, which is made from both: its first half is the lock of the
-// spend key, its second half the hash of the messaging identity.
-import { ml_dsa87, sha3_256 } from './noble.js';
+// Restore identity reads. The spend file is a tape (see sealTape). They are linked through the Qoin address,
+// which is made from both: its first half is the lock of the spend key, its second half the hash of the
+// messaging identity.
+// Files are sealed as WAV samples and then saved as Opus (see opus.js). Both forms hold the same key.
+import { ed25519, ml_dsa87, sha3_256 } from './noble.js';
 import { bytesToWav } from '../../assets/frosted/fotr.js';
-import { concat, decodeAddress, encodeAddress, fotrId, hex, identityHash, statement } from './address.js';
-import { demodulate, wavSamples } from './demodulate.js';
+import { concat, decodeAddress, encodeAddress, fotrId, hex, identityHash, statement, unhex } from './address.js';
+import { demodulate, wavSamples } from '../../assets/frosted/demodulate.js';
+import { littleEndian, scalar, viewKey, wowneroAddress } from './wownero.js';
 
 const enc = new TextEncoder();
 const MAGIC = enc.encode('FOTR1'), TAPE_MAGIC = enc.encode('FTAPE');
@@ -124,8 +127,14 @@ async function newIdentity() {
 export const qoinLock = (spendSeed) =>
   sha3_256(concat(enc.encode('QOIN_LOCK_V2'), [0x01, 0x04], ml_dsa87.keygen(spendSeed).publicKey));
 
+/** The address and secret view key of a Wownero spend key. */
+export function wowneroKeys(spendKey) {
+  const view = viewKey(spendKey), point = (key) => ed25519.Point.BASE.multiply(littleEndian(key)).toBytes();
+  return { address: wowneroAddress(point(spendKey), point(view)), spend: hex(spendKey), view: hex(view) };
+}
+
 /** What the page needs from an opened Frost file. `address` is '' for files made before addresses existed. */
-async function person(data) {
+export async function person(data) {
   const sms = data?.sms;
   if (!sms?.identity || !sms?.mldsa87) throw new Error('This file has no messaging identity in it. If it is your spend file, choose the Frost file instead.');
   const seed = fromBase64(sms.mldsa87), curveKey = await curveKeyOf(fromBase64(sms.identity));
@@ -133,11 +142,12 @@ async function person(data) {
   const { publicKey, secretKey } = ml_dsa87.keygen(seed), hash = await identityHash(curveKey, publicKey);
   const address = data.frostchain?.address || '';
   if (address && hex((await decodeAddress(address))?.identityHash ?? []) !== hex(hash)) throw new Error('The address in this file belongs to a different identity.');
+  const wownero = data.frostchain?.wownero || '';
   return {
-    data, hash, address, fotrId: fotrId(hash), name: data.qoinAlias || '',
+    data, hash, address, wownero, fotrId: fotrId(hash), name: data.qoinAlias || '',
     request(action, name, time = Date.now()) {
-      return { action, name, address, time, curveKey: toBase64(curveKey), signingKey: toBase64(publicKey),
-        signature: toBase64(ml_dsa87.sign(statement(action, name, address, time), secretKey)) };
+      return { action, name, address, ...(wownero && { wownero }), time, curveKey: toBase64(curveKey), signingKey: toBase64(publicKey),
+        signature: toBase64(ml_dsa87.sign(statement(action, name, address, wownero, time), secretKey)) };
     },
   };
 }
@@ -149,25 +159,31 @@ export const saveAgain = (existing, password) => seal(existing.data, password);
 
 /**
  * Makes the pair. `existing` is an opened Frost file to keep: its identity and everything else in it stay,
- * and it gains the address. The spend key is new randomness, never worked out from the identity.
+ * and it gains new addresses. The spend keys are new randomness, never worked out from the identity.
  */
 export async function makePair({ name, password, spendPassword, existing }) {
   if (password === spendPassword) throw new Error('Use a different password for the spend file.');
   const data = existing ? { ...existing.data } : { v: 2, app: 'Frosted', sms: await newIdentity() };
   const { hash } = existing ?? await person(data);
+  const wowSpend = scalar(random(64)), wownero = wowneroKeys(wowSpend).address; // 64 bytes, so reducing leaves no bias
   const spendSeed = random(32), address = await encodeAddress(qoinLock(spendSeed), hash);
-  Object.assign(data, { qoinAlias: name, frostchain: { v: 1, address }, made: Date.now() });
-  const spend = { v: 1, app: 'Frostchain spend', address, mldsa87: toBase64(spendSeed), made: Date.now() };
-  spendSeed.fill(0);
+  Object.assign(data, { qoinAlias: name, frostchain: { v: 1, address, wownero }, made: Date.now() });
+  const spend = { v: 1, app: 'Frostchain spend', address, mldsa87: toBase64(spendSeed), wownero, wowneroSpend: hex(wowSpend), made: Date.now() };
+  spendSeed.fill(0); wowSpend.fill(0);
   return { frostWav: await seal(data, password), spendWav: await sealTape(spend, spendPassword), person: await person(data) };
 }
 
-/** Opens a spend file and proves it holds the key for this address, and so belongs with that Frost file. */
-export async function checkSpend(samples, password, address) {
+/**
+ * Opens a spend file and proves its keys make the addresses it names. `belongs` says whether they are the
+ * Frost file's own. `wownero` has what a Wownero wallet needs to spend, or is null in older files.
+ */
+export async function openSpend(samples, password, person) {
   const data = await openTape(samples, password);
   const halves = await decodeAddress(data.address);
   const seed = fromBase64(data.mldsa87 || '');
   if (!halves || seed.length !== 32 || hex(qoinLock(seed)) !== hex(halves.lock)) throw new Error(DAMAGED);
   seed.fill(0);
-  return data.address === address;
+  const wownero = data.wowneroSpend ? wowneroKeys(unhex(data.wowneroSpend)) : null;
+  if ((wownero?.address || '') !== (data.wownero || '')) throw new Error(DAMAGED);
+  return { belongs: data.address === person.address && (data.wownero || '') === person.wownero, wownero, made: data.made };
 }

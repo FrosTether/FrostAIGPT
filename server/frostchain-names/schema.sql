@@ -1,5 +1,5 @@
 -- One name per identity and one identity per name. It holds public information only: no key that can
--- sign or spend, no password, no WAV, and no visitor address in the clear.
+-- sign or spend, no password, no sound file, and no visitor address in the clear.
 CREATE TABLE IF NOT EXISTS names (
   name          TEXT PRIMARY KEY,
   identity_hash TEXT NOT NULL UNIQUE,
@@ -9,7 +9,8 @@ CREATE TABLE IF NOT EXISTS names (
   signature     TEXT NOT NULL, -- over the latest statement, so anyone can check it for themselves
   signed_at     INTEGER NOT NULL,
   claimed       INTEGER NOT NULL,
-  hidden        INTEGER NOT NULL DEFAULT 0 -- the owner took the page down; the name stays theirs
+  hidden        INTEGER NOT NULL DEFAULT 0, -- the owner took the page down; the name stays theirs
+  wownero       TEXT -- NULL for files made before Wownero addresses were added
 );
 CREATE TABLE IF NOT EXISTS limits (
   key     TEXT PRIMARY KEY, -- visitors are an HMAC keyed by the PEPPER secret

@@ -71,7 +71,18 @@ public final class FotrSoundKey {
   public static byte[] open(byte[] wav, char[] passphrase)
       throws NotASoundKeyException, WrongPassphraseException, GeneralSecurityException
   {
-    byte[] packet = fromWav(wav);
+    return openPackets(java.util.Collections.singletonList(fromWav(wav)), passphrase);
+  }
+
+  /** The sealed bytes a sound key WAV carries. */
+  public static byte[] packetOf(byte[] wav) throws NotASoundKeyException { return fromWav(wav); }
+
+  /** Opens the first packet that checks out. They are readings of one sound that differ in their length. */
+  public static byte[] openPackets(java.util.List<byte[]> packets, char[] passphrase)
+      throws NotASoundKeyException, WrongPassphraseException, GeneralSecurityException
+  {
+    if (packets.isEmpty()) throw new NotASoundKeyException("There is no Frost key in this sound.");
+    byte[] packet = packets.get(0);
     if (packet.length < 22 + 12 + 16 || !Arrays.equals(Arrays.copyOfRange(packet, 0, 5), MAGIC)) {
       throw new NotASoundKeyException("This isn't an fOTR sound key.");
     }
@@ -80,18 +91,19 @@ public final class FotrSoundKey {
     byte[] header = Arrays.copyOfRange(packet, 0, 22);
     byte[] salt   = Arrays.copyOfRange(packet, 6, 22);
     byte[] nonce  = Arrays.copyOfRange(packet, 22, 34);
-    byte[] ct     = Arrays.copyOfRange(packet, 34, packet.length);
+    SecretKeySpec key = new SecretKeySpec(pbkdf2(passphrase, salt), "AES");
 
-    Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-    cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(pbkdf2(passphrase, salt), "AES"), new GCMParameterSpec(128, nonce));
-    cipher.updateAAD(header);
-    try {
-      return cipher.doFinal(ct);
-    } catch (javax.crypto.AEADBadTagException e) {
-      throw new WrongPassphraseException();
-    } catch (javax.crypto.BadPaddingException e) {
-      throw new WrongPassphraseException();
+    for (byte[] reading : packets) {
+      Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+      cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(128, nonce));
+      cipher.updateAAD(header);
+      try {
+        return cipher.doFinal(reading, 34, reading.length - 34);
+      } catch (javax.crypto.BadPaddingException e) {
+        // wrong passphrase, a damaged file, or simply the wrong length
+      }
     }
+    throw new WrongPassphraseException();
   }
 
   /** fOTR ID, like FR-7K2Q-9MXD: the first 40 bits of SHA-256 of a public key. */

@@ -7,10 +7,11 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test, { beforeEach } from 'node:test';
 import { decodeAddress, encodeAddress, fotrId, hex, unhex, validName } from './address.js';
-import { wavSamples } from './demodulate.js';
+import { wavSamples } from '../../assets/frosted/demodulate.js';
 import { openSoundKey } from '../../assets/frosted/fotr.js';
-import { checkSpend, makePair, openFrost, qoinLock, suggestPassword } from './soundkey.js';
+import { makePair, openFrost, openSpend, qoinLock, suggestPassword, wowneroKeys, person as personOf } from './soundkey.js';
 import { site } from './worker.js';
+import { isWowneroAddress } from './wownero.js';
 
 const vectors = JSON.parse(readFileSync(new URL('./address-vectors.json', import.meta.url), 'utf8'));
 const [password, spendPassword] = ['disposable test password', 'another disposable one'];
@@ -64,16 +65,41 @@ test('the Frost file opens in the app’s own reader and holds no spend key', as
   assert.equal(opened.qoinAlias, 'alice');
   assert.equal(Buffer.from(opened.sms.identity, 'base64').length, 69);
   assert.deepEqual(Object.keys(alice.person.data).sort(), ['app', 'frostchain', 'made', 'qoinAlias', 'sms', 'v']);
-  assert.deepEqual(alice.person.data.frostchain, { v: 1, address: alice.person.address });
+  assert.deepEqual(alice.person.data.frostchain, { v: 1, address: alice.person.address, wownero: alice.person.wownero });
 });
 
 test('the two files prove they belong together', async () => {
-  assert.equal(await checkSpend(wavSamples(alice.spendWav), spendPassword, alice.person.address), true);
-  assert.equal(await checkSpend(wavSamples(bob.spendWav), spendPassword, alice.person.address), false);
-  await assert.rejects(checkSpend(wavSamples(alice.spendWav), password, alice.person.address), /Wrong password/);
-  await assert.rejects(checkSpend(wavSamples(alice.frostWav), password, alice.person.address), /spend file/);
+  assert.equal((await openSpend(wavSamples(alice.spendWav), spendPassword, alice.person)).belongs, true);
+  assert.equal((await openSpend(wavSamples(bob.spendWav), spendPassword, alice.person)).belongs, false);
+  await assert.rejects(openSpend(wavSamples(alice.spendWav), password, alice.person), /Wrong password/);
+  await assert.rejects(openSpend(wavSamples(alice.frostWav), password, alice.person), /spend file/);
   await assert.rejects(openFrost(wavSamples(alice.frostWav), 'not the password at all'), /Wrong password/);
   await assert.rejects(makePair({ name: 'x', password, spendPassword: password }), /different password/);
+});
+
+test('Wownero keys and addresses match the shared vectors, and the spend file holds the key', async () => {
+  for (const v of vectors.wowneroKeys) assert.deepEqual(wowneroKeys(unhex(v.spend)), { address: v.address, spend: v.spend, view: v.view });
+  assert.ok(isWowneroAddress(vectors.wownero));
+  assert.ok(!isWowneroAddress(vectors.wownero.slice(0, -1) + (vectors.wownero.endsWith('2') ? '3' : '2')));
+  for (const bad of [vectors.addresses[0].address, '', null, 7]) assert.ok(!isWowneroAddress(bad));
+  const { wownero } = await openSpend(wavSamples(alice.spendWav), spendPassword, alice.person);
+  assert.equal(wownero.address, alice.person.wownero);
+  assert.match(wownero.address, /^W[a-zA-Z0-9]{96}$/);
+  assert.ok(!JSON.stringify(alice.person.data).includes(wownero.spend));
+});
+
+test('a file with only a Qoin address still claims, and signing covers the Wownero address', async () => {
+  const { wownero, ...frostchain } = alice.person.data.frostchain;
+  const older = await personOf({ ...alice.person.data, frostchain });
+  const claim = older.request('claim', 'alice');
+  assert.equal('wownero' in claim, false);
+  assert.equal((await post({ ...claim, wownero }))[1].error, 'bad_signature');
+  assert.equal((await post(claim))[0], 201);
+  assert.equal((await (await get('/api/names/alice')).json()).wownero, null);
+  assert.equal((await post({ ...alice.person.request('claim', 'alice', Date.now() + 5), wownero: bob.person.wownero }))[1].error, 'bad_signature');
+  assert.equal((await post({ ...alice.person.request('claim', 'alice', Date.now() + 5), wownero: 'Wo' }))[1].error, 'bad_address');
+  assert.equal((await post(alice.person.request('claim', 'alice', Date.now() + 5)))[0], 200);
+  assert.equal((await (await get('/api/names/alice')).json()).wownero, alice.person.wownero);
 });
 
 test('a file from before addresses existed keeps its identity and gains one', async () => {
@@ -103,7 +129,7 @@ test('both files survive a music site’s re-encoding', async () => {
       ['b.mp3', '-ac', '2', '-ar', '44100', '-b:a', '128k', '-af', 'adelay=333|333,apad=pad_dur=1,volume=0.4']]) {
       assert.equal((await openFrost(through(alice.frostWav, name, ...args), password)).address, alice.person.address, args.join(' '));
     }
-    assert.equal(await checkSpend(through(alice.spendWav, 's.opus', '-b:a', '48k'), spendPassword, alice.person.address), true);
+    assert.equal((await openSpend(through(alice.spendWav, 's.opus', '-b:a', '48k'), spendPassword, alice.person)).belongs, true);
   } finally { rmSync(dir, { recursive: true }); }
 });
 
@@ -155,7 +181,7 @@ test('pages work on every address, with amounts', async () => {
   await post(alice.person.request('claim', 'alice'));
   for (const [path, host] of [['/alice', 'names.example'], ['/', 'alice.qoin.me'], ['/', 'alice.frost.me'], ['/alice.frostchain', 'names.example']]) {
     const page = await (await get(path, host)).text();
-    assert.ok(page.includes(alice.person.address) && page.includes(alice.person.fotrId), host + path);
+    assert.ok(page.includes(alice.person.address) && page.includes(alice.person.wownero) && page.includes(alice.person.fotrId), host + path);
   }
   assert.match(await (await get('/12.5', 'alice.qoin.me')).text(), /12\.5 QOIN/);
   assert.equal((await get('/alice/<b>')).status, 404);

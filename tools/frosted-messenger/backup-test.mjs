@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-const source=await readFile('assets/frosted/fotr.js','utf8');
-const {makeSoundKey,openSoundKey}=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
+import {makeSoundKey,openSoundKey} from '../../assets/frosted/fotr.js';
 const passphrase='disposable-build-fixture-only';
 const first=await makeSoundKey({jid:'fixture@example.invalid',password:'not-a-real-password',passphrase,existing:null});
 const reopened=await openSoundKey(first.wav,passphrase);
@@ -29,6 +28,7 @@ if(nativePath){
   assert.equal(recovered.qoinAlias,native.qoinAlias);
   assert.deepEqual(recovered.sms,native.sms);
   assert.match(native.frostchain.address,/^fr/);
+  assert.match(native.frostchain.wownero,/^Wo/);
   assert.deepEqual(recovered.frostchain,native.frostchain);
   console.log('Native WAV opens in Chat; changing password preserves alias and Phone keys.');
 }
