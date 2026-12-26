@@ -166,7 +166,26 @@ def second_phone():
     else:raise RuntimeError('Second phone did not start')
     for scale in ('window_animation_scale','transition_animation_scale','animator_duration_scale'):adb('shell','settings','put','global',scale,'0')
     time.sleep(10)
+def sim_state():
+    return 'SIM '+adb('shell','getprop','gsm.sim.state').strip()+', network '+adb('shell','getprop','gsm.operator.alpha').strip()
+def wait_for_sim():
+    end=time.monotonic()+150
+    while 'LOADED' not in sim_state():
+        if time.monotonic()>end:raise RuntimeError('The emulator itself has no SIM: '+sim_state())
+        time.sleep(2)
+    print(sim_state())
+def explain():
+    """Both phones' side of a text that did not arrive."""
+    for port in ('5554','5556'):
+        use(port)
+        screen(port+' · '+sim_state())
+        print(adb('logcat','-d','-s','SmsListener','SmsReceiveJob','SmsSendJob','SmsSentJob','SmsDecryptJob','AutoEncrypt','FrostedKeyRelay','SmsDeliveryListener')[-5000:])
+        print('\n'.join(l for l in adb('logcat','-b','radio','-d').splitlines() if 'SMS' in l.upper())[-3000:])
+def arrives(words,desc):
+    try:return wait_for(says(words,P),desc,90)
+    except RuntimeError:explain();raise
 def turn_on_sms():
+    wait_for_sim()
     start(STORE)
     if not ask_for_role():raise RuntimeError('Android refused the SMS role')
     wait_for(lambda n:n.get('content-desc','').casefold()=='more options' and n.get('package')==P,'Conversations did not open',90)
@@ -193,11 +212,11 @@ open_chat('5556')
 wait_for(is_text('Not encrypted'),'New conversation does not say it is not encrypted')
 send('firsttext')
 use('5556');open_chat('5554')
-wait_for(says('firsttext',P),'First text did not arrive',90)
+arrives('firsttext','First text did not arrive')
 encrypted('second phone')
 use('5554');encrypted('first phone')
 send('secrettext')
-use('5556');wait_for(says('secrettext',P),'Encrypted text did not arrive or open',90)
+use('5556');arrives('secrettext','Encrypted text did not arrive or open')
 send('secretreply')
 use('5554');wait_for(says('secretreply',P),'Encrypted reply did not arrive or open',90)
 screen('first phone at the end')
