@@ -124,6 +124,9 @@ android {
         versionCode 234
         versionName "0.15.28-frozen-messenger"
 
+        // Qore relay nodes, HOST:PORT with commas between. While this is empty the app shows no rooms.
+        buildConfigField "String", "RELAY_NODES", "\"\""
+
         minSdkVersion 19
         targetSdkVersion 26
 
@@ -150,6 +153,8 @@ android {
 
     buildTypes {
         debug {
+            // Only for the emulator test: a node on the computer that runs the emulator.
+            buildConfigField "String", "RELAY_NODES", "\"10.0.2.2:47301\""
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard.cfg'
             testProguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard.cfg'

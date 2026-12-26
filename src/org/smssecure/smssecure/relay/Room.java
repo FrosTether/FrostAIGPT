@@ -74,6 +74,7 @@ final class Room {
   static Room fromKeys(JSONObject json) throws JSONException {
     Room room = new Room();
     room.id = json.getString("room");
+    if (!room.id.matches("[0-9a-f]{32}")) throw new JSONException("Bad room id");
     room.name = json.getString("name");
     room.owner = json.getString("owner");
     room.turn = json.getInt("turn");

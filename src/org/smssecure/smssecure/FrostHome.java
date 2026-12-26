@@ -2,7 +2,6 @@ package org.smssecure.smssecure;
 
 import android.app.Activity;
 import android.content.Intent;
-import android.database.Cursor;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Rect;
@@ -12,7 +11,6 @@ import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
 import android.os.Build;
-import android.provider.ContactsContract.CommonDataKinds.Phone;
 import android.support.v7.app.AlertDialog;
 import android.text.InputType;
 import android.text.SpannableString;
@@ -25,7 +23,6 @@ import android.view.animation.DecelerateInterpolator;
 import android.webkit.*;
 import android.widget.*;
 import java.io.*;
-import java.security.MessageDigest;
 import java.util.Arrays;
 import org.json.JSONObject;
 import org.smssecure.smssecure.crypto.*;
@@ -34,8 +31,7 @@ import org.smssecure.smssecure.util.Base64;
 
 /** A shared shell, with no JavaScript access to SMS, keys, file paths or Android intents. */
 final class FrostHome {
-  private static final int OPEN=0x3E10, SAVE=0x3E11, CHAT_PICK=0x3E12, CHAT_SAVE=0x3E13, CHAT_CONTACT=0x3E14;
-  private static final int MAX_CHAT_BACKUP=4*1024*1024;
+  private static final int OPEN=0x3E10, SAVE=0x3E11, ROOM_PICTURE=0x3E12;
   private static final int GOLD=0xffffcc1a, LINE=0xffc39a2c, INK=0xff0a0a0c;
   private static final String NAMES="https://me.finux.tech";
   private static final String HOST="appassets.androidplatform.net";
@@ -49,11 +45,10 @@ final class FrostHome {
   private final FrameLayout phone,tabs;
   private final View marker;
   private WebView web;
-  private DirectChat direct;
-  private final LinearLayout inbox;
+  private FrozenRooms rooms;
   private boolean menu;
-  private byte[] pending, pendingChatBackup;
-  private ValueCallback<Uri[]> pendingChatFile;
+  private byte[] pending;
+  private ValueCallback<Uri[]> pendingPicture;
   private int selected;
   private boolean unlocked=true,closed,busy;
 
@@ -64,7 +59,7 @@ final class FrostHome {
     root=column(); bar=column(); bar.setOrientation(LinearLayout.HORIZONTAL);
     phone=new FrameLayout(a); phone.setId(R.id.frozen_phone);
     root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{0xff2a2412,INK,INK,0xff141926}));
-    inbox=column(); online=column();
+    online=column();
     tabs=new FrameLayout(a); tabs.setBackground(pill(0xcc121216,LINE));
     marker=new View(a); marker.setBackground(pill(GOLD,GOLD));
     tabs.addView(marker,new FrameLayout.LayoutParams(0,-1)); tabs.addView(bar,-1,-1);
@@ -73,8 +68,6 @@ final class FrostHome {
     root.addView(tabs,tabSpace);
     root.addView(phone,new LinearLayout.LayoutParams(-1,0,1));
     root.addView(online,new LinearLayout.LayoutParams(-1,0,1));
-    root.addView(inbox,new LinearLayout.LayoutParams(-1,0,1));
-    inbox.setVisibility(View.GONE);
     String[] names={"Phone","Meta","Chat"};
     for(int i=0;i<names.length;i++){
       final int index=i;
@@ -89,6 +82,7 @@ final class FrostHome {
       int want=root.getRootView().getHeight()-seen.bottom>dp(160)?View.GONE:View.VISIBLE;
       if(tabs.getVisibility()!=want)tabs.setVisibility(want);
     });
+    if(FrozenRooms.joined(a))rooms=new FrozenRooms(a,master);
     a.setContentView(root); select(homeTab());
   }
   private int dp(int n){return Math.round(n*a.getResources().getDisplayMetrics().density);}
@@ -132,6 +126,12 @@ final class FrostHome {
   private int homeTab(){return a.phoneReady()?0:2;}
   /** Back closes Identity and backup, returns to the home tab, then leaves the app. */
   boolean back(){
+    if(web!=null){
+      // The rooms screens go back one step at a time, then to the Chat tab.
+      final WebView shown=web;
+      shown.evaluateJavascript("window.frozenBack?window.frozenBack():false",went->{if(!closed&&web==shown&&!"true".equals(went))select(2);});
+      return true;
+    }
     if(menu){select(selected);return true;}
     int home=homeTab();
     if(selected==home)return false;
@@ -145,22 +145,19 @@ final class FrostHome {
     if(!now) a.disablePhoneFragment();
     if(selected==0) select(0);
   }
-  void close(){audio.close(); closed=true; unlocked=false; pending=null; removeWeb();}
+  void close(){audio.close(); if(rooms!=null)rooms.close(); closed=true; unlocked=false; pending=null; removeWeb();}
   private void removeWeb(){
-    if(direct!=null){direct.close();direct=null;}
-    inbox.removeAllViews();
     online.removeAllViews();
-    if(pendingChatFile!=null){pendingChatFile.onReceiveValue(null);pendingChatFile=null;}
-    wipe(pendingChatBackup);pendingChatBackup=null;
+    if(pendingPicture!=null){pendingPicture.onReceiveValue(null);pendingPicture=null;}
+    if(rooms!=null)rooms.show(null);
     if(web!=null){web.stopLoading();web.destroy();web=null;}
   }
   private void select(int index){showTab(index,false);}
   private void showTab(int index,boolean settings){
     if(closed)return;
-    if(!unlocked||(selected==1 && direct==null))removeWeb();
+    removeWeb();
     selected=index; menu=settings; mark(true);
     online.removeAllViews();
-    inbox.setVisibility(View.GONE);
     boolean phoneReady=a.phoneReady();
     boolean showPhone=index==0 && phoneReady;
     phone.setVisibility(showPhone?View.VISIBLE:View.GONE);
@@ -190,12 +187,13 @@ final class FrostHome {
       action(box,"Open private WAV (device or Drive)",v->pick());
       action(box,"Restore identity from another phone’s WAV",v->keyFlow.startRestore());
       action(box,"Link a Frost.me key or save a backup",v->a.openFrostIdentity(sub));
-      action(box,"Export public Frost.me contact card",v->prompt(true));
+      action(box,"Export public Frost.me contact card",v->promptCard());
       if(localAlias==null)action(box,"My .frostchain link",v->frostchainLink());
       return;
     }
     if(index==2){
       if(localAlias!=null)aliasCard(box);
+      if(FrozenRooms.ready())action(box,"Open rooms",v->openRooms());
       box.addView(label("Text anyone. When they have Frozen Messenger too, your texts to each other become encrypted."));
       action(box,"Text someone",v->select(0));
       action(box,"Share my FrostOpus key",v->audio.shareOpus());
@@ -303,19 +301,14 @@ final class FrostHome {
     try{a.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("audio/*"),OPEN);}
     catch(Exception e){note("No document picker available.");}
   }
-  private void prompt(boolean card){
+  private void promptCard(){
     EditText field=new EditText(a);field.setSingleLine(true);
-    field.setHint(card?"yourname.frost.me":"user@provider.example");
-    if(card && localAlias!=null) field.setText(localAlias+".frost.me");
-    new AlertDialog.Builder(a).setTitle(card?"Public identity name":(selected==1?"Gateway contact JID":"Full XMPP username"))
-      .setMessage(card?"This public card contains a self-asserted name and public keys only. It contains no phone number. A name alone does not prove ownership.":(selected==1?"Use a gateway configured with your XMPP provider.":"Enter their full address, including the server."))
+    field.setHint("yourname.frost.me");
+    if(localAlias!=null) field.setText(localAlias+".frost.me");
+    new AlertDialog.Builder(a).setTitle("Public identity name")
+      .setMessage("This public card contains a self-asserted name and public keys only. It contains no phone number. A name alone does not prove ownership.")
       .setView(field).setNegativeButton(android.R.string.cancel,null)
-      .setPositiveButton(android.R.string.ok,(d,w)->{
-        String s=field.getText().toString().trim();
-        if(card)exportCard(s);
-        else if(s.matches("[a-zA-Z0-9._+=-]{1,128}@[a-zA-Z0-9.-]{1,190}"))chat(s);
-        else note("Enter a full XMPP address.");
-      }).show();
+      .setPositiveButton(android.R.string.ok,(d,w)->exportCard(field.getText().toString().trim())).show();
   }
   private void exportCard(String name){
     if(!unlocked||busy)return;
@@ -340,31 +333,12 @@ final class FrostHome {
   private static void wipe(byte[] value){if(value!=null)Arrays.fill(value,(byte)0);}
   boolean result(int request,int result,Intent data){
     if(keyFlow.onActivityResult(request,result,data)||audio.onActivityResult(request,result,data))return true;
-    if(request==CHAT_PICK){
-      ValueCallback<Uri[]> cb=pendingChatFile;pendingChatFile=null;
+    if(request==ROOM_PICTURE){
+      ValueCallback<Uri[]> cb=pendingPicture;pendingPicture=null;
       if(cb!=null){
         Uri picked=result==Activity.RESULT_OK&&data!=null?data.getData():null;
         cb.onReceiveValue(picked!=null&&"content".equals(picked.getScheme())?new Uri[]{picked}:null);
       }
-      return true;
-    }
-    if(request==CHAT_CONTACT){
-      Uri picked=result==Activity.RESULT_OK&&data!=null?data.getData():null;
-      if(picked!=null&&"content".equals(picked.getScheme()))usePickedNumber(picked);
-      return true;
-    }
-    if(request==CHAT_SAVE){
-      byte[] bytes=pendingChatBackup;pendingChatBackup=null;
-      Uri dest=result==Activity.RESULT_OK&&data!=null?data.getData():null;
-      if(bytes==null||dest==null||!"content".equals(dest.getScheme())||closed||!unlocked){wipe(bytes);return true;}
-      new Thread(()->{
-        try(OutputStream out=a.getContentResolver().openOutputStream(dest,"wt")){
-          if(out==null)throw new IOException("No output stream");
-          out.write(bytes);out.flush();
-          a.runOnUiThread(()->note("Encrypted Chat backup saved."));
-        }catch(Exception e){a.runOnUiThread(()->note("Chat backup save failed."));}
-        finally{wipe(bytes);}
-      },"ChatBackup").start();
       return true;
     }
     if(request!=OPEN&&request!=SAVE)return false;
@@ -402,71 +376,38 @@ final class FrostHome {
       }).create());
     return true;
   }
-  /** The system picker grants access to this one row, so no contacts permission is needed. */
-  private void usePickedNumber(Uri row){
-    final WebView target=web;
-    if(target==null)return;
-    new Thread(()->{
-      String number=null;
-      try(Cursor c=a.getContentResolver().query(row,new String[]{Phone.NORMALIZED_NUMBER,Phone.NUMBER},null,null,null)){
-        if(c!=null&&c.moveToFirst())number=c.isNull(0)?c.getString(1):c.getString(0);
-      }catch(Exception ignored){}
-      final String value=number;
-      a.runOnUiThread(()->{
-        if(closed||!unlocked||web!=target||!localChatPage(target.getUrl()))return;
-        if(value==null){note("Could not read that contact's number.");return;}
-        target.evaluateJavascript("window.frostedPhone && window.frostedPhone.picked("+JSONObject.quote(value)+")",null);
-      });
-    },"PickedNumber").start();
-  }
+  /** The rooms screens are the app's own files. The page can't reach the network: everything else is answered with nothing. */
   private WebResourceResponse resource(String url){
     Uri uri=Uri.parse(url);
-    if(!HOST.equals(uri.getHost()))return "https".equals(uri.getScheme())?null:empty();
-    if(!"https".equals(uri.getScheme()))return empty();
     String path=uri.getPath();
-    if(path==null||!path.matches("/[a-zA-Z0-9_./-]+")||path.contains(".."))return empty();
-    String type=path.endsWith(".js")?"application/javascript":path.endsWith(".css")?"text/css":
-        path.endsWith(".wasm")?"application/wasm":path.endsWith(".json")?"application/json":
-        path.endsWith(".html")?"text/html":path.endsWith(".ttf")?"font/ttf":
-        path.endsWith(".svg")?"image/svg+xml":"image/png";
-    try{return new WebResourceResponse(type,null,a.getAssets().open("frosted"+path));}
+    if(!"https".equals(uri.getScheme())||!HOST.equals(uri.getHost())||path==null||!path.matches("/[a-z]+\\.(html|js|css)"))return empty();
+    String type=path.endsWith(".js")?"application/javascript":path.endsWith(".css")?"text/css":"text/html";
+    try{return new WebResourceResponse(type,"UTF-8",a.getAssets().open("frosted"+path));}
     catch(IOException e){return empty();}
   }
   private WebResourceResponse empty(){return new WebResourceResponse("text/plain","UTF-8",new ByteArrayInputStream(new byte[0]));}
-  private void chat(String gateway){
-    if(!unlocked)return;
-    if(Build.VERSION.SDK_INT<28){note("Online chat requires Android 9 or newer.");return;}
-    removeWeb();
-    LinearLayout surface=selected==2?inbox:online;
-    if(gateway!=null && selected==1)surface.addView(label("Gateway · Messages may be readable by the bridge."));
-    if(selected==2){
-      LinearLayout controls=column(); controls.setOrientation(LinearLayout.HORIZONTAL);
-      surface.addView(controls,-1,-2);
-      nativeChatAction(controls,"New chat",v->web.evaluateJavascript("window.newConversation && window.newConversation()",null));
-      nativeChatAction(controls,"Quantum",v->{if(direct!=null)direct.open();});
-      nativeChatAction(controls,"Account",v->showTab(2,true));
-    }
+  private void openRooms(){
+    if(closed)return;
+    if(rooms==null)rooms=new FrozenRooms(a,master);
+    rooms.whenReady(()->{if(!closed&&selected==2&&!menu&&web==null)showRooms();});
+  }
+  private void showRooms(){
+    online.removeAllViews();
     web=new WebView(a); web.setBackgroundColor(INK);
-    if(selected==2)direct=new DirectChat(a,audio,master,sub,web);
     WebSettings settings=web.getSettings();
     settings.setAllowFileAccess(false); settings.setAllowContentAccess(false);
     settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
     settings.setDomStorageEnabled(true);settings.setJavaScriptEnabled(true);
     settings.setGeolocationEnabled(false);
-    settings.setMediaPlaybackRequiresUserGesture(true);
-    // The bridge receives bounded ciphertext for native verification, writes a user-selected backup through Android SAF and
-    // opens the system contact picker, which returns one number the user taps.
-    // It also signs phone directory requests with a key that stays in Android's keystore.
-    // It does not expose SMS, private keys, paths or account credentials.
-    web.addJavascriptInterface(new ChatBackupBridge(web),"FrostedBackup");
+    // The page can ask for what the screens show and pass on what is tapped. It never gets a private key or an SMS.
+    web.addJavascriptInterface(rooms.bridge(),"FrozenRooms");
     web.setWebChromeClient(new WebChromeClient(){
       @Override public boolean onShowFileChooser(WebView view,ValueCallback<Uri[]> callback,FileChooserParams params){
-        if(view!=web||closed||!unlocked||selected!=2){callback.onReceiveValue(null);return true;}
-        if(pendingChatFile!=null)pendingChatFile.onReceiveValue(null);
-        pendingChatFile=callback;
-        try{a.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-            .setType(pickType(params)),CHAT_PICK);}
-        catch(Exception e){pendingChatFile=null;callback.onReceiveValue(null);note("No file picker available.");}
+        if(view!=web||closed){callback.onReceiveValue(null);return true;}
+        if(pendingPicture!=null)pendingPicture.onReceiveValue(null);
+        pendingPicture=callback;
+        try{a.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"),ROOM_PICTURE);}
+        catch(Exception e){pendingPicture=null;callback.onReceiveValue(null);note("No file picker available.");}
         return true;
       }
     });
@@ -478,18 +419,9 @@ final class FrostHome {
         return true;
       }
     });
-    surface.addView(web,new LinearLayout.LayoutParams(-1,0,1));
-    web.loadUrl("https://"+HOST+"/index.html"+(gateway==null?"":"?gateway="+Uri.encode(gateway)));
-  }
-  private void nativeChatAction(LinearLayout row,String title,View.OnClickListener listener){
-    TextView t=label(title); t.setTextColor(0xffffdc6b); t.setGravity(17); t.setMinHeight(dp(48)); t.setFocusable(true);
-    t.setPadding(dp(4),dp(6),dp(4),dp(6));t.setTextSize(14);t.setOnClickListener(listener);
-    row.addView(t,new LinearLayout.LayoutParams(0,-2,1));
-  }
-  /** Chat asks for sound keys and for pictures; show the files that fit. */
-  private static String pickType(WebChromeClient.FileChooserParams params){
-    String asked=Arrays.toString(params.getAcceptTypes());
-    return asked.contains("audio")||asked.contains(".wav")||asked.contains(".opus")?"audio/*":asked.contains("image")?"image/*":"*/*";
+    rooms.show(web);
+    online.addView(web,new LinearLayout.LayoutParams(-1,0,1));
+    web.loadUrl("https://"+HOST+"/index.html");
   }
   /** Links come from other people, so show where one leads before leaving the app. */
   private void confirmLink(Uri link){
@@ -500,56 +432,5 @@ final class FrostHome {
         try{a.startActivity(new Intent(Intent.ACTION_VIEW,link).addCategory(Intent.CATEGORY_BROWSABLE));}
         catch(Exception e){note("No app can open this link.");}
       }).show();
-  }
-  private static boolean localChatPage(String url){
-    if(url==null)return false;
-    Uri u=Uri.parse(url);
-    return "https".equals(u.getScheme())&&HOST.equals(u.getHost())&&"/index.html".equals(u.getPath());
-  }
-  private final class ChatBackupBridge{
-    private final WebView sender;
-    ChatBackupBridge(WebView sender){this.sender=sender;}
-    @JavascriptInterface public void receiveDirect(String me,String peer,String packet){
-      if(packet==null||packet.length()>16000||me==null||peer==null||me.length()>320||peer.length()>320)return;
-      a.runOnUiThread(()->{
-        if(!closed&&unlocked&&web==sender&&direct!=null&&localChatPage(sender.getUrl()))direct.receive(me,peer,packet);
-      });
-    }
-    /** This phone's public key, or "" if it can't make one. */
-    @JavascriptInterface public String deviceKey(){
-      if(closed||!unlocked||web!=sender)return "";
-      try{return DeviceKey.publicKey();}catch(Exception e){return "";}
-    }
-    /** Signs phone directory requests only; DeviceKey adds a fixed prefix. */
-    @JavascriptInterface public String signRequest(String request){
-      if(closed||!unlocked||web!=sender||request==null||request.length()>4096)return "";
-      try{return DeviceKey.sign(request);}catch(Exception e){return "";}
-    }
-    @JavascriptInterface public void pickContact(){
-      a.runOnUiThread(()->{
-        if(closed||!unlocked||web!=sender||selected!=2||!localChatPage(sender.getUrl()))return;
-        try{a.startActivityForResult(new Intent(Intent.ACTION_PICK,Phone.CONTENT_URI),CHAT_CONTACT);}
-        catch(Exception e){note("No contacts app available.");}
-      });
-    }
-    @JavascriptInterface public void saveBackup(String base64){
-      if(base64==null||base64.length()>MAX_CHAT_BACKUP*4/3+4)return;
-      byte[] decoded;
-      try{decoded=android.util.Base64.decode(base64,android.util.Base64.DEFAULT);}
-      catch(IllegalArgumentException invalid){return;}
-      if(decoded.length<44||decoded.length>MAX_CHAT_BACKUP||decoded[0]!='R'||decoded[1]!='I'||
-          decoded[2]!='F'||decoded[3]!='F'||decoded[8]!='W'||decoded[9]!='A'||decoded[10]!='V'||decoded[11]!='E'){
-        wipe(decoded);return;
-      }
-      a.runOnUiThread(()->{
-        if(closed||!unlocked||web!=sender||selected!=2||pendingChatBackup!=null||
-            !localChatPage(sender.getUrl())){wipe(decoded);return;}
-        pendingChatBackup=decoded;
-        try{a.startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
-            .addCategory(Intent.CATEGORY_OPENABLE).setType("audio/wav")
-            .putExtra(Intent.EXTRA_TITLE,"Frozen-Messenger-Chat-Backup.wav"),CHAT_SAVE);}
-        catch(Exception e){wipe(pendingChatBackup);pendingChatBackup=null;note("No save location available.");}
-      });
-    }
   }
 }

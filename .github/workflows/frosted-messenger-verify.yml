@@ -33,12 +33,9 @@ jobs:
           javac -d "$RUNNER_TEMP/alias-test" src/org/smssecure/smssecure/crypto/FotrAliasPolicy.java src/org/smssecure/smssecure/crypto/FotrSoundKey.java tools/frosted-messenger/AliasBackupTest.java
           java -cp "$RUNNER_TEMP/alias-test" AliasBackupTest "$RUNNER_TEMP/alias-test/native.wav"
           node tools/frosted-messenger/backup-test.mjs "$RUNNER_TEMP/alias-test/native.wav"
-          node tools/frosted-messenger/direct-test.mjs
-          node tools/frosted-messenger/signin-test.mjs
-          node tools/frosted-messenger/rooms-test.mjs
-          node --input-type=module --check < assets/frosted/chat.js
+          node tools/frosted-messenger/links-test.mjs
+          node --input-type=module --check < assets/frosted/rooms.js
           node --input-type=module --check < assets/frosted/phone.js
-          node --input-type=module --check < assets/frosted/home.js
           node --test server/phone-directory/test.mjs
           (cd server/frostchain-names && npm ci --ignore-scripts --no-audit --no-fund && npm run build)
           git diff --exit-code -- server/frostchain-names/dist
@@ -70,6 +67,9 @@ jobs:
           cargo build --locked --release -q -p qore-relay
           curl -fsSL --retry 5 --retry-all-errors -o "$DIR/json.jar" https://repo.maven.apache.org/maven2/org/json/json/20160810/json-20160810.jar
           cd "$GITHUB_WORKSPACE"
+          # The emulator test below uses these to join a room from the computer.
+          mkdir -p "$DIR/out"
+          javac -nowarn -cp "$DIR/json.jar:$RUNNER_TEMP/audio-test/bc.jar" -d "$DIR/out" src/org/smssecure/smssecure/relay/*.java tools/relay/RelayTest.java
           bash tools/relay/test.sh "$DIR/node/target/release/qore-relay" "$DIR/json.jar:$RUNNER_TEMP/audio-test/bc.jar"
       - name: Compile unified Android app without release credentials
         run: |
@@ -106,7 +106,7 @@ jobs:
           target: google_apis
           arch: x86_64
           disable-animations: true
-          script: bash tools/frosted-messenger/android-smoke.sh && python3 tools/frosted-messenger/android-alias-ui.py
+          script: bash tools/frosted-messenger/android-smoke.sh && python3 tools/frosted-messenger/android-alias-ui.py && python3 tools/frosted-messenger/android-rooms.py "$RUNNER_TEMP/relay-test/node/target/release/qore-relay" "$RUNNER_TEMP/relay-test/json.jar:$RUNNER_TEMP/audio-test/bc.jar:$RUNNER_TEMP/relay-test/out"
       - name: Turn on SMS by tapping, on Android 15
         uses: reactivecircus/android-emulator-runner@v2
         with:

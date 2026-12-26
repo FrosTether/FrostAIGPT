@@ -14,6 +14,7 @@ import java.util.List;
 /**
  * The app's own rooms code on several phones, over real Qore relay nodes that pass messages to each other.
  * Usage: RelayTest HOST:PORT HOST:PORT [lock]
+ *    or: RelayTest HOST:PORT guest CODE PIN WORD   joins a room, says WORD and waits for an answer in the room
  */
 public class RelayTest {
   static class Phone implements PhoneKey, Rooms.Host {
@@ -52,7 +53,7 @@ public class RelayTest {
     interface Is { boolean ok(JSONObject e); }
     /** Waits for an event, now or earlier, and forgets it and all before it. */
     synchronized JSONObject wait(String what, Is is) throws Exception {
-      long until = System.currentTimeMillis() + 40_000;
+      long until = System.currentTimeMillis() + (name.equals("Guest") ? 120_000 : 40_000);
       while (true) {
         for (int i = 0; i < events.size(); i++) if (is.ok(events.get(i))) { JSONObject e = events.get(i); events.subList(0, i + 1).clear(); return e; }
         long left = until - System.currentTimeMillis();
@@ -98,7 +99,17 @@ public class RelayTest {
     System.out.println("Guessing PINs locks the code.");
   }
 
+  static void guest(String node, String code, String pin, String word) throws Exception {
+    Phone guest = new Phone("Guest", node);
+    guest.rooms.join(RoomCode.parse(code), pin);
+    guest.say(guest.room(2).getString("room"), "g1", word);
+    JSONObject answer = guest.wait("an answer", e -> is(e, "message"));
+    System.out.println("answer: " + answer.getJSONObject("body").getString("text"));
+    guest.off();
+  }
+
   public static void main(String[] nodes) throws Exception {
+    if (nodes.length > 1 && nodes[1].equals("guest")) { guest(nodes[0], nodes[2], nodes[3], nodes[4]); return; }
     if (nodes.length > 2) { lock(nodes); return; }
     Phone ann = new Phone("Ann", nodes[0]), bo = new Phone("Bo", nodes[1]), cy = new Phone("Cy", nodes[0]), eve = new Phone("Eve", nodes[1]);
     ann.rooms.create("Lunch", "4821");
