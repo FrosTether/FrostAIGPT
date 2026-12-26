@@ -76,9 +76,6 @@ dependencies {
     // Frosted SMS: ML-KEM-768 for the post-quantum (hybrid) key exchange
     compile 'org.bouncycastle:bcprov-jdk15to18:1.80'
 
-    // Live connection to the relay; 3.12 is the line that still supports Android 4.4
-    compile 'com.squareup.okhttp3:okhttp:3.12.13'
-
     compile 'com.annimon:stream:1.2.1'
 
     compile 'com.fasterxml.jackson.core:jackson-annotations:2.8.7'
@@ -124,8 +121,8 @@ android {
     defaultConfig {
         // Frozen Messenger keeps the Frosted SMS app id, so it updates existing installs.
         applicationId "tech.finux.frosted.sms"
-        versionCode 232
-        versionName "0.15.26-frozen-messenger"
+        versionCode 234
+        versionName "0.15.28-frozen-messenger"
 
         minSdkVersion 19
         targetSdkVersion 26

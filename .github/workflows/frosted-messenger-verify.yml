@@ -40,7 +40,6 @@ jobs:
           node --input-type=module --check < assets/frosted/phone.js
           node --input-type=module --check < assets/frosted/home.js
           node --test server/phone-directory/test.mjs
-          (cd server/relay && npm ci --ignore-scripts --no-audit --no-fund && npm test)
           (cd server/frostchain-names && npm ci --ignore-scripts --no-audit --no-fund && npm run build)
           git diff --exit-code -- server/frostchain-names/dist
           mkdir -p "$RUNNER_TEMP/opus-test"
@@ -60,18 +59,18 @@ jobs:
           javac -cp "$DIR:$DIR/bc.jar" -d "$DIR" $C/FrostchainAddress.java tools/frosted-messenger/AddressTest.java
           java -cp "$DIR:$DIR/bc.jar" AddressTest server/frostchain-names/address-vectors.json
           (cd server/frostchain-names && node --test test.mjs)
-      - name: App relay code against a real relay
+      - name: PIN rooms on several phones over real Qore relay nodes
         run: |
           set -euo pipefail
           DIR="$RUNNER_TEMP/relay-test"
-          mkdir -p "$DIR/out"
-          M=https://repo.maven.apache.org/maven2
-          curl -fsSL --retry 5 --retry-all-errors -o "$DIR/okhttp.jar" $M/com/squareup/okhttp3/okhttp/3.12.13/okhttp-3.12.13.jar
-          curl -fsSL --retry 5 --retry-all-errors -o "$DIR/okio.jar" $M/com/squareup/okio/okio/1.15.0/okio-1.15.0.jar
-          curl -fsSL --retry 5 --retry-all-errors -o "$DIR/json.jar" $M/org/json/json/20160810/json-20160810.jar
-          CP="$DIR/okhttp.jar:$DIR/okio.jar:$DIR/json.jar:$RUNNER_TEMP/audio-test/bc.jar"
-          javac -cp "$CP" -d "$DIR/out" src/org/smssecure/smssecure/relay/*.java tools/relay/RelayTest.java
-          node tools/relay/relay-test.mjs "$CP:$DIR/out"
+          mkdir -p "$DIR/node" && cd "$DIR/node"
+          git init -q
+          git fetch -q --depth 1 https://github.com/FrosTether/frost-qore 99d747cfc62578706bf6f7938698aa413f43e54d
+          git checkout -q FETCH_HEAD
+          cargo build --locked --release -q -p qore-relay
+          curl -fsSL --retry 5 --retry-all-errors -o "$DIR/json.jar" https://repo.maven.apache.org/maven2/org/json/json/20160810/json-20160810.jar
+          cd "$GITHUB_WORKSPACE"
+          bash tools/relay/test.sh "$DIR/node/target/release/qore-relay" "$DIR/json.jar:$RUNNER_TEMP/audio-test/bc.jar"
       - name: Compile unified Android app without release credentials
         run: |
           chmod +x gradlew

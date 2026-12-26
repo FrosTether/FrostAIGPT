@@ -1,15 +1,13 @@
 package org.smssecure.smssecure.relay;
 
-import org.bouncycastle.crypto.digests.SHA256Digest;
-import org.bouncycastle.crypto.generators.HKDFBytesGenerator;
 import org.bouncycastle.crypto.generators.SCrypt;
-import org.bouncycastle.crypto.params.HKDFParameters;
 
 import java.util.Arrays;
 
 /**
- * The code people share to invite someone to a room. Together with the PIN it gives the proof the relay checks
- * and the key that opens the room's card. The code and PIN never go to the relay. See PROTOCOL.md, "Room codes".
+ * The code people share to invite someone to a room. It is a fingerprint of the room's invite key, so nobody can
+ * pass off another key as the room's. The PIN goes, sealed, to the members' phones, which check it and count wrong
+ * tries. No node ever sees anything to guess a PIN from. See tools/relay/ROOMS.md.
  */
 public final class RoomCode {
   // No 0, 1, I or O, which are easy to mix up when someone reads a code out.
@@ -20,7 +18,14 @@ public final class RoomCode {
 
   private RoomCode(byte[] code) { this.code = code; }
 
-  public static RoomCode create() { return new RoomCode(Bytes.random(16)); }
+  static RoomCode of(byte[] inviteAddress) {
+    return new RoomCode(Arrays.copyOf(Bytes.sha256(Bytes.join("qore-room-invite-v1".getBytes(Bytes.UTF8), inviteAddress)), 16));
+  }
+
+  boolean fits(byte[] inviteAddress) { return Arrays.equals(code, of(inviteAddress).code); }
+
+  /** Where the invite key is posted. Everyone with the code can look there. */
+  ViewKey notice() { return new ViewKey(Bytes.derive(code, "qore-room-notice-v1".getBytes(Bytes.UTF8), 32)); }
 
   /** Reads a code however it was typed or spaced. Null if it isn't one. */
   public static RoomCode parse(String text) {
@@ -62,41 +67,11 @@ public final class RoomCode {
     return text.toString();
   }
 
-  public byte[] bytes() { return code.clone(); }
-
-  public static RoomCode of(byte[] code) {
-    if (code.length != 16) throw new IllegalArgumentException("A room code is 16 bytes");
-    return new RoomCode(code.clone());
-  }
-
-  /** The room's address at the relay. */
-  public String roomId() { return Bytes.hex(Arrays.copyOf(derive(code, "id"), 16)); }
-
   /** Slow on purpose, so never call it on the main thread. */
-  public Entry with(String pin) {
-    if (!pin.matches("[0-9]{4,12}")) throw new IllegalArgumentException("A PIN is 4 to 12 digits");
-    byte[] stretched = SCrypt.generate(pin.getBytes(Bytes.UTF8), code, 32768, 8, 1, 32);
-    return new Entry(Bytes.hex(derive(stretched, "proof")), derive(stretched, "card"));
+  static byte[] proof(String pin, byte[] inviteAddress) {
+    if (!goodPin(pin)) throw new IllegalArgumentException("A PIN is 4 to 12 digits");
+    return SCrypt.generate(pin.getBytes(Bytes.UTF8), inviteAddress, 32768, 8, 1, 32);
   }
 
-  private static byte[] derive(byte[] key, String label) {
-    HKDFBytesGenerator hkdf = new HKDFBytesGenerator(new SHA256Digest());
-    hkdf.init(new HKDFParameters(key, null, ("frosted-room-v1 " + label).getBytes(Bytes.UTF8)));
-    byte[] out = new byte[32];
-    hkdf.generateBytes(out, 0, out.length);
-    return out;
-  }
-
-  /** What the right code and PIN open. */
-  public static final class Entry {
-    /** Sent to the relay when joining. */
-    public final String proof;
-    /** Never sent anywhere. */
-    final byte[] cardKey;
-
-    Entry(String proof, byte[] cardKey) { this.proof = proof; this.cardKey = cardKey; }
-
-    /** Sent to the relay when creating the room or changing its PIN. */
-    public String proofHash() { return Bytes.hex(Bytes.sha256(proof.getBytes(Bytes.UTF8))); }
-  }
+  public static boolean goodPin(String pin) { return pin.matches("[0-9]{4,12}"); }
 }
