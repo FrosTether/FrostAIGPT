@@ -273,7 +273,7 @@
     <!--EOF-->
     <string name="ApplicationPreferencesActivity_On">Establert</string>
     <string name="ApplicationPreferencesActivity_on">establert</string>
-    <string name="ApplicationPreferencesActivity_tap_to_make_silence_your_default_sms_app">Toca per fer que Silence sigui l\'aplicació de SMS per defecte</string>
+    <string name="ApplicationPreferencesActivity_tap_to_make_silence_your_default_sms_app">Toca per fer que Frozen Messenger sigui l\'aplicació de SMS per defecte</string>
     <string name="ApplicationPreferencesActivity_sms_disabled">SMS entrant desactivat</string>
     <string name="ApplicationPreferencesActivity_tap_to_change_your_default_sms_app">Toca per canviar l\'aplicació de SMS per defecte</string>
     <string name="ApplicationPreferencesActivity_sms_enabled">SMS entrant activat</string>

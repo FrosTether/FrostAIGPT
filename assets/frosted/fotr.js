@@ -130,9 +130,9 @@ export async function makeSoundKey({ jid, password, passphrase, existing }) {
 export async function openSoundKey(wavBuffer, passphrase) {
   const packet = wavToBytes(wavBuffer);
   if (packet.length < 5 + 1 + 16 + 12 + 16 || MAGIC.some((b, i) => packet[i] !== b)) {
-    throw new Error('This isn\u2019t a Frosted fOTR sound key.');
+    throw new Error('This isn\u2019t an fOTR sound key.');
   }
-  if (packet[5] !== ALG) throw new Error('This sound key was made by a newer version of Frosted.');
+  if (packet[5] !== ALG) throw new Error('This sound key was made by a newer version of Frozen Messenger.');
   const header = packet.slice(0, 22);
   const salt = packet.slice(6, 22);
   const nonce = packet.slice(22, 34);
@@ -154,7 +154,7 @@ function validAlias(label) {
 
 async function readSealed(plain) {
   const data = JSON.parse(new TextDecoder().decode(plain));
-  if (!data || typeof data !== 'object') throw new Error('This isn\u2019t a Frosted fOTR sound key.');
+  if (!data || typeof data !== 'object') throw new Error('This isn\u2019t an fOTR sound key.');
   if (data.fotr != null) await validateIdentity(data.fotr);
   const id = data.fotr ? await keyIdCode(unb64(data.fotr.spki)) : '';
   // Frosted SMS keeps its key under "sms" (or "identity" in its first version).

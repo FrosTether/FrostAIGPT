@@ -26,7 +26,7 @@ kuzviverenga. </string>
   <string name="ApplicationPreferencesActivity_sms_enabled">Kubvumidzwa kwetsamba pfupi dzirikupinda</string>
   <string name="ApplicationPreferencesActivity_tap_to_change_your_default_sms_app">Baya kuti ushandure hurongwa hwakarepo hweapp yetsamba pfupi</string>
   <string name="ApplicationPreferencesActivity_sms_disabled">Kurambidzwa kwetsamba pfupi dzirikupinda</string>
-  <string name="ApplicationPreferencesActivity_tap_to_make_silence_your_default_sms_app">Baya kuti Silence ite app yetsamba pfupi yako yamazuva ose</string>
+  <string name="ApplicationPreferencesActivity_tap_to_make_silence_your_default_sms_app">Baya kuti Frozen Messenger ite app yetsamba pfupi yako yamazuva ose</string>
   <string name="ApplicationPreferencesActivity_on">batidza</string>
   <string name="ApplicationPreferencesActivity_On">Batidza</string>
   <string name="ApplicationPreferencesActivity_off">dzima</string>
@@ -67,11 +67,11 @@ kuzviverenga. </string>
   <string name="ConversationItem_group_action_left">%1$s abuda muboka.</string>
   <string name="ConversationItem_click_for_details">Bayai pano kuti muwone zvizere</string>
   <string name="ConversationItem_unable_to_open_media">Kushaikwa kwe apu inokwanisa kuvhura midhiya iyi.</string>
-  <string name="ConversationItem_xmpp_address_update_silence">Kero yeXMPP. Natsa Silence kuti ubvumidze cherechedzo iyi.</string>
+  <string name="ConversationItem_xmpp_address_update_silence">Kero yeXMPP. Natsa Frozen Messenger kuti ubvumidze cherechedzo iyi.</string>
   <!--ConversationActivity-->
   <string name="ConversationActivity_initiate_secure_session_question">Totanga chikamu chakakwedekera here?</string>
   <string name="ConversationActivity_initiate_secure_session_with_s_question">Totanga chikamu chakakwedekera na %s here?</string>
-  <string name="ConversationActivity_detected_silence_initiate_session_question">Tagamuchira tsamba kubva kune munhu ane Silence, totanga chikamu chakakwedekera here?</string>
+  <string name="ConversationActivity_detected_silence_initiate_session_question">Tagamuchira tsamba kubva kune munhu ane Frozen Messenger, totanga chikamu chakakwedekera here?</string>
   <string name="ConversationActivity_abort_secure_session_confirmation">Tovhara sesheni yakakwedekera here?</string>
   <string name="ConversationActivity_are_you_sure_that_you_want_to_abort_this_secure_session_question">Unechokwadi kuti unoda kuvhara sesheni yakakwedekera here?</string>
   <string name="ConversationActivity_delete_thread_question">Dzima hutaurwa here?</string>

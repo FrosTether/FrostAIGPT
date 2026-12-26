@@ -53,9 +53,22 @@ wait_for(is_text('Create Qoin.me / Frost.me WAV'),'Named WAV action missing')
 assert_sms_denied()
 # Phone must show the optional role step, not force a permission prompt.
 click(wait_for(is_text('Phone'),'Phone tab'))
-wait_for(is_text('Choose Frosted as default SMS app'),'Default role must precede SMS permissions')
+wait_for(is_text('Choose Frozen Messenger as default SMS app'),'Default role must precede SMS permissions')
 assert_sms_denied()
 click(wait_for(is_text('Continue to Chat without SMS'),'Continue without carrier SMS'))
+def back_until(predicate,desc):
+    for _ in range(4):
+        if any(predicate(n) for n in nodes()): return
+        adb('shell','input','keyevent','4')
+        time.sleep(1.5)
+    raise RuntimeError(desc)
+def shown_id():
+    n=wait_for(lambda n:text(n).startswith('fotr id fr-') and n.get('package')==P,'Identity screen shows no fOTR ID')
+    return text(n)
+click(wait_for(is_text('Link a Frost.me key or save a backup'),'Identity screen action missing'))
+online_id=shown_id()
+back_until(is_text('Create Qoin.me / Frost.me WAV'),'Did not return from the identity screen')
+wait_for(is_text('Restore identity from another phone’s WAV'),'Restore action missing')
 click(wait_for(is_text('Create Qoin.me / Frost.me WAV'),'Named WAV action missing'))
 def fill(index,value):
     fs=fields()
@@ -95,3 +108,19 @@ click(wait_for(is_text('Unlock'),'Confirm unlock'))
 wait_for(lambda n:'ci-alias.qoin.me' in text(n) and 'ci-alias.frost.me' in text(n) and 'registry not verified' in text(n),'Alias not restored from WAV',seconds=90)
 assert_sms_denied()
 print('Actual Android cold start with SMS denied -> create -> save -> reopen both aliases passed; Phone role remains optional.')
+# The bundled XMPP client must reach its sign-in form inside the app's own WebView.
+click(wait_for(is_text('Open XMPP chat'),'XMPP action missing'))
+wait_for(lambda n:text(n).startswith('xmpp address') or text(n)=='log in','XMPP sign-in form did not load',seconds=90)
+print('Bundled XMPP client loaded its sign-in form.')
+# Turning Phone on must keep the identity that the saved WAV holds, not make a new one.
+adb('shell','cmd','role','add-role-holder','android.app.role.SMS',P)
+for perm in ['READ_PHONE_STATE','RECEIVE_SMS','RECEIVE_MMS','READ_SMS','SEND_SMS','READ_CONTACTS','WRITE_CONTACTS']:
+    adb('shell','pm','grant',P,'android.permission.'+perm)
+click(wait_for(is_text('Phone'),'Phone tab',handle=dismiss_known))
+click(wait_for(lambda n:n.get('content-desc','').casefold()=='more options' and n.get('package')==P,'Phone conversations did not open',handle=dismiss_known))
+click(wait_for(is_text('Your identity key'),'Identity menu item missing'))
+phone_id=shown_id()
+if phone_id!=online_id:raise RuntimeError('Phone made a different identity from the backed-up one: '+online_id+' / '+phone_id)
+crash=adb('logcat','-d','-s','AndroidRuntime:E')
+if 'Process: '+P+',' in crash:raise RuntimeError('App crashed:\n'+crash[-3000:])
+print('Phone turned on with the SMS role and kept the backed-up identity.')

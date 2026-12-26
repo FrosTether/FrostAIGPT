@@ -27,7 +27,7 @@
   <string name="ApplicationPreferencesActivity_sms_enabled">Получаване на SMS-и разрешено</string>
   <string name="ApplicationPreferencesActivity_tap_to_change_your_default_sms_app">Натисни, за да промениш SMS програмата по подразбиране</string>
   <string name="ApplicationPreferencesActivity_sms_disabled">Получаване на SMS-и изключено</string>
-  <string name="ApplicationPreferencesActivity_tap_to_make_silence_your_default_sms_app">Натисни, за да зададеш Silence като SMS програма по подразбиране</string>
+  <string name="ApplicationPreferencesActivity_tap_to_make_silence_your_default_sms_app">Натисни, за да зададеш Frozen Messenger като SMS програма по подразбиране</string>
   <string name="ApplicationPreferencesActivity_on">вкл</string>
   <string name="ApplicationPreferencesActivity_On">Включено</string>
   <string name="ApplicationPreferencesActivity_off">изкл</string>
@@ -69,11 +69,11 @@
   <string name="ConversationItem_group_action_left">%1$s напусна групата.</string>
   <string name="ConversationItem_click_for_details">Натисни за повече информация</string>
   <string name="ConversationItem_unable_to_open_media">Липсва приложение за отваряне на медията.</string>
-  <string name="ConversationItem_xmpp_address_update_silence">XMPP адрес. Обновете Silence, за да активирате тази функция.</string>
+  <string name="ConversationItem_xmpp_address_update_silence">XMPP адрес. Обновете Frozen Messenger, за да активирате тази функция.</string>
   <!--ConversationActivity-->
   <string name="ConversationActivity_initiate_secure_session_question">Започни сигурна сесия?</string>
   <string name="ConversationActivity_initiate_secure_session_with_s_question">Започни сигурна сесия с %s?</string>
-  <string name="ConversationActivity_detected_silence_initiate_session_question">Получено е съобщение от някой, който също използва Silence. Започни сигурна сесия?</string>
+  <string name="ConversationActivity_detected_silence_initiate_session_question">Получено е съобщение от някой, който също използва Frozen Messenger. Започни сигурна сесия?</string>
   <string name="ConversationActivity_abort_secure_session_confirmation">Потвърждение за прекратяване на сигурна сесия</string>
   <string name="ConversationActivity_are_you_sure_that_you_want_to_abort_this_secure_session_question">Сигурен ли си, че искаш да прекратиш сигурната сесия?</string>
   <string name="ConversationActivity_delete_thread_question">Изтрийте разговора?</string>
@@ -201,7 +201,7 @@
   <!--ExportFragment-->
   <string name="ExportFragment_export">Изнасяне</string>
   <string name="ExportFragment_export_plaintext_to_storage">Изнесяне некриптирано на диска?</string>
-  <string name="ExportFragment_warning_this_will_export_the_contents_of_your_messages_to_storage_in_plaintext">Внимание, това ще изнесе съдържанието на Вашите Silence съобщения на диска в некриптирана форма.</string>
+  <string name="ExportFragment_warning_this_will_export_the_contents_of_your_messages_to_storage_in_plaintext">Внимание, това ще изнесе съдържанието на Вашите Frozen Messenger съобщения на диска в некриптирана форма.</string>
   <string name="ExportFragment_cancel">Отказ</string>
   <string name="ExportFragment_exporting">Изнасяне</string>
   <string name="ExportFragment_exporting_plaintext_to_storage">Изнася се нешифриран архив на диска...</string>
@@ -225,7 +225,7 @@
   <string name="ImportExportActivity_export">Изнесяне</string>
   <!--ImportFragment-->
   <string name="ImportFragment_import_system_sms_database">Добави всички съществуващи SMS-и?</string>
-  <string name="ImportFragment_this_will_import_messages_from_the_system">Това ще внесе съобщенията от SMS приложението по подразбиране в Silence. 
+  <string name="ImportFragment_this_will_import_messages_from_the_system">Това ще внесе съобщенията от SMS приложението по подразбиране в Frozen Messenger. 
 Ако вече сте внесли съобщенията от SMS приложението по подразбиране, повторно внасяне ще доведе то дублиращи се съобщения.</string>
   <string name="ImportFragment_import">Внасяне</string>
   <string name="ImportFragment_cancel">Отказ</string>
@@ -257,7 +257,7 @@
   <string name="NotificationMmsMessageRecord_multimedia_message">Мултимедийно съобщение</string>
   <!--MessageRecord-->
   <string name="MessageRecord_message_encrypted_with_a_legacy_protocol_version_that_is_no_longer_supported">Получи се съобщение криптирано със стара версия на Silince, която вече не се поддържа. Моля, помолете изпращача да обнови приложението си до най-новата версия и да изпрати отново съобщението.</string>
-  <string name="MessageRecord_the_exchange_message_you_got_came_from_a_version_of_silence_that_is_too_outdated">Съобщението за обмяна, което получихте, идва от твърде стара версия на Silence, която не е съвместима с Вашата. Трябва да го изпратите саморъчно, за да започнете сигурна сесия. Натиснете, зада изпратите съобщение за обмяна на ключове.</string>
+  <string name="MessageRecord_the_exchange_message_you_got_came_from_a_version_of_silence_that_is_too_outdated">Съобщението за обмяна, което получихте, идва от твърде стара версия на Frozen Messenger, която не е съвместима с Вашата. Трябва да го изпратите саморъчно, за да започнете сигурна сесия. Натиснете, зада изпратите съобщение за обмяна на ключове.</string>
   <string name="MessageRecord_left_group">Напуснахте групата.</string>
   <string name="MessageRecord_updated_group">Групата е обновена.</string>
   <string name="MessageRecord_key_exchange_message">Съобщение за обмяна на ключове</string>
@@ -356,7 +356,7 @@
   <!--KeyCachingService-->
   <string name="KeyCachingService_silence_passphrase_cached">Натиснете, за да отворите.</string>
   <string name="KeyCachingService_silence_passphrase_cached_with_lock">Натиснете, за да отворите или натиснете, за да заключите и затворите.</string>
-  <string name="KeyCachingService_passphrase_cached">Silence е отключен</string>
+  <string name="KeyCachingService_passphrase_cached">Frozen Messenger е отключен</string>
   <string name="KeyCachingService_lock">Заключете с парола</string>
   <!--MessageNotifier-->
   <string name="MessageNotifier_d_new_messages_in_d_conversations">%1$d нови съобщения в %2$d разговора</string>
@@ -373,10 +373,10 @@
   <string name="MessageNotifier_message_received">Съобщението е получено от %s.</string>
   <string name="MessageNotifier_reply">Отговори</string>
   <!--QuickResponseService-->
-  <string name="QuickResponseService_quick_response_unavailable_when_Silence_is_locked">Бърз отговор не може да се използва докато Silence е заключен!</string>
+  <string name="QuickResponseService_quick_response_unavailable_when_Silence_is_locked">Бърз отговор не може да се използва докато Frozen Messenger е заключен!</string>
   <string name="QuickResponseService_problem_sending_message">Проблем при изпращане на съобщението!</string>
   <!--SingleRecipientNotificationBuilder-->
-  <string name="SingleRecipientNotificationBuilder_silence">Silence</string>
+  <string name="SingleRecipientNotificationBuilder_silence">Frozen Messenger</string>
   <string name="SingleRecipientNotificationBuilder_new_message">Ново съобщение</string>
   <!--SubscriptionInfoCompat-->
   <string name="SubscriptionInfoCompat_slot">Слот %1$s</string>
@@ -542,7 +542,7 @@
   <string name="preferences__pref_all_sms_title">Използвай за всички SMS-и</string>
   <string name="preferences__pref_all_mms_title">Използвай за всички MMS-и</string>
   <string name="preferences__use_silence_for_viewing_and_storing_all_incoming_text_messages">Използвайте Silince за разглеждане и съхраняване на всички входящи текстови съобщения</string>
-  <string name="preferences__use_silence_for_viewing_and_storing_all_incoming_multimedia_messages">Използвай Silence за разглеждане и съхраняване на всички входящи мултимедийни съобщения</string>
+  <string name="preferences__use_silence_for_viewing_and_storing_all_incoming_multimedia_messages">Използвай Frozen Messenger за разглеждане и съхраняване на всички входящи мултимедийни съобщения</string>
   <string name="preferences__keyboard_settings">Опции на клавиатурата</string>
   <string name="preferences__disable_emoji_drawer">Изключване на emoji чекмеджето</string>
   <string name="preferences__enable_this_option_if_your_keyboard_supports_emojis">Включете тази опция ако клавиатурата ви подържа emoji-та.</string>
@@ -626,7 +626,7 @@
   <string name="preferences__default">По подразбиране</string>
   <string name="preferences__language">Език</string>
   <string name="preferences__make_default_sms_app">Задай SMS програма по подразбиране</string>
-  <string name="preferences__make_silence_the_default_sms_mms_app">Направете Silence SMS/MMS приложение по подразбиране.</string>
+  <string name="preferences__make_silence_the_default_sms_mms_app">Направете Frozen Messenger SMS/MMS приложение по подразбиране.</string>
   <string name="preferences__submit_debug_log">Изпрати доклад</string>
   <string name="preferences__support_wifi_calling">Режим на съвместимост с \'Wi-Fi обаждания\'</string>
   <string name="preferences__enable_if_your_device_supports_sms_mms_delivery_over_wifi">Разрешете ако устройството Ви използва SMS/MMS доставяне през Wi-Fi (използвайте единствено и само когато \'Wi-Fi обаждания\' е включено на Вашето устройство).</string>
@@ -731,7 +731,7 @@
   <string name="text_secure_normal__menu_archived_conversations">Архивирани разговори</string>
   <!--reminder_header-->
   <string name="reminder_header_sms_default_title">Използвай като SMS програма по подразбиране?</string>
-  <string name="reminder_header_sms_default_text_mandatory">Silence трябва да бъде Вашето SMS/MMS приложение по подразбиране, за да получавате съобщения.</string>
+  <string name="reminder_header_sms_default_text_mandatory">Frozen Messenger трябва да бъде Вашето SMS/MMS приложение по подразбиране, за да получавате съобщения.</string>
   <string name="reminder_header_sms_default_button">ЗАДАЙ</string>
   <string name="reminder_header_sms_import_title">Внасяне на вече съществуващите SMS?</string>
   <string name="reminder_header_sms_import_text">Натиснете, за да копирате SMS съобщенията на телефона в криптиранта база данни на Silince.</string>

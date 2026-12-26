@@ -29,7 +29,7 @@ Pozor, s tem boste onemogočili šifriranje sporočil in ključev v pomnilniku n
   <string name="ApplicationPreferencesActivity_sms_enabled">Dohodna sporočila vklopljena</string>
   <string name="ApplicationPreferencesActivity_tap_to_change_your_default_sms_app">Tapnite za zamenjavo privzete SMS aplikacije</string>
   <string name="ApplicationPreferencesActivity_sms_disabled">Dohodna sporočila izklopljena</string>
-  <string name="ApplicationPreferencesActivity_tap_to_make_silence_your_default_sms_app">Tapnite za nastavitev aplikacije Silence za privzeto aplikacijo SMS</string>
+  <string name="ApplicationPreferencesActivity_tap_to_make_silence_your_default_sms_app">Tapnite za nastavitev aplikacije Frozen Messenger za privzeto aplikacijo SMS</string>
   <string name="ApplicationPreferencesActivity_on">vklopljena</string>
   <string name="ApplicationPreferencesActivity_On">Vklopljena</string>
   <string name="ApplicationPreferencesActivity_off">izklopljena</string>
@@ -52,7 +52,7 @@ Pozor, s tem boste onemogočili šifriranje sporočil in ključev v pomnilniku n
   <string name="DraftDatabase_Draft_video_snippet">(video)</string>
   <!--AttchmentManager-->
   <string name="AttachmentManager_cant_open_media_selection">Ne najdem ustrezne aplikacije za to opravilo.</string>
-  <string name="AttachmentManager_silence_requires_the_external_storage_permission_in_order_to_attach_photos_videos_or_audio">Dostop do shrambe je bil trajno onemogočen. Aplikacija Silence potrebuje dovoljenje za dostop do sistemske shrambe za pripenjanje fotografij, videov in zvoka. Prosimo, pojdite v meni Nastavitve aplikacij, izberite \"Dovoljenja\" in omogočite dovoljenje pod postavko \"Shramba\".</string>
+  <string name="AttachmentManager_silence_requires_the_external_storage_permission_in_order_to_attach_photos_videos_or_audio">Dostop do shrambe je bil trajno onemogočen. Aplikacija Frozen Messenger potrebuje dovoljenje za dostop do sistemske shrambe za pripenjanje fotografij, videov in zvoka. Prosimo, pojdite v meni Nastavitve aplikacij, izberite \"Dovoljenja\" in omogočite dovoljenje pod postavko \"Shramba\".</string>
   <!--AttachmentTypeSelectorAdapter-->
   <string name="AttachmentTypeSelectorAdapter_camera">Kamera</string>
   <string name="AttachmentTypeSelectorAdapter_picture">Slika</string>
@@ -74,11 +74,11 @@ Pozor, s tem boste onemogočili šifriranje sporočil in ključev v pomnilniku n
   <string name="ConversationItem_group_action_left">Oseba %1$s je zapustila skupino.</string>
   <string name="ConversationItem_click_for_details">Tapnite za več informacij</string>
   <string name="ConversationItem_unable_to_open_media">Ne najdem aplikacije za odpiranje te vrste datotek.</string>
-  <string name="ConversationItem_xmpp_address_update_silence">Naslov XMPP. Za aktivacijo te funkcije posodobite aplikacijo Silence.</string>
+  <string name="ConversationItem_xmpp_address_update_silence">Naslov XMPP. Za aktivacijo te funkcije posodobite aplikacijo Frozen Messenger.</string>
   <!--ConversationActivity-->
   <string name="ConversationActivity_initiate_secure_session_question">Začnem varno sejo?</string>
   <string name="ConversationActivity_initiate_secure_session_with_s_question">Začnem varno sejo z %s?</string>
-  <string name="ConversationActivity_detected_silence_initiate_session_question">Prejeto je bilo sporočilo od nekoga, ki uporablja aplikacijo Silence. Začnem z varno šifrirano sejo?</string>
+  <string name="ConversationActivity_detected_silence_initiate_session_question">Prejeto je bilo sporočilo od nekoga, ki uporablja aplikacijo Frozen Messenger. Začnem z varno šifrirano sejo?</string>
   <string name="ConversationActivity_abort_secure_session_confirmation">Potrditev prekinitve varne seje</string>
   <string name="ConversationActivity_are_you_sure_that_you_want_to_abort_this_secure_session_question">Ste prepričani, da želite zaključiti varno sejo?</string>
   <string name="ConversationActivity_delete_thread_question">Izbrišem pogovor?</string>
@@ -116,7 +116,7 @@ Pozor, s tem boste onemogočili šifriranje sporočil in ključev v pomnilniku n
   <string name="ConversationActivity_mms_not_supported_message">To sporočilo ne more biti poslano, ker vaš operater ne podpira sporočil MMS.</string>
   <string name="ConversationActivity_specify_recipient">Prosimo, izberite stik</string>
   <string name="ConversationActivity_attachment_exceeds_size_limits">Priponka presega omejitev velikosti</string>
-  <string name="ConversationActivity_silence_needs_sms_permission_in_order_to_send_an_sms">Dovoljenje za dostop do sporočil SMS je bilo trajno odvzeto. Aplikacija Silence potrebuje dovoljenje za dostop do sporočil SMS za pošiljanje sporočil SMS. Prosimo, pojdite v meni Nastavitve aplikacij, izberite \"Dovoljenja\" in omogočite dovoljenje pod postavko \"SMS\".</string>
+  <string name="ConversationActivity_silence_needs_sms_permission_in_order_to_send_an_sms">Dovoljenje za dostop do sporočil SMS je bilo trajno odvzeto. Aplikacija Frozen Messenger potrebuje dovoljenje za dostop do sporočil SMS za pošiljanje sporočil SMS. Prosimo, pojdite v meni Nastavitve aplikacij, izberite \"Dovoljenja\" in omogočite dovoljenje pod postavko \"SMS\".</string>
   <!--ConversationAdapter-->
   <plurals name="ConversationAdapter_n_unread_messages">
     <item quantity="one">%d neprebrano sporočilo</item>
@@ -230,12 +230,12 @@ Pozor, s tem boste onemogočili šifriranje sporočil in ključev v pomnilniku n
   <string name="ShareActivity_share_with">Deli z</string>
   <!--WelcomeActivity-->
   <string name="WelcomeActivity_improve_your_privacy_talk_to_everyone">Izboljšajte svojo zasebnost!</string>
-  <string name="WelcomeActivity_encrypt_your_messages">Uporabljajte šifrirana sporočila z uporabniki aplikacije Silence in navadna sporočila SMS/MMS z drugimi.</string>
+  <string name="WelcomeActivity_encrypt_your_messages">Uporabljajte šifrirana sporočila z uporabniki aplikacije Frozen Messenger in navadna sporočila SMS/MMS z drugimi.</string>
   <string name="WelcomeActivity_continue">Nadaljuj</string>
   <!--ExportFragment-->
   <string name="ExportFragment_export">Izvozi</string>
   <string name="ExportFragment_export_plaintext_to_storage">Izvozim v nešifrirani obliki?</string>
-  <string name="ExportFragment_warning_this_will_export_the_contents_of_your_messages_to_storage_in_plaintext">Pozor, s tem boste izvozili vsa sporočila iz aplikacije Silence v sistemsko shrambo v nešifrirani obliki.</string>
+  <string name="ExportFragment_warning_this_will_export_the_contents_of_your_messages_to_storage_in_plaintext">Pozor, s tem boste izvozili vsa sporočila iz aplikacije Frozen Messenger v sistemsko shrambo v nešifrirani obliki.</string>
   <string name="ExportFragment_cancel">Prekliči</string>
   <string name="ExportFragment_exporting">Izvažam</string>
   <string name="ExportFragment_exporting_plaintext_to_storage">Izvažam v shrambo v šifrirani obliki...</string>
@@ -259,11 +259,11 @@ Pozor, s tem boste onemogočili šifriranje sporočil in ključev v pomnilniku n
   <string name="ImportExportActivity_export">Izvoz</string>
   <!--ImportFragment-->
   <string name="ImportFragment_import_system_sms_database">Uvozim iz sistemske zbirke SMS sporočil?</string>
-  <string name="ImportFragment_this_will_import_messages_from_the_system">S tem boste uvozili sporočila iz sistemske zbirke SMS v aplikacijo Silence. Če ste predhodno že uvozili sporočila iz sistemske zbirke SMS, bodo ta sporočila v aplikaciji Silence podvojena.</string>
+  <string name="ImportFragment_this_will_import_messages_from_the_system">S tem boste uvozili sporočila iz sistemske zbirke SMS v aplikacijo Frozen Messenger. Če ste predhodno že uvozili sporočila iz sistemske zbirke SMS, bodo ta sporočila v aplikaciji Frozen Messenger podvojena.</string>
   <string name="ImportFragment_import">Uvozi</string>
   <string name="ImportFragment_cancel">Prekliči</string>
   <string name="ImportFragment_restore_encrypted_backup">Obnovim iz šifrirane datoteke?</string>
-  <string name="ImportFragment_restoring_an_encrypted_backup_will_completely_replace_your_existing_keys">Z obnovo iz šifrirane datoteke boste v celoti nadomestili obstoječa sporočila, nastavitve in ključe. S tem boste izgubili vso trenutno vsebino iz aplikacije Silence, ne pa tudi vsebino iz šifrirane datoteke. Po uvozu se bo aplikacija zaustavila.</string>
+  <string name="ImportFragment_restoring_an_encrypted_backup_will_completely_replace_your_existing_keys">Z obnovo iz šifrirane datoteke boste v celoti nadomestili obstoječa sporočila, nastavitve in ključe. S tem boste izgubili vso trenutno vsebino iz aplikacije Frozen Messenger, ne pa tudi vsebino iz šifrirane datoteke. Po uvozu se bo aplikacija zaustavila.</string>
   <string name="ImportFragment_import_plaintext_backup">Uvozim iz nešifrirane varnostne kopije?</string>
   <string name="ImportFragment_this_will_import_messages_from_a_plaintext_backup">S tem boste uvozili sporočila iz nešifrirane varnostne kopije. Če ste predhodno že uvozili sporočila iz iste varnostne kopije, bodo ta sporočila podvojena.</string>
   <string name="ImportFragment_importing">Uvažam</string>
@@ -274,15 +274,15 @@ Pozor, s tem boste onemogočili šifriranje sporočil in ključev v pomnilniku n
   <string name="ImportFragment_restoring_encrypted_backup">Obnavljam iz šifrirane varnostne kopije...</string>
   <string name="ImportFragment_no_encrypted_backup_found">Ne najdem nobene šifrirane varnostne kopije!</string>
   <string name="ImportExportFragment_silence_needs_the_sms_permission_in_order_to_import_sms_messages">Dovoljenje za dostop do sporočil SMS je bilo trajno odvzeto. Aplikacija Signal potrebuje dovoljenje za dostop do sporočil SMS za uvoz sporočil iz sistemske shrambe. Prosimo, pojdite v meni Nastavitve aplikacij, izberite \"Dovoljenja\" in omogočite dovoljenje pod postavko \"SMS\".</string>
-  <string name="ImportExportFragment_silence_needs_the_sms_permission_in_order_to_import_sms_messages_toast">Za uvoz SMS sporočil potrebuje aplikacija Silence dovoljenje za dostop do SMS sporočil.</string>
-  <string name="ImportExportFragment_silence_needs_the_storage_permission_in_order_to_read_from_external_storage_but_it_has_been_permanently_denied">Dostop do shrambe je bil trajno onemogočen. Aplikacija Silence potrebuje dovoljenje za dostop do sistemske shrambe za branje iz zunanjega pomnilnika naprave. Prosimo, pojdite v meni Nastavitve aplikacij, izberite \"Dovoljenja\" in omogočite dovoljenje pod postavko \"Shramba\".</string>
-  <string name="ImportExportFragment_silence_needs_the_storage_permission_in_order_to_read_from_external_storage">Za branje iz zunanjega pomnilnika potrebuje aplikacija Silence dovoljenje za dostop do pomnilnika.</string>
-  <string name="ImportExportFragment_silence_needs_the_storage_permission_in_order_to_write_to_external_storage_but_it_has_been_permanently_denied">Dostop do shrambe je bil trajno onemogočen. Aplikacija Silence potrebuje dovoljenje za dostop do sistemske shrambe za zapisovanje na zunanji pomnilnik naprave. Prosimo, pojdite v meni Nastavitve aplikacij, izberite \"Dovoljenja\" in omogočite dovoljenje pod postavko \"Shramba\".</string>
-  <string name="ImportExportFragment_silence_needs_the_storage_permission_in_order_to_write_to_external_storage">Za zapisovanje na zunanji pomnilnik potrebuje aplikacija Silence dovoljenje za dostop do pomnilnika.</string>
+  <string name="ImportExportFragment_silence_needs_the_sms_permission_in_order_to_import_sms_messages_toast">Za uvoz SMS sporočil potrebuje aplikacija Frozen Messenger dovoljenje za dostop do SMS sporočil.</string>
+  <string name="ImportExportFragment_silence_needs_the_storage_permission_in_order_to_read_from_external_storage_but_it_has_been_permanently_denied">Dostop do shrambe je bil trajno onemogočen. Aplikacija Frozen Messenger potrebuje dovoljenje za dostop do sistemske shrambe za branje iz zunanjega pomnilnika naprave. Prosimo, pojdite v meni Nastavitve aplikacij, izberite \"Dovoljenja\" in omogočite dovoljenje pod postavko \"Shramba\".</string>
+  <string name="ImportExportFragment_silence_needs_the_storage_permission_in_order_to_read_from_external_storage">Za branje iz zunanjega pomnilnika potrebuje aplikacija Frozen Messenger dovoljenje za dostop do pomnilnika.</string>
+  <string name="ImportExportFragment_silence_needs_the_storage_permission_in_order_to_write_to_external_storage_but_it_has_been_permanently_denied">Dostop do shrambe je bil trajno onemogočen. Aplikacija Frozen Messenger potrebuje dovoljenje za dostop do sistemske shrambe za zapisovanje na zunanji pomnilnik naprave. Prosimo, pojdite v meni Nastavitve aplikacij, izberite \"Dovoljenja\" in omogočite dovoljenje pod postavko \"Shramba\".</string>
+  <string name="ImportExportFragment_silence_needs_the_storage_permission_in_order_to_write_to_external_storage">Za zapisovanje na zunanji pomnilnik potrebuje aplikacija Frozen Messenger dovoljenje za dostop do pomnilnika.</string>
   <!--KeyScanningActivity-->
   <string name="KeyScanningActivity_no_scanned_key_found_exclamation">Noben skeniran ključ ni bil najden!</string>
   <string name="KeyScanningActivity_install_barcode_Scanner">Želite namestiti Barcode Scanner?</string>
-  <string name="KeyScanningActivity_this_application_requires_barcode_scanner_would_you_like_to_install_it">Silence za skeniranje QR kod potrebuje aplikacijo Barcode Scanner.</string>
+  <string name="KeyScanningActivity_this_application_requires_barcode_scanner_would_you_like_to_install_it">Frozen Messenger za skeniranje QR kod potrebuje aplikacijo Barcode Scanner.</string>
   <!--MessageDetailsRecipient-->
   <string name="MessageDetailsRecipient_failed_to_send">Pošiljanje ni uspelo</string>
   <string name="MessageDetailsRecipient_new_identity">Nova identiteta</string>
@@ -293,8 +293,8 @@ Pozor, s tem boste onemogočili šifriranje sporočil in ključev v pomnilniku n
   <!--NotificationMmsMessageRecord-->
   <string name="NotificationMmsMessageRecord_multimedia_message">Večpredstavno sporočilo</string>
   <!--MessageRecord-->
-  <string name="MessageRecord_message_encrypted_with_a_legacy_protocol_version_that_is_no_longer_supported">Prejeto je bilo sporočilo, šifrirano z zastarelo verziijo aplikacije Silence, ki ni več podprta. Obrnite se na pošiljatelja, naj posodobi aplikacijo Silence na zadnjo različico in ponovno pošlje sporočilo.</string>
-  <string name="MessageRecord_the_exchange_message_you_got_came_from_a_version_of_silence_that_is_too_outdated">Sporočilo za izmenjavo ključev je bilo poslano iz različice aplikacije Silence. ki je preveč zastarela za komunikacijo z vašo različico. Za začetek varne seje ga morate še enkrat ročno poslati sami. Tapnite za pošiljanje sporočila o izmenjavi.</string>
+  <string name="MessageRecord_message_encrypted_with_a_legacy_protocol_version_that_is_no_longer_supported">Prejeto je bilo sporočilo, šifrirano z zastarelo verziijo aplikacije Frozen Messenger, ki ni več podprta. Obrnite se na pošiljatelja, naj posodobi aplikacijo Frozen Messenger na zadnjo različico in ponovno pošlje sporočilo.</string>
+  <string name="MessageRecord_the_exchange_message_you_got_came_from_a_version_of_silence_that_is_too_outdated">Sporočilo za izmenjavo ključev je bilo poslano iz različice aplikacije Frozen Messenger. ki je preveč zastarela za komunikacijo z vašo različico. Za začetek varne seje ga morate še enkrat ročno poslati sami. Tapnite za pošiljanje sporočila o izmenjavi.</string>
   <string name="MessageRecord_left_group">Zapustili ste skupino.</string>
   <string name="MessageRecord_updated_group">Skupina je bila posodobljena.</string>
   <string name="MessageRecord_key_exchange_message">Sporočilo o izmenjavi ključev</string>
@@ -304,10 +304,10 @@ Pozor, s tem boste onemogočili šifriranje sporočil in ključev v pomnilniku n
   <string name="PassphraseChangeActivity_enter_new_passphrase_exclamation">Vnešeno ni bilo nobeno geslo!</string>
   <!--PassphrasePromptActivity-->
   <string name="PassphrasePromptActivity_enter_passphrase">Vnesite geslo</string>
-  <string name="PassphrasePromptActivity_watermark_content_description">Ikona Silence</string>
+  <string name="PassphrasePromptActivity_watermark_content_description">Ikona Frozen Messenger</string>
   <string name="PassphrasePromptActivity_invalid_passphrase_exclamation">Napačno geslo!</string>
   <!--ReceiveKeyActivity-->
-  <string name="ReceiveKeyActivity_the_signature_on_this_key_exchange_is_different">Podpis pri izmenjavi ključev se razlikuje od tistih pri predhodno izmenjanih ključih s to osebo. To lahko pomeni, da nekdo prestreza komunikacijo, ali pa, da je oseba ponovno namestila aplikacijo Silence in ima zdaj nov identifikacijski ključ.</string>
+  <string name="ReceiveKeyActivity_the_signature_on_this_key_exchange_is_different">Podpis pri izmenjavi ključev se razlikuje od tistih pri predhodno izmenjanih ključih s to osebo. To lahko pomeni, da nekdo prestreza komunikacijo, ali pa, da je oseba ponovno namestila aplikacijo Frozen Messenger in ima zdaj nov identifikacijski ključ.</string>
   <string name="ReceiveKeyActivity_the_signature_on_this_key_exchange_is_trusted_but">Podpis pri tej izmenjavi je vreden zaupanja, vendar imate izklopljeno možnost \'Samodejno dokončaj izmenjavo ključev\'.</string>
   <string name="ReceiveKeyActivity_processing">Obdelujem</string>
   <string name="ReceiveKeyActivity_processing_key_exchange">Izmenjava ključev poteka...</string>
@@ -389,7 +389,7 @@ Prejeto sporočilo za izmenjavo ključev za napačno različico protokola.</stri
   <!--KeyCachingService-->
   <string name="KeyCachingService_silence_passphrase_cached">Za odprtje tapnite.</string>
   <string name="KeyCachingService_silence_passphrase_cached_with_lock">Za odprtje tapnite. Za zaprtje tapnite ključavnico.</string>
-  <string name="KeyCachingService_passphrase_cached">Aplikacija Silence je odklenjena</string>
+  <string name="KeyCachingService_passphrase_cached">Aplikacija Frozen Messenger je odklenjena</string>
   <string name="KeyCachingService_lock">Zakleni z geslom</string>
   <!--MessageNotifier-->
   <string name="MessageNotifier_d_new_messages_in_d_conversations">Nova sporočila: %1$d. Pogovori: %2$d.</string>
@@ -409,7 +409,7 @@ Prejeto sporočilo za izmenjavo ključev za napačno različico protokola.</stri
   <string name="QuickResponseService_quick_response_unavailable_when_Silence_is_locked">Ob zaklenjeni aplikaciji ni mogoč hiter odziv!</string>
   <string name="QuickResponseService_problem_sending_message">Težave pri pošiljanju sporočila!</string>
   <!--SingleRecipientNotificationBuilder-->
-  <string name="SingleRecipientNotificationBuilder_silence">Silence</string>
+  <string name="SingleRecipientNotificationBuilder_silence">Frozen Messenger</string>
   <string name="SingleRecipientNotificationBuilder_new_message">Novo sporočilo</string>
   <!--SubscriptionInfoCompat-->
   <string name="SubscriptionInfoCompat_slot">Reža %1$s</string>
@@ -427,13 +427,13 @@ Prejeto sporočilo za izmenjavo ključev za napačno različico protokola.</stri
   <string name="SingleContactSelectionActivity_contact_photo">Fotografija stika</string>
   <!--ContactSelectionListFragment-->
   <string name="ContactSelectionlistFragment_select_for">Izberi za</string>
-  <string name="ContactSelectionListFragment_silence_requires_the_contacts_permission_in_order_to_display_your_contacts">Dostop do stikov je bil trajno onemogočen. Aplikacija Silence potrebuje dovoljenje za dostop do stikov, da lahko prikazuje imena stikov iz vašega imenika. Prosimo, pojdite v meni Nastavitve aplikacij, izberite \"Dovoljenja\" in omogočite dovoljenje pod postavko \"Stiki\".</string>
+  <string name="ContactSelectionListFragment_silence_requires_the_contacts_permission_in_order_to_display_your_contacts">Dostop do stikov je bil trajno onemogočen. Aplikacija Frozen Messenger potrebuje dovoljenje za dostop do stikov, da lahko prikazuje imena stikov iz vašega imenika. Prosimo, pojdite v meni Nastavitve aplikacij, izberite \"Dovoljenja\" in omogočite dovoljenje pod postavko \"Stiki\".</string>
   <!--blocked_contacts_fragment-->
   <string name="blocked_contacts_fragment__no_blocked_contacts">Ni blokiranih stikov</string>
   <!--contact_selection_recent_activity-->
   <string name="contact_selection_recent_activity__no_recent_calls">Ni zadnjih klicev.</string>
   <!--contact_selection_list_fragment-->
-  <string name="contact_selection_list_fragment__silence_needs_access_to_your_contacts_in_order_to_display_them">Za prikaz imen potrebuje aplikacija Silence dostop do vaših stikov.</string>
+  <string name="contact_selection_list_fragment__silence_needs_access_to_your_contacts_in_order_to_display_them">Za prikaz imen potrebuje aplikacija Frozen Messenger dostop do vaših stikov.</string>
   <string name="contact_selection_list_fragment__show_contacts">Prikaži stike</string>
   <!--conversation_title_view-->
   <string name="conversation_title_view__conversation_muted">Pogovor je bil utišan</string>
@@ -480,7 +480,7 @@ Prejeto sporočilo za izmenjavo ključev za napačno različico protokola.</stri
   <string name="log_submit_activity__submitting">Oddajam</string>
   <string name="log_submit_activity__posting_logs">Pošiljam sistemske zabeležbe na Gist...</string>
   <!--database_migration_activity-->
-  <string name="database_migration_activity__would_you_like_to_import_your_existing_text_messages">Želite uvoziti vaša obstoječa SMS sporočila v šifrirano podatkovno zbirko Silence?</string>
+  <string name="database_migration_activity__would_you_like_to_import_your_existing_text_messages">Želite uvoziti vaša obstoječa SMS sporočila v šifrirano podatkovno zbirko Frozen Messenger?</string>
   <string name="database_migration_activity__the_default_system_database_will_not_be_modified">Osnovna SMS podatkovna zbirka bo ostala nespremenjena.</string>
   <string name="database_migration_activity__skip">Preskoči</string>
   <string name="database_migration_activity__import">Uvoz</string>
@@ -508,7 +508,7 @@ Prejeto sporočilo za izmenjavo ključev za napačno različico protokola.</stri
   <!--prompt_passphrase_activity-->
   <string name="prompt_passphrase_activity__unlock">Odkleni</string>
   <!--prompt_mms_activity-->
-  <string name="prompt_mms_activity__silence_requires_mms_settings_to_deliver_media_and_group_messages">Aplikacija Silence za pošiljanje in prejemanje multimedijskih ter skupinskih sporočil preko vašega operaterja potrebuje nekatere nastavitve MMS. Te nastavitve v vaši napravi niso na voljo, kar ponavadi velja za naprave zaklenjene s strani operaterja.</string>
+  <string name="prompt_mms_activity__silence_requires_mms_settings_to_deliver_media_and_group_messages">Aplikacija Frozen Messenger za pošiljanje in prejemanje multimedijskih ter skupinskih sporočil preko vašega operaterja potrebuje nekatere nastavitve MMS. Te nastavitve v vaši napravi niso na voljo, kar ponavadi velja za naprave zaklenjene s strani operaterja.</string>
   <string name="prompt_mms_activity__to_send_media_and_group_messages_tap_ok">Za pošiljanje večpredstavnostnih in skupinskih sporočil kliknite \'OK\' in vnesite potrebne podatke. Nastavitve MMS za vašega operaterja lahko najverjetneje najdete z iskanjem po spletu. Podatke morate vnesti samo enkrat.</string>
   <!--recipient_preferences_activity-->
   <string name="recipient_preference_activity__blocked">BLOKIRAN</string>
@@ -578,8 +578,8 @@ Prejeto sporočilo za izmenjavo ključev za napačno različico protokola.</stri
   <string name="preferences__sms_mms">Sporočila SMS in MMS</string>
   <string name="preferences__pref_all_sms_title">Prejemaj sporočila SMS</string>
   <string name="preferences__pref_all_mms_title">Prejemaj sporočila MMS</string>
-  <string name="preferences__use_silence_for_viewing_and_storing_all_incoming_text_messages">Uporabi aplikacijo Silence za ogled in shranjevanje dohodnih sporočil SMS</string>
-  <string name="preferences__use_silence_for_viewing_and_storing_all_incoming_multimedia_messages">Uporabi aplikacijo Silence za ogled in dohodnih shranjevanje sporočil MMS</string>
+  <string name="preferences__use_silence_for_viewing_and_storing_all_incoming_text_messages">Uporabi aplikacijo Frozen Messenger za ogled in shranjevanje dohodnih sporočil SMS</string>
+  <string name="preferences__use_silence_for_viewing_and_storing_all_incoming_multimedia_messages">Uporabi aplikacijo Frozen Messenger za ogled in dohodnih shranjevanje sporočil MMS</string>
   <string name="preferences__keyboard_settings">Možnosti tipkovnice</string>
   <string name="preferences__disable_emoji_drawer">Izklopi zaganjalnik za Emoji</string>
   <string name="preferences__enable_this_option_if_your_keyboard_supports_emojis">Izberite to opcijo, če vaša tipkovnica podpira Emoji-je.</string>
@@ -663,11 +663,11 @@ Prejeto sporočilo za izmenjavo ključev za napačno različico protokola.</stri
   <string name="preferences__default">Privzeto</string>
   <string name="preferences__language">Jezik</string>
   <string name="preferences__make_default_sms_app">Nastavi za privzeto aplikacijo SMS</string>
-  <string name="preferences__make_silence_the_default_sms_mms_app">Natavi Silence za sistemsko privzeto aplikacijo za SMS/MMS.</string>
+  <string name="preferences__make_silence_the_default_sms_mms_app">Natavi Frozen Messenger za sistemsko privzeto aplikacijo za SMS/MMS.</string>
   <string name="preferences__submit_debug_log">Oddaj sistemsko zabeležbo</string>
   <string name="preferences__support_wifi_calling">\'WiFi klicanje/WiFi Calling\' združljivostni način</string>
   <string name="preferences__enable_if_your_device_supports_sms_mms_delivery_over_wifi">Aktivirajte, če vaša naprava uporablja dostavo SMS/MMS sporočil preko WiFi (samo, če imate vklopljeno WiFi klicanje/WiFi Calling)</string>
-  <string name="preferences__about">Silence</string>
+  <string name="preferences__about">Frozen Messenger</string>
   <string name="preferences__about_version">Različica: %s</string>
   <string name="preferences__privacy_policy">Zasebnostna politika</string>
   <string name="preferences__incognito_keyboard">Inkognito tipkovnica</string>
@@ -769,7 +769,7 @@ Prejeto sporočilo za izmenjavo ključev za napačno različico protokola.</stri
   <string name="text_secure_normal__menu_archived_conversations">Arhivirani pogovori</string>
   <!--reminder_header-->
   <string name="reminder_header_sms_default_title">Uporabljam kot privzeto aplikacijo SMS?</string>
-  <string name="reminder_header_sms_default_text_mandatory">Za prejemanje sporočil mora biti Silence nastavljena kot privzeta SMS/MMS aplikacija.</string>
+  <string name="reminder_header_sms_default_text_mandatory">Za prejemanje sporočil mora biti Frozen Messenger nastavljena kot privzeta SMS/MMS aplikacija.</string>
   <string name="reminder_header_sms_default_button">NASTAVI</string>
   <string name="reminder_header_sms_import_title">Uvozim iz sistemske zbirke sporočil SMS?</string>
   <string name="reminder_header_sms_import_text">Tapnite za prenos sporočil SMS iz vašega telefona v šifrirano zbirko.</string>
@@ -786,7 +786,7 @@ Prejeto sporočilo za izmenjavo ključev za napačno različico protokola.</stri
   <string name="MediaPreviewActivity_cant_display">Predogled te slike ni mogoč</string>
   <string name="MediaPreviewActivity_unssuported_media_type">Nepodprt medij</string>
   <string name="MediaPreviewActivity_draft">Osnutek</string>
-  <string name="MediaPreviewActivity_silence_needs_the_storage_permission_in_order_to_write_to_external_storage_but_it_has_been_permanently_denied">Dostop do shrambe je bil trajno onemogočen. Aplikacija Silence potrebuje dovoljenje za dostop do sistemske shrambe za shranjevanje na zunanji pomnilnik naprave. Prosimo, pojdite v meni Nastavitve aplikacij, izberite \"Dovoljenja\" in omogočite dovoljenje pod postavko \"Shramba\".</string>
+  <string name="MediaPreviewActivity_silence_needs_the_storage_permission_in_order_to_write_to_external_storage_but_it_has_been_permanently_denied">Dostop do shrambe je bil trajno onemogočen. Aplikacija Frozen Messenger potrebuje dovoljenje za dostop do sistemske shrambe za shranjevanje na zunanji pomnilnik naprave. Prosimo, pojdite v meni Nastavitve aplikacij, izberite \"Dovoljenja\" in omogočite dovoljenje pod postavko \"Shramba\".</string>
   <string name="MediaPreviewActivity_unable_to_write_to_external_storage_without_permission">Brez dovoljenja ne morem shranjevati na zunanji pomnilnik</string>
   <!--media_preview-->
   <string name="media_preview__save_title">Shrani</string>

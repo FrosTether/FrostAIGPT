@@ -131,7 +131,7 @@ public class ContactsDatabase {
     }
 
     return new ProjectionMappingCursor(cursor, projectionMap,
-                                       new Pair<String, Object>(LABEL_COLUMN, "Silence"),
+                                       new Pair<String, Object>(LABEL_COLUMN, context.getString(R.string.app_name)),
                                        new Pair<String, Object>(NUMBER_TYPE_COLUMN, 0),
                                        new Pair<String, Object>(CONTACT_TYPE_COLUMN, PUSH_TYPE));
 

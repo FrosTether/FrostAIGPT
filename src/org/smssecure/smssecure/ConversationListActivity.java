@@ -83,11 +83,11 @@ public class ConversationListActivity extends PassphraseRequiredActionBarActivit
     getSupportActionBar().setTitle(R.string.app_name);
     // Preserve the selected online identity even when Phone is enabled later.
     android.content.SharedPreferences prefs = android.preference.PreferenceManager.getDefaultSharedPreferences(this);
-    int sub = prefs.getInt("frosted_online_identity_sub", activeSubscriptions.isEmpty() ? -1 : activeSubscriptions.get(0).getSubscriptionId());
-    if (!prefs.contains("frosted_online_identity_sub") && !org.smssecure.smssecure.crypto.IdentityKeyUtil.hasIdentityKey(this, sub)) {
+    int sub = prefs.getInt(org.smssecure.smssecure.util.dualsim.DualSimUtil.ONLINE_IDENTITY_PREF, activeSubscriptions.isEmpty() ? -1 : activeSubscriptions.get(0).getSubscriptionId());
+    if (!prefs.contains(org.smssecure.smssecure.util.dualsim.DualSimUtil.ONLINE_IDENTITY_PREF) && !org.smssecure.smssecure.crypto.IdentityKeyUtil.hasIdentityKey(this, sub)) {
       org.smssecure.smssecure.crypto.IdentityKeyUtil.generateIdentityKeys(this, masterSecret, sub, false);
     }
-    prefs.edit().putInt("frosted_online_identity_sub", sub).apply();
+    prefs.edit().putInt(org.smssecure.smssecure.util.dualsim.DualSimUtil.ONLINE_IDENTITY_PREF, sub).apply();
     android.support.v4.app.Fragment restored = getSupportFragmentManager().findFragmentById(R.id.frozen_phone);
     if (restored != null) getSupportFragmentManager().beginTransaction().remove(restored).commitNow();
     home=new FrostHome(this,masterSecret,sub);
@@ -320,7 +320,7 @@ public class ConversationListActivity extends PassphraseRequiredActionBarActivit
       try {
         startActivityForResult(org.smssecure.smssecure.util.DefaultSmsApp.requestIntent(this), PHONE_ROLE);
       } catch (Exception unavailable) {
-        android.widget.Toast.makeText(this, "Choose Frosted Messenger in Android’s default SMS settings, if available.", android.widget.Toast.LENGTH_LONG).show();
+        android.widget.Toast.makeText(this, "Choose Frozen Messenger in Android’s default SMS settings, if available.", android.widget.Toast.LENGTH_LONG).show();
       }
       return; // Never request sensitive permissions before Android confirms the role.
     }
@@ -353,6 +353,16 @@ public class ConversationListActivity extends PassphraseRequiredActionBarActivit
   @Override public void onRequestPermissionsResult(int request, @NonNull String[] permissions, @NonNull int[] results) {
     super.onRequestPermissionsResult(request, permissions, results);
     if (request == PHONE_PERMS && home != null) home.refreshPhone();
+  }
+
+  /** Android blocks SMS for apps installed outside a store until this is allowed on the app's settings page. */
+  void openAppSettings() {
+    try {
+      startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                               android.net.Uri.fromParts("package", getPackageName(), null)));
+    } catch (android.content.ActivityNotFoundException e) {
+      android.widget.Toast.makeText(this, "Open Android Settings, then Apps, then Frozen Messenger.", android.widget.Toast.LENGTH_LONG).show();
+    }
   }
 
   void openFrostIdentity(int sub) { handleMyIdentity(sub); }

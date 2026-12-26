@@ -28,7 +28,7 @@ hozzájuk férhet!
   <string name="ApplicationPreferencesActivity_sms_enabled">Bejövő SMS engedélyezve</string>
   <string name="ApplicationPreferencesActivity_tap_to_change_your_default_sms_app">Érints az alapértelmezett SMS alkalmazásod megváltoztatásához</string>
   <string name="ApplicationPreferencesActivity_sms_disabled">Bejövő SMS tiltva</string>
-  <string name="ApplicationPreferencesActivity_tap_to_make_silence_your_default_sms_app">Érints a Silence alapértelmezett SMS alkalmazásoddá tételéhez</string>
+  <string name="ApplicationPreferencesActivity_tap_to_make_silence_your_default_sms_app">Érints a Frozen Messenger alapértelmezett SMS alkalmazásoddá tételéhez</string>
   <string name="ApplicationPreferencesActivity_on">be</string>
   <string name="ApplicationPreferencesActivity_On">Be</string>
   <string name="ApplicationPreferencesActivity_off">ki</string>
@@ -69,11 +69,11 @@ hozzájuk férhet!
   <string name="ConversationItem_group_action_left">%1$s elhagyta a csoportot.</string>
   <string name="ConversationItem_click_for_details">A részletekhez koppints ide</string>
   <string name="ConversationItem_unable_to_open_media">Nem található alkalmazás ez a média megnyitásához.</string>
-  <string name="ConversationItem_xmpp_address_update_silence">XMPP cím. Frissítsd a Silence -t a funkció engedélyezéséhez.</string>
+  <string name="ConversationItem_xmpp_address_update_silence">XMPP cím. Frissítsd a Frozen Messenger -t a funkció engedélyezéséhez.</string>
   <!--ConversationActivity-->
   <string name="ConversationActivity_initiate_secure_session_question">Biztonságos üzenetváltás indítása?</string>
   <string name="ConversationActivity_initiate_secure_session_with_s_question">Indítasz biztonságos üzenetváltást vele: %s?</string>
-  <string name="ConversationActivity_detected_silence_initiate_session_question">Üzenet érkezett valakitől, aki szintén rendelkezik Silence-cel, kezdeményezel biztonságos titkosított folyamatot?</string>
+  <string name="ConversationActivity_detected_silence_initiate_session_question">Üzenet érkezett valakitől, aki szintén rendelkezik Frozen Messenger-cel, kezdeményezel biztonságos titkosított folyamatot?</string>
   <string name="ConversationActivity_abort_secure_session_confirmation">Biztonságos üzenetváltás befejezésének megerősítése</string>
   <string name="ConversationActivity_are_you_sure_that_you_want_to_abort_this_secure_session_question">Biztosan be akarod fejezni ezt a biztonságos üzenetváltást?</string>
   <string name="ConversationActivity_delete_thread_question">Beszélgetés törlése?</string>
@@ -193,7 +193,7 @@ hozzájuk férhet!
   <!--ExportFragment-->
   <string name="ExportFragment_export">Exportálás</string>
   <string name="ExportFragment_export_plaintext_to_storage">Nyílt szöveg exportálása tárolóra?</string>
-  <string name="ExportFragment_warning_this_will_export_the_contents_of_your_messages_to_storage_in_plaintext">Figyelem, ez exportálni fogja a Silence üzeneteid tartalmait a tárolóra nyílt szövegben.</string>
+  <string name="ExportFragment_warning_this_will_export_the_contents_of_your_messages_to_storage_in_plaintext">Figyelem, ez exportálni fogja a Frozen Messenger üzeneteid tartalmait a tárolóra nyílt szövegben.</string>
   <string name="ExportFragment_cancel">Mégse</string>
   <string name="ExportFragment_exporting">Exportálás</string>
   <string name="ExportFragment_exporting_plaintext_to_storage">Nyílt szöveg exportálása tárolóra...</string>
@@ -234,7 +234,7 @@ akkor az újbóli importálás duplikált üzeneteket eredményez.</string>
   <!--KeyScanningActivity-->
   <string name="KeyScanningActivity_no_scanned_key_found_exclamation">Nem talált szkennelt kulcsot!</string>
   <string name="KeyScanningActivity_install_barcode_Scanner">Telepítsük a Barcode Scanner -vonalkód olvasó- alkalmazást?</string>
-  <string name="KeyScanningActivity_this_application_requires_barcode_scanner_would_you_like_to_install_it">A Silence -nek szüksége van a Barcode Scanner -re QR kódokhoz.</string>
+  <string name="KeyScanningActivity_this_application_requires_barcode_scanner_would_you_like_to_install_it">A Frozen Messenger -nek szüksége van a Barcode Scanner -re QR kódokhoz.</string>
   <!--MessageDetailsRecipient-->
   <string name="MessageDetailsRecipient_failed_to_send">Sikertelen kézbesítés</string>
   <string name="MessageDetailsRecipient_new_identity">Új azonosító</string>
@@ -251,7 +251,7 @@ akkor az újbóli importálás duplikált üzeneteket eredményez.</string>
   <string name="PassphraseChangeActivity_enter_new_passphrase_exclamation">Nincs jelmondat megadva!</string>
   <!--PassphrasePromptActivity-->
   <string name="PassphrasePromptActivity_enter_passphrase">Jelszó megadása</string>
-  <string name="PassphrasePromptActivity_watermark_content_description">Silence ikon</string>
+  <string name="PassphrasePromptActivity_watermark_content_description">Frozen Messenger ikon</string>
   <string name="PassphrasePromptActivity_invalid_passphrase_exclamation">Érvénytelen jelszó!</string>
   <!--ReceiveKeyActivity-->
   <string name="ReceiveKeyActivity_the_signature_on_this_key_exchange_is_trusted_but">Az
@@ -329,7 +329,7 @@ ezt a névjegyet.
   <string name="ApplicationMigrationService_importing_text_messages">SMS üzenetek importálása</string>
   <string name="ApplicationMigrationService_import_complete">Importálás befejezve</string>
   <!--KeyCachingService-->
-  <string name="KeyCachingService_passphrase_cached">Silence feloldva</string>
+  <string name="KeyCachingService_passphrase_cached">Frozen Messenger feloldva</string>
   <string name="KeyCachingService_lock">Lezárás jelszóval</string>
   <!--MessageNotifier-->
   <string name="MessageNotifier_d_new_messages_in_d_conversations">%1$d új üzenet %2$d beszélgetésben</string>
@@ -348,7 +348,7 @@ ezt a névjegyet.
   <!--QuickResponseService-->
   <string name="QuickResponseService_problem_sending_message">Probléma az üzenetküldésben!</string>
   <!--SingleRecipientNotificationBuilder-->
-  <string name="SingleRecipientNotificationBuilder_silence">Silence</string>
+  <string name="SingleRecipientNotificationBuilder_silence">Frozen Messenger</string>
   <string name="SingleRecipientNotificationBuilder_new_message">Új üzenet</string>
   <!--SubscriptionInfoCompat-->
   <!--change_passphrase_activity-->
@@ -502,8 +502,8 @@ ezt a névjegyet.
   <string name="preferences__sms_mms">SMS és MMS</string>
   <string name="preferences__pref_all_sms_title">Minden SMS fogadása</string>
   <string name="preferences__pref_all_mms_title">Minden MMS fogadása</string>
-  <string name="preferences__use_silence_for_viewing_and_storing_all_incoming_text_messages">Silence használata minden bejövő szöveges üzenet megtekintéséhez és tárolásához</string>
-  <string name="preferences__use_silence_for_viewing_and_storing_all_incoming_multimedia_messages">Silence használata minden bejövő multimédia üzenet megtekintéséhez és tárolásához</string>
+  <string name="preferences__use_silence_for_viewing_and_storing_all_incoming_text_messages">Frozen Messenger használata minden bejövő szöveges üzenet megtekintéséhez és tárolásához</string>
+  <string name="preferences__use_silence_for_viewing_and_storing_all_incoming_multimedia_messages">Frozen Messenger használata minden bejövő multimédia üzenet megtekintéséhez és tárolásához</string>
   <string name="preferences__keyboard_settings">Billentyűzet beállítások</string>
   <string name="preferences__display_settings">Kijelző beállítások</string>
   <string name="preferences__choose_your_contact_entry_from_the_contacts_list">Bejegyzés választása a névjegyzékből.</string>
