@@ -328,7 +328,7 @@ final class FrostHome {
     EditText field=new EditText(a);
     field.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
     if(Build.VERSION.SDK_INT>=26)field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
-    new AlertDialog.Builder(a).setTitle("Backup password (or legacy 25 words)").setView(field)
+    BaseActionBarActivity.showWithoutScreenshots(new AlertDialog.Builder(a).setTitle("Backup password (or legacy 25 words)").setView(field)
       .setNegativeButton(android.R.string.cancel,null).setPositiveButton("Unlock",(d,w)->{
         char[] pass=new char[field.length()];field.getText().getChars(0,pass.length,pass,0);field.getText().clear();
         busy=true;
@@ -343,7 +343,7 @@ final class FrostHome {
           final String receive=match?FotrKeyFlow.receiveAddress(a,master,sub):null;
           a.runOnUiThread(()->{busy=false;if(closed)return;if(!ok){note("That password didn’t open this WAV, or it holds a different identity. To move an identity from another phone, use Restore identity.");return;}localAlias=alias[0];address=receive;unlocked=true;select(selected);});
         }).start();
-      }).show();
+      }).create());
     return true;
   }
   /** The system picker grants access to this one row, so no contacts permission is needed. */

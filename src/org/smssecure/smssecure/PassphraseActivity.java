@@ -33,6 +33,11 @@ import org.smssecure.smssecure.service.KeyCachingService;
  */
 public abstract class PassphraseActivity extends BaseActionBarActivity {
 
+  @Override
+  protected boolean showsSecrets() {
+    return true;
+  }
+
   private KeyCachingService keyCachingService;
   private MasterSecret masterSecret;
 

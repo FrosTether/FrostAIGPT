@@ -51,9 +51,20 @@ public abstract class BaseActionBarActivity extends AppCompatActivity {
     return super.onKeyUp(keyCode, event);
   }
 
+  /** Screens where passwords are typed stay out of screenshots, whatever the setting says. */
+  protected boolean showsSecrets() {
+    return false;
+  }
+
+  /** The same for a dialog that holds a password or recovery phrase. */
+  static void showWithoutScreenshots(android.app.Dialog dialog) {
+    if (dialog.getWindow() != null) dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+    dialog.show();
+  }
+
   private void initializeScreenshotSecurity() {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.ICE_CREAM_SANDWICH &&
-            SilencePreferences.isScreenSecurityEnabled(this))
+            (showsSecrets() || SilencePreferences.isScreenSecurityEnabled(this)))
     {
       getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
     } else {
