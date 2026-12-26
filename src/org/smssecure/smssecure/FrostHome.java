@@ -26,6 +26,7 @@ final class FrostHome {
   private static final int OPEN=0x3E10, SAVE=0x3E11, CHAT_PICK=0x3E12, CHAT_SAVE=0x3E13, CHAT_CONTACT=0x3E14;
   private static final int MAX_CHAT_BACKUP=4*1024*1024;
   private static final int GOLD=0xffffcc1a;
+  private static final int ICE=0xffa9dfff;
   private static final String NAMES="https://me.finux.tech";
   private static final String HOST="appassets.androidplatform.net";
   private final ConversationListActivity a;
@@ -37,6 +38,9 @@ final class FrostHome {
   private final LinearLayout root,bar,online;
   private final FrameLayout phone;
   private WebView web;
+  private DirectChat direct;
+  private final LinearLayout inbox;
+  private boolean menu;
   private View phoneButton;
   private byte[] pending, pendingChatBackup;
   private ValueCallback<Uri[]> pendingChatFile;
@@ -49,10 +53,12 @@ final class FrostHome {
     audio=new FrostAudioFlow(a,master,sub);
     root=column(); bar=column(); bar.setOrientation(LinearLayout.HORIZONTAL);
     phone=new FrameLayout(a); phone.setId(R.id.frozen_phone);
-    online=column(); online.setBackgroundColor(0xff0a0a0a);
+    inbox=column(); online=column(); online.setBackgroundColor(0xff0a0a0a);
     root.addView(bar,-1,dp(52));
     root.addView(phone,new LinearLayout.LayoutParams(-1,0,1));
     root.addView(online,new LinearLayout.LayoutParams(-1,0,1));
+    root.addView(inbox,new LinearLayout.LayoutParams(-1,0,1));
+    inbox.setVisibility(View.GONE);
     String[] names={"Phone","Meta","Chat"};
     for(int i=0;i<names.length;i++){
       final int index=i;
@@ -60,21 +66,22 @@ final class FrostHome {
       tab.setOnClickListener(v->select(index));
       bar.addView(tab,new LinearLayout.LayoutParams(0,-1,1));
     }
-    a.setContentView(root); select(a.phoneReady() ? 0 : 2);
+    a.setContentView(root); select(0);
   }
   private int dp(int n){return Math.round(n*a.getResources().getDisplayMetrics().density);}
   private LinearLayout column(){ LinearLayout l=new LinearLayout(a); l.setOrientation(LinearLayout.VERTICAL); return l; }
   private TextView label(String s){TextView t=new TextView(a); t.setText(s); t.setTextSize(16); t.setTextColor(0xfff2efe6); t.setPadding(dp(16),dp(12),dp(16),dp(12));return t;}
   private void action(LinearLayout box,String title,View.OnClickListener listener){
-    TextView t=label(title); t.setTextColor(GOLD); t.setMinHeight(dp(52)); t.setOnClickListener(listener);
+    TextView t=label(title); t.setTextColor(ICE); t.setMinHeight(dp(52)); t.setOnClickListener(listener);
     t.setFocusable(true); box.addView(t,-1,-2);
   }
   private void note(String s){if(!closed)Toast.makeText(a,s,Toast.LENGTH_LONG).show();}
-  /** Back closes an open chat, then returns to the start tab, and never leads to SMS setup. */
+  /** Back closes an open chat, then returns to Phone. Phone without an unlocked WAV exits. */
   boolean back(){
-    int start=a.phoneReady()?0:2;
-    if(web==null&&selected==start)return false;
-    select(web!=null?selected:start); return true;
+    if(selected==0 && !unlocked)return false;
+    if(selected!=0){select(0);return true;}
+    if(menu){select(0);return true;}
+    return false;
   }
   boolean phoneVisible(){return selected==0 && a.phoneReady();}
   void refreshPhone(){
@@ -85,15 +92,21 @@ final class FrostHome {
   }
   void close(){audio.close(); closed=true; unlocked=false; pending=null; removeWeb();}
   private void removeWeb(){
+    if(direct!=null){direct.close();direct=null;}
+    inbox.removeAllViews();
     online.removeAllViews();
     phoneButton=null;
     if(pendingChatFile!=null){pendingChatFile.onReceiveValue(null);pendingChatFile=null;}
     wipe(pendingChatBackup);pendingChatBackup=null;
     if(web!=null){web.stopLoading();web.destroy();web=null;}
   }
-  private void select(int index){
+  private void select(int index){showTab(index,false);}
+  private void showTab(int index,boolean settings){
     if(closed)return;
-    selected=index; removeWeb();
+    if(!unlocked||(selected==1 && direct==null))removeWeb();
+    selected=index; menu=settings;
+    online.removeAllViews();
+    inbox.setVisibility(View.GONE);
     boolean phoneReady=a.phoneReady();
     boolean showPhone=index==0 && phoneReady;
     phone.setVisibility(showPhone?View.VISIBLE:View.GONE);
@@ -110,22 +123,23 @@ final class FrostHome {
     ScrollView scroll=new ScrollView(a); LinearLayout box=column();
     scroll.addView(box); online.addView(scroll,-1,-1);
     if(index==0){
-      box.addView(label("Phone is optional. Chat and your Frost.me identity work without access to your SMS. To send and receive carrier texts, choose Frozen Messenger as the default SMS app first, then allow Phone permissions."));
-      action(box,a.defaultPhone()?"Grant Phone permissions":"Choose Frozen Messenger as default SMS app",v->a.optInPhone());
-      action(box,"Continue to Chat without SMS",v->select(2));
-      if(Build.VERSION.SDK_INT>=33){
-        box.addView(label("If Android says the app was denied access to SMS: open the app settings below, tap the ⋮ menu, choose “Allow restricted settings”, then come back and try again. Android asks for this when an app wasn’t installed from a store."));
-        action(box,"Open app settings",v->a.openAppSettings());
-      }
+      phoneSetup(box);
       return;
     }
+    if(index==2) box.addView(label("Frozen Messenger · "+BuildConfig.VERSION_NAME));
     if(!unlocked){
-      box.addView(label("froZen Off the Record\n\nCreate your password-protected WAV or open your existing encrypted WAV. Legacy 25-word keys still work."));
+      box.addView(label("Frozen Off the Record\n\nLocal SMS works without a WAV or online registration. Create or open a password-protected WAV only when you want Chat or Quantum. Legacy 25-word keys still work."));
+      action(box,"Use Phone without registration",v->select(0));
       action(box,"Create Qoin.me / Frost.me WAV",v->keyFlow.startNamedSave());
       action(box,"Open private WAV (device or Drive)",v->pick());
       action(box,"Restore identity from another phone’s WAV",v->keyFlow.startRestore());
       action(box,"Link a Frost.me key or save a backup",v->a.openFrostIdentity(sub));
       return;
+    }
+    if(index==2){
+      action(box,"Open SMS / MMS conversations",v->select(0));
+      action(box,"Share my FrostOpus key",v->audio.shareOpus());
+      action(box,"Import FrostOpus key",v->audio.pickOpus());
     }
     if(localAlias!=null) box.addView(label(localAlias+".frostchain\n"+localAlias+".qoin.me  /  "+localAlias+".frost.me\n\n"
         +(address!=null?"Receive address\n"+address:"No receive address yet. “My .frostchain link” makes one.")));
@@ -136,20 +150,38 @@ final class FrostHome {
       action(box,"Open audio from Messenger",v->audio.pick());
       action(box,"Share my audio address",v->audio.shareAddress());
       action(box,"Remove an audio contact",v->audio.removeContact());
-      box.addView(label("Meta · Messenger\n\nUse Facebook via Tor Browser or choose ordinary Messenger explicitly. Neither one encrypts what you type there; the current onion login is unverified. An XMPP gateway can read relayed messages. Keep your Facebook password out of XMPP."));
+      box.addView(label("Meta · Messenger\n\nUse Facebook via Tor Browser or choose ordinary Messenger explicitly. Neither one encrypts what you type there; the current onion login is unverified."));
       action(box,"Facebook via Tor Browser",v->openFacebookTor());
       action(box,"Open Messenger normally",v->{
         try{a.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://www.messenger.com/")));}
         catch(Exception e){note("No browser or Messenger app found.");}
       });
-      action(box,"Open gateway contact",v->prompt(false));
+
     }else{
-      box.addView(label("XMPP providers\n\nSign in with your provider’s address. Check the encryption indicator and verify the other device before sharing private information."));
-      action(box,"Open XMPP chat",v->chat(null));
-      action(box,"Find by username",v->prompt(false));
+      box.addView(label("IceSilence preview: exchange public keys here. Use Phone for carrier conversations. The new session protocol is not yet implemented."));
+      action(box,"Remove a trusted contact",v->{removeWeb();showTab(2,true);audio.removeContact();});
       action(box,"Export public Frost.me contact card",v->prompt(true));
     }
     action(box,"Lock online tabs",v->{unlocked=false;localAlias=null;address=null;select(selected);});
+  }
+  /** Steps for turning carrier texts on, with the reason when Android is the one refusing. */
+  private void phoneSetup(LinearLayout box){
+    boolean blocked=Build.VERSION.SDK_INT>=33&&(a.smsRefused()||InstallSource.blocksSms(a))&&!a.defaultPhone();
+    box.addView(label("Encrypted texts\n\nText anyone from here. When the other person has Frozen Messenger too, tap Encrypt in your conversation and your texts to each other are encrypted. Chat works without this."));
+    action(box,a.defaultPhone()?"Grant Phone permissions":"Choose Frozen Messenger as default SMS app",v->a.optInPhone());
+    if(blocked){
+      box.addView(label(InstallSource.blocksSms(a)
+          ?"Android blocks SMS for this copy, because it was installed from a browser or a file. To allow it:"
+          :"If Android says the app was denied access to SMS:"));
+      box.addView(label("1. Tap the button above once and let Android refuse.\n2. Tap “Open app settings” below, then ⋮ at the top right, then “Allow restricted settings”.\n3. Come back and tap the button above again.\n\nNo ⋮ menu? Save your WAV, uninstall this copy and install it with Obtainium instead."));
+      action(box,"Open app settings",v->a.openAppSettings());
+      action(box,"Copy the Obtainium link",v->{
+        ((android.content.ClipboardManager)a.getSystemService(android.content.Context.CLIPBOARD_SERVICE))
+            .setPrimaryClip(android.content.ClipData.newPlainText("Frozen Messenger",InstallSource.DOWNLOAD));
+        note("Link copied. Paste it under Add App in Obtainium.");
+      });
+    }
+    action(box,"Continue to Chat without SMS",v->select(2));
   }
   /** Shares the link if the site shows this name with this phone's own address. Otherwise opens the page that makes both. */
   private void frostchainLink(){
@@ -339,26 +371,30 @@ final class FrostHome {
     if(!unlocked)return;
     if(Build.VERSION.SDK_INT<28){note("Online chat requires Android 9 or newer.");return;}
     removeWeb();
-    if(gateway!=null && selected==1)online.addView(label("Gateway · Messages may be readable by the bridge."));
+    LinearLayout surface=selected==2?inbox:online;
+    if(gateway!=null && selected==1)surface.addView(label("Gateway · Messages may be readable by the bridge."));
     if(selected==2){
-      action(online,"fOTR · Chat backup",v->{
-        if(web!=null)web.evaluateJavascript("window.frostedKeys && window.frostedKeys.open()",null);
-      });
-      action(online,"Phone number · Find people",v->{
+      LinearLayout controls=column();
+      controls.setOrientation(LinearLayout.HORIZONTAL);
+      surface.addView(controls,-1,-2);
+      nativeChatAction(controls,"New chat",v->web.evaluateJavascript("window.newConversation && window.newConversation()",null));
+      nativeChatAction(controls,"Quantum",v->{if(direct!=null)direct.open();});
+      nativeChatAction(controls,"Account",v->showTab(2,true));
+      action(surface,"Phone number · Find people",v->{
         if(web!=null)web.evaluateJavascript("window.frostedPhone && window.frostedPhone.open()",null);
       });
-      // Hidden until the page hears from the phone directory that sign-up is switched on.
-      phoneButton=online.getChildAt(online.getChildCount()-1);
+      phoneButton=surface.getChildAt(surface.getChildCount()-1);
       phoneButton.setVisibility(View.GONE);
     }
     web=new WebView(a);
+    if(selected==2)direct=new DirectChat(a,audio,master,sub,web);
     WebSettings settings=web.getSettings();
     settings.setAllowFileAccess(false); settings.setAllowContentAccess(false);
     settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
     settings.setDomStorageEnabled(true);settings.setJavaScriptEnabled(true);
     settings.setGeolocationEnabled(false);
     settings.setMediaPlaybackRequiresUserGesture(true);
-    // The only bridge writes a user-selected backup through Android SAF and
+    // The bridge receives bounded ciphertext for native verification, writes a user-selected backup through Android SAF and
     // opens the system contact picker, which returns one number the user taps.
     // It also signs phone directory requests with a key that stays in Android's keystore.
     // It does not expose SMS, private keys, paths or account credentials.
@@ -386,10 +422,16 @@ final class FrostHome {
       LinearLayout row=column(); row.setOrientation(LinearLayout.HORIZONTAL);
       chatAction(row,"Rooms","window.frostedRooms && window.frostedRooms.open()");
       chatAction(row,"My socials","window.frostedSocials && window.frostedSocials.open()");
-      online.addView(row,-1,-2);
+      nativeChatAction(row,"Backup",v->web.evaluateJavascript("window.frostedKeys && window.frostedKeys.open()",null));
+      surface.addView(row,-1,-2);
     }
-    online.addView(web,new LinearLayout.LayoutParams(-1,0,1));
+    surface.addView(web,new LinearLayout.LayoutParams(-1,0,1));
     web.loadUrl("https://"+HOST+"/index.html"+(gateway==null?"":"?gateway="+Uri.encode(gateway)));
+  }
+  private void nativeChatAction(LinearLayout row,String title,View.OnClickListener listener){
+    TextView t=label(title); t.setTextColor(ICE); t.setGravity(17); t.setMinHeight(dp(48)); t.setFocusable(true);
+    t.setPadding(dp(4),dp(6),dp(4),dp(6));t.setTextSize(14);t.setOnClickListener(listener);
+    row.addView(t,new LinearLayout.LayoutParams(0,-2,1));
   }
   private void chatAction(LinearLayout row,String title,String script){
     TextView t=label(title); t.setTextColor(GOLD); t.setGravity(17); t.setMinHeight(dp(48)); t.setFocusable(true);
@@ -414,6 +456,12 @@ final class FrostHome {
   private final class ChatBackupBridge{
     private final WebView sender;
     ChatBackupBridge(WebView sender){this.sender=sender;}
+    @JavascriptInterface public void receiveDirect(String me,String peer,String packet){
+      if(packet==null||packet.length()>16000||me==null||peer==null||me.length()>320||peer.length()>320)return;
+      a.runOnUiThread(()->{
+        if(!closed&&unlocked&&web==sender&&direct!=null&&localChatPage(sender.getUrl()))direct.receive(me,peer,packet);
+      });
+    }
     @JavascriptInterface public void phoneSignUpReady(){
       a.runOnUiThread(()->{if(!closed&&web==sender&&phoneButton!=null)phoneButton.setVisibility(View.VISIBLE);});
     }

@@ -58,6 +58,7 @@ public class ConversationListActivity extends PassphraseRequiredActionBarActivit
   private ContentObserver observer;
   private MasterSecret masterSecret;
   private FrostHome home;
+  private boolean smsRefused;
   private static final int PHONE_ROLE = 0x4610, PHONE_PERMS = 0x4611;
   private static final String[] PHONE_REQUIRED = {
       android.Manifest.permission.READ_PHONE_STATE,
@@ -311,6 +312,9 @@ public class ConversationListActivity extends PassphraseRequiredActionBarActivit
     return org.smssecure.smssecure.util.Util.isDefaultSmsProvider(this);
   }
 
+  /** True after Android or the user turned down the default SMS app request. */
+  boolean smsRefused() { return smsRefused; }
+
   boolean phoneReady() {
     return defaultPhone() && org.smssecure.smssecure.permissions.Permissions.hasAll(this, PHONE_REQUIRED);
   }
@@ -373,7 +377,9 @@ public class ConversationListActivity extends PassphraseRequiredActionBarActivit
 
   @Override protected void onActivityResult(int request, int result, Intent data) {
     if (request == PHONE_ROLE) {
-      // The user may decline; show the Phone setup screen either way.
+      // Go straight on to the permissions the role didn't bring. If the role was refused, the setup screen says why.
+      smsRefused = !defaultPhone();
+      if (!smsRefused && !phoneReady()) optInPhone();
       if (home != null) home.refreshPhone();
       return;
     }
