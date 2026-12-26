@@ -62,7 +62,9 @@ def wait_for(predicate,desc,seconds=45):
         if tries%4==0:scroll(ns,tries//12%2==0)
         time.sleep(.5)
     screen('failed: '+desc)
-    print(adb('logcat','-d','-s','FrozenSms','AndroidRuntime:E')[-4000:])
+    print(adb('logcat','-d','-s','FrozenSms','SmsListener','SmsReceiveJob','AndroidRuntime:E')[-6000:])
+    print('SMS role:',adb('shell','cmd','role','get-role-holders','android.app.role.SMS').strip())
+    print('\n'.join(l for l in adb('logcat','-b','radio','-d').splitlines() if 'SMS' in l.upper())[-5000:])
     raise RuntimeError(desc)
 def phone_on():
     return adb('shell','cmd','role','get-role-holders','android.app.role.SMS').strip()==P
@@ -89,7 +91,8 @@ def start(source):
 def conversation():
     """A text arrives, opens, says it isn't encrypted, and offers to encrypt."""
     wait_for(lambda n:n.get('content-desc','').casefold()=='more options' and n.get('package')==P,'Conversations did not open')
-    adb('emu','sms','send',NUMBER,'hello from a normal phone')
+    if not phone_on():raise RuntimeError('SMS role lost before incoming test')
+    print('Incoming SMS injection:',adb('emu','sms','send',NUMBER,'hello from a normal phone').strip())
     click(wait_for(says('hello from a normal phone',P),'Incoming text did not appear'))
     wait_for(is_text('Not encrypted'),'Encryption banner missing')
     box=wait_for(lambda n:n.get('resource-id','').endswith(':id/embedded_text_editor'),'Text box missing')
@@ -155,7 +158,7 @@ def second_phone():
     home=os.environ['ANDROID_HOME']
     tools=os.path.join(home,'cmdline-tools','latest','bin','avdmanager')
     subprocess.run([tools,'create','avd','--force','-n','second','-k','system-images;android-35;google_apis;x86_64','-d','pixel'],input='no\n',text=True,check=True)
-    subprocess.Popen([os.path.join(home,'emulator','emulator'),'-avd','second','-port','5556','-feature','-ModemSimulator','-no-window','-gpu','swiftshader_indirect','-no-snapshot','-noaudio','-no-boot-anim'],
+    subprocess.Popen([os.path.join(home,'emulator','emulator'),'-avd','second','-port','5556','-no-window','-gpu','swiftshader_indirect','-no-snapshot','-noaudio','-no-boot-anim'],
                      stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     use('5556')
     adb('wait-for-device')
