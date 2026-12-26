@@ -13,7 +13,7 @@ const smsgate = {
       signal: AbortSignal.timeout(TIMEOUT),
       headers: { authorization: basic(env.SMSGATE_USER, env.SMSGATE_PASSWORD), 'content-type': 'application/json' },
       body: JSON.stringify({
-        textMessage: { text: `Your Frosted Messenger code is ${code}. Don't share it with anyone.` },
+        textMessage: { text: `Your Frozen Messenger code is ${code}. Don't share it with anyone.` },
         phoneNumbers: [number],
         ttl: 600,
         priority: 100,

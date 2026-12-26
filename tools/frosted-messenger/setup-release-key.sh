@@ -8,7 +8,8 @@
 # app without uninstalling it, so back up the folder this script makes. Running it again reuses
 # the key that is already there; it never replaces it.
 #
-# With "approve <commit>", it also allows that one commit to be published:
+# With "approve <commit>", it also allows that one commit to be published and starts the release.
+# GitHub then asks the owner twice in the browser: once before signing, once before publishing.
 #
 #   bash tools/frosted-messenger/setup-release-key.sh approve <full commit sha>
 set -euo pipefail
@@ -68,6 +69,13 @@ gh variable set FROSTED_MESSENGER_SIGNER_SHA256 --repo "$REPO" --env "$ENVIRONME
 if [ -n "$APPROVE" ]; then
   gh variable set FROSTED_MESSENGER_APPROVED_SHA --repo "$REPO" --env "$ENVIRONMENT" --body "$APPROVE"
   gh variable set FROSTED_MESSENGER_ALLOW_PUBLISH --repo "$REPO" --env "$ENVIRONMENT" --body "yes"
-  echo "Commit $APPROVE may now be published."
 fi
 echo "GitHub has the signing key. Back up $DIR somewhere safe and private."
+
+if [ -n "$APPROVE" ]; then
+  VERSION="$(gh api "repos/$REPO/contents/build.gradle?ref=$APPROVE" -H 'Accept: application/vnd.github.raw' \
+    | sed -n 's/^ *versionCode \([0-9][0-9]*\)$/\1/p')"
+  [[ "$VERSION" =~ ^[0-9]+$ ]] || { echo "Couldn't read versionCode at $APPROVE."; exit 1; }
+  gh api "repos/$REPO/git/refs" -f "ref=refs/tags/frosted-messenger-v$VERSION" -f "sha=$APPROVE" > /dev/null
+  echo "Release $VERSION started. Approve it here: https://github.com/$REPO/actions/workflows/frosted-messenger-release.yml"
+fi
