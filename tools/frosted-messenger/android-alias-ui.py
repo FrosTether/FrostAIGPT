@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Exercise the real Android name/password/file-picker workflow on an isolated CI emulator."""
-import subprocess, time, re, xml.etree.ElementTree as ET
+import subprocess, sys, time, re, xml.etree.ElementTree as ET
 P='tech.finux.frosted.sms'
 def adb(*args):
     return subprocess.check_output(['adb',*args],text=True,stderr=subprocess.STDOUT)
@@ -95,3 +95,37 @@ click(wait_for(is_text('Unlock'),'Confirm unlock'))
 wait_for(lambda n:'ci-alias.qoin.me' in text(n) and 'ci-alias.frost.me' in text(n) and 'registry not verified' in text(n),'Alias not restored from WAV',seconds=90)
 assert_sms_denied()
 print('Actual Android cold start with SMS denied -> create -> save -> reopen both aliases passed; Phone role remains optional.')
+
+def encrypted_audio():
+    """Swap an address with ourselves, then send and open a message, recompressed to AAC both ways."""
+    cache='/sdcard/Android/data/'+P+'/cache/'
+    def share_and_pick(name):
+        # The share sheet appearing means the file is complete.
+        wait_for(lambda n:n.get('package') not in (P,None) and ('chooser' in n.get('resource-id','') or 'intentresolver' in n.get('package','') or n.get('package')=='android'),'Share sheet missing',seconds=120)
+        subprocess.run(['adb','pull',cache+name+'.wav','/tmp/'+name+'.wav'],check=True)
+        subprocess.run(['ffmpeg','-v','error','-y','-i','/tmp/'+name+'.wav','-c:a','aac','-b:a','48k','/tmp/'+name+'.m4a'],check=True)
+        subprocess.run(['adb','push','/tmp/'+name+'.m4a','/sdcard/Download/'+name+'.m4a'],check=True)
+        adb('shell','am','broadcast','-a','android.intent.action.MEDIA_SCANNER_SCAN_FILE','-d','file:///sdcard/Download/'+name+'.m4a')
+        adb('shell','input','keyevent','4')
+        click(wait_for(is_text('Open audio from Messenger'),'Open audio action missing'))
+        click(wait_for(lambda n:text(n)==name+'.m4a' and 'documentsui' in n.get('package',''),'Recompressed audio not visible in picker',seconds=70))
+    click(wait_for(is_text('Meta'),'Meta tab'))
+    click(wait_for(is_text('Share my audio address'),'Share address action missing'))
+    share_and_pick('frosted-address')
+    wait_for(lambda n:'fotr id fr-' in text(n),'Address not read from AAC',seconds=120)
+    type_text(fields()[0],'ci-friend')
+    adb('shell','input','keyevent','4')
+    click(wait_for(is_text('It matches, save'),'Save contact button'))
+    click(wait_for(is_text('Send encrypted audio'),'Send audio action missing'))
+    click(wait_for(is_text('ci-friend'),'Contact not saved'))
+    click(wait_for(is_text('Write a message'),'Message choice missing'))
+    type_text(fields()[0],'sound-secret')
+    adb('shell','input','keyevent','4')
+    click(wait_for(is_text('Make audio'),'Make audio button'))
+    share_and_pick('frosted-audio')
+    wait_for(is_text('From ci-friend'),'Sender not verified',seconds=120)
+    wait_for(lambda n:'sound-secret' in text(n),'Message not decrypted from AAC')
+    state=adb('shell','dumpsys','package',P)
+    if re.search(r'android.permission.RECORD_AUDIO: granted=true',state):raise RuntimeError('Microphone granted without recording')
+    print('Encrypted audio: address and message both survived AAC and opened on Android.')
+if '--audio' in sys.argv: encrypted_audio()

@@ -39,6 +39,16 @@ jobs:
           mkdir -p "$RUNNER_TEMP/opus-test"
           javac -d "$RUNNER_TEMP/opus-test" src/org/smssecure/smssecure/crypto/FrostOpus.java tools/frostopus/RoundTrip.java
           java -cp "$RUNNER_TEMP/opus-test" RoundTrip "$RUNNER_TEMP/opus-test/fixture.opus"
+      - name: Encrypted audio through recompression
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y -qq ffmpeg > /dev/null
+          DIR="$RUNNER_TEMP/audio-test"
+          mkdir -p "$DIR/work"
+          curl -fsSL -o "$DIR/bc.jar" https://repo.maven.apache.org/maven2/org/bouncycastle/bcprov-jdk15to18/1.80/bcprov-jdk15to18-1.80.jar
+          C=src/org/smssecure/smssecure/crypto
+          javac -cp "$DIR/bc.jar" -d "$DIR" $C/FrostAudio.java $C/FrostAudioModem.java $C/FrostedMaster.java $C/FrostedPq.java $C/FrostedPqIdentity.java tools/frostaudio/AudioTest.java
+          java -cp "$DIR:$DIR/bc.jar" AudioTest "$DIR/work"
       - name: Compile unified Android app without release credentials
         run: |
           chmod +x gradlew
@@ -71,7 +81,7 @@ jobs:
           target: google_apis
           arch: x86_64
           disable-animations: true
-          script: bash tools/frosted-messenger/android-smoke.sh && python3 tools/frosted-messenger/android-alias-ui.py
+          script: bash tools/frosted-messenger/android-smoke.sh && python3 tools/frosted-messenger/android-alias-ui.py --audio
       - name: Save internal verified-build artifact
         uses: actions/upload-artifact@v4
         with:
