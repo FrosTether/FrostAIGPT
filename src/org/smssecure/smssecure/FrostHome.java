@@ -283,10 +283,35 @@ final class FrostHome {
     });
     web.setWebViewClient(new WebViewClient(){
       @Override public WebResourceResponse shouldInterceptRequest(WebView v,String url){return resource(url);}
-      @Override public boolean shouldOverrideUrlLoading(WebView v,String url){return true;}
+      @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest request){
+        // The page itself never navigates. A tapped web link may open outside the app.
+        if(v==web&&request.isForMainFrame()&&request.hasGesture())confirmLink(request.getUrl());
+        return true;
+      }
     });
+    if(selected==2){
+      LinearLayout row=column(); row.setOrientation(LinearLayout.HORIZONTAL);
+      chatAction(row,"Rooms","window.frostedRooms && window.frostedRooms.open()");
+      chatAction(row,"My socials","window.frostedSocials && window.frostedSocials.open()");
+      online.addView(row,-1,-2);
+    }
     online.addView(web,new LinearLayout.LayoutParams(-1,0,1));
     web.loadUrl("https://"+HOST+"/index.html"+(gateway==null?"":"?gateway="+Uri.encode(gateway)));
+  }
+  private void chatAction(LinearLayout row,String title,String script){
+    TextView t=label(title); t.setTextColor(GOLD); t.setGravity(17); t.setMinHeight(dp(48)); t.setFocusable(true);
+    t.setOnClickListener(v->{if(web!=null)web.evaluateJavascript(script,null);});
+    row.addView(t,new LinearLayout.LayoutParams(0,-2,1));
+  }
+  /** Links come from other people, so show where one leads before leaving the app. */
+  private void confirmLink(Uri link){
+    if(closed||!unlocked||link.getHost()==null||HOST.equals(link.getHost())||!"https".equals(link.getScheme()))return;
+    new AlertDialog.Builder(a).setTitle("Open "+link.getHost()+"?").setMessage(link.toString())
+      .setNegativeButton(android.R.string.cancel,null)
+      .setPositiveButton("Open",(d,w)->{
+        try{a.startActivity(new Intent(Intent.ACTION_VIEW,link).addCategory(Intent.CATEGORY_BROWSABLE));}
+        catch(Exception e){note("No app can open this link.");}
+      }).show();
   }
   private static boolean localChatPage(String url){
     if(url==null)return false;

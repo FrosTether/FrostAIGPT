@@ -2,6 +2,8 @@ name: Frosted Messenger internal verification
 on:
   push:
     branches: [frosted-messenger]
+  pull_request:
+    branches: [frosted-messenger]
 permissions:
   contents: read
 jobs:
@@ -31,6 +33,7 @@ jobs:
           javac -d "$RUNNER_TEMP/alias-test" src/org/smssecure/smssecure/crypto/FotrAliasPolicy.java src/org/smssecure/smssecure/crypto/FotrSoundKey.java tools/frosted-messenger/AliasBackupTest.java
           java -cp "$RUNNER_TEMP/alias-test" AliasBackupTest "$RUNNER_TEMP/alias-test/native.wav"
           node tools/frosted-messenger/backup-test.mjs "$RUNNER_TEMP/alias-test/native.wav"
+          node tools/frosted-messenger/rooms-test.mjs
           node --input-type=module --check < assets/frosted/chat.js
           mkdir -p "$RUNNER_TEMP/opus-test"
           javac -d "$RUNNER_TEMP/opus-test" src/org/smssecure/smssecure/crypto/FrostOpus.java tools/frostopus/RoundTrip.java
