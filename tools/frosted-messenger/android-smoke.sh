@@ -51,13 +51,20 @@ else:
                 if len(coords) == 4:
                     print("TAP", (coords[0]+coords[2])//2, (coords[1]+coords[3])//2); break
         else: print("WAIT")
+    elif "allow frosted messenger to send you notifications" in text:
+        for n in nodes:
+            if n.get("resource-id","").endswith(":id/permission_allow_button") and n.get("text","").lower() == "allow":
+                coords = [int(i) for i in re.findall(r"\d+", n.get("bounds",""))]
+                if len(coords) == 4:
+                    print("TAP", (coords[0]+coords[2])//2, (coords[1]+coords[3])//2); break
+        else: print("WAIT")
     else: print("WAIT")
 PY
 )"
   if [ "$RESULT" = "WELCOME" ]; then VISIBLE=true; break; fi
   if [[ "$RESULT" == TAP\ * ]]; then
     read -r _ X Y <<< "$RESULT"
-    echo "Dismissing disposable Android compatibility notice"
+    echo "Handling known disposable Android first-launch prompt"
     adb shell input tap "$X" "$Y"
   fi
 done
