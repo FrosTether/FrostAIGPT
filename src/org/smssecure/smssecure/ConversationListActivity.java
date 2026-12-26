@@ -379,6 +379,7 @@ public class ConversationListActivity extends PassphraseRequiredActionBarActivit
     if (request == PHONE_ROLE) {
       // Go straight on to the permissions the role didn't bring. If the role was refused, the setup screen says why.
       smsRefused = !defaultPhone();
+      android.util.Log.i("FrozenSms", "SMS role result " + result + ", role held " + !smsRefused);
       if (!smsRefused && !phoneReady()) optInPhone();
       if (home != null) home.refreshPhone();
       return;

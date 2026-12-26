@@ -171,8 +171,15 @@ encrypted_audio()
 click(wait_for(is_text('Close'),'Message did not close'))
 click(wait_for(is_text('Chat'),'Chat tab'))
 shot('chat-unlocked')
+# Chat opens straight to local controls: no account, no server sign-in.
 wait_for(is_text('Share my FrostOpus key'),'FrostOpus public export missing')
 wait_for(is_text('Import FrostOpus key'),'FrostOpus import missing')
+if any('sign-in' in text(n) or 'xmpp' in text(n) for n in nodes()):raise RuntimeError('Chat still asks for an account')
+click(wait_for(is_text('Phone'),'Switch to optional phone'))
+wait_for(is_text('Choose Frozen Messenger as default SMS app'),'Phone setup missing after unlock')
+click(wait_for(is_text('Chat'),'Chat tab'))
+wait_for(is_text('Share my FrostOpus key'),'Chat did not reopen unlocked')
+assert_sms_denied()
 # Turning Phone on must keep the identity that the saved WAV holds, not make a new one.
 adb('shell','cmd','role','add-role-holder','android.app.role.SMS',P)
 for perm in ['READ_PHONE_STATE','RECEIVE_SMS','RECEIVE_MMS','READ_SMS','SEND_SMS','READ_CONTACTS','WRITE_CONTACTS']:

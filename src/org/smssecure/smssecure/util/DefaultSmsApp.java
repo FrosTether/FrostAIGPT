@@ -15,6 +15,21 @@ public final class DefaultSmsApp {
 
   private DefaultSmsApp() {}
 
+  /**
+   * True once Android has given this app the SMS role. Telephony.Sms.getDefaultSmsPackage() can still
+   * leave this app out for a while after the role is granted, so ask RoleManager itself.
+   */
+  public static boolean holdsRole(Context context) {
+    if (Build.VERSION.SDK_INT < 29) return false;
+    try {
+      Object roleManager = context.getSystemService("role");
+      return roleManager != null &&
+             Boolean.TRUE.equals(roleManager.getClass().getMethod("isRoleHeld", String.class).invoke(roleManager, ROLE_SMS));
+    } catch (Exception unavailable) {
+      return false;
+    }
+  }
+
   public static Intent requestIntent(Context context) {
     if (Build.VERSION.SDK_INT >= 29) {
       try {

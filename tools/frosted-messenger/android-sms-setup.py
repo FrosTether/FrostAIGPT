@@ -34,10 +34,12 @@ def screen(title):
     sys.stdout.flush()
 def first_launch_prompt(ns):
     """Android's own questions for a newly opened app: built for an older version, and notifications."""
+    # A slow emulator's home screen can freeze. That says nothing about this app; its own freeze must still fail.
+    launcher_froze=any('launcher isn' in text(n) for n in ns)
     asks_notifications=any('send you notifications' in text(n) for n in ns)
     for n in ns:
         rid=n.get('resource-id','')
-        if (text(n)=='ok' and n.get('package')=='android') or (asks_notifications and rid.endswith(':id/permission_allow_button')):
+        if (text(n)=='ok' and n.get('package')=='android') or (launcher_froze and rid=='android:id/aerr_wait') or (asks_notifications and rid.endswith(':id/permission_allow_button')):
             click(n);return
 def find(predicate):return next((n for n in nodes() if predicate(n)),None)
 def wait_for(predicate,desc,seconds=45):
@@ -49,6 +51,7 @@ def wait_for(predicate,desc,seconds=45):
         first_launch_prompt(ns)
         time.sleep(.5)
     screen('failed: '+desc)
+    print(adb('logcat','-d','-s','FrozenSms','AndroidRuntime:E')[-4000:])
     raise RuntimeError(desc)
 def phone_on():
     return adb('shell','cmd','role','get-role-holders','android.app.role.SMS').strip()==P
@@ -93,6 +96,7 @@ def conversation():
     wait_for(is_text('Not encrypted'),'Encryption banner did not stay')
 def check_crash():
     crash=adb('logcat','-d','-s','AndroidRuntime:E')
+    print(adb('logcat','-d','-s','FrozenSms').strip())
     if 'Process: '+P in crash:raise RuntimeError('App crashed:\n'+crash[-4000:])
 
 adb('logcat','-c')
