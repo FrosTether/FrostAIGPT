@@ -28,5 +28,7 @@ if(nativePath){
   const recovered=await openSoundKey(merged.wav,'new-fixture-password');
   assert.equal(recovered.qoinAlias,native.qoinAlias);
   assert.deepEqual(recovered.sms,native.sms);
+  assert.match(native.frostchain.address,/^fr/);
+  assert.deepEqual(recovered.frostchain,native.frostchain);
   console.log('Native WAV opens in Chat; changing password preserves alias and Phone keys.');
 }

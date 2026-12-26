@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.ProgressDialog;
 import android.content.Intent;
 import android.net.Uri;
+import android.preference.PreferenceManager;
 import android.support.v7.app.AlertDialog;
 import android.text.InputType;
 import android.widget.EditText;
@@ -17,6 +18,7 @@ import org.smssecure.smssecure.crypto.storage.SilencePqStore;
 import org.smssecure.smssecure.crypto.Sine4;
 import org.smssecure.smssecure.crypto.FotrSoundKey;
 import org.smssecure.smssecure.crypto.FotrAliasPolicy;
+import org.smssecure.smssecure.crypto.FrostchainAddress;
 import org.smssecure.smssecure.crypto.IdentityKeyUtil;
 import org.smssecure.smssecure.crypto.MasterCipher;
 import org.smssecure.smssecure.crypto.MasterSecret;
@@ -82,7 +84,7 @@ final class FotrKeyFlow {
     LinearLayout box = named ? column(label, p1, p2) : column(p1, p2);
     AlertDialog dialog = new AlertDialog.Builder(activity)
         .setTitle(named ? "Create Qoin.me / Frost.me WAV" : activity.getString(R.string.FotrKey_save_title))
-        .setMessage(named ? "One local name for both aliases. Your messaging keys stay unchanged; this does not register a name or create a wallet. Use a unique password and save the encrypted WAV somewhere safe." : activity.getString(R.string.FotrKey_save_message))
+        .setMessage(named ? "One name for .frostchain, .qoin.me and .frost.me. Your messaging keys stay unchanged; this does not register the name or make a receive address, which you do next with “My .frostchain link”. Use a unique password and save the encrypted WAV somewhere safe." : activity.getString(R.string.FotrKey_save_message))
         .setView(box)
         .setNegativeButton(android.R.string.cancel, null)
         .setPositiveButton(R.string.FotrKey_make, null)
@@ -111,6 +113,8 @@ final class FotrKeyFlow {
           json.put("app", SHARED_APP);
           json.put("sms", smsSection(pair));
           if (named) json.put("qoinAlias", name);
+          String address = receiveAddress(activity, masterSecret, subscriptionId);
+          if (address != null) json.put("frostchain", new JSONObject().put("v", 1).put("address", address));
           json.put("made", System.currentTimeMillis());
           payload = json.toString().getBytes("UTF-8");
           final byte[] wav = FotrSoundKey.seal(payload, a);
@@ -237,6 +241,7 @@ final class FotrKeyFlow {
           new Thread(() -> {
             try {
               final JSONObject json = new JSONObject(new String(FotrSoundKey.open(wav, p), "UTF-8"));
+              rememberAddress(activity, subscriptionId, json);
               String identity = smsIdentity(json);
               if (identity == null && SHARED_APP.equals(json.optString("app"))) {
                 // A Frosted chat sound key with no Frosted SMS key yet: offer to add ours to it.
@@ -409,6 +414,32 @@ final class FotrKeyFlow {
   private void toast(int res) {
     Toast.makeText(activity, res, Toast.LENGTH_LONG).show();
   }
+
+  // The receive address is public. It is kept so that a WAV saved here still carries it, and checked against
+  // this phone's identity each time it is read, so one left over from an earlier identity is never used.
+  private static String addressKey(int sub) { return "frostchain_address_" + sub; }
+
+  private static void rememberAddress(Activity activity, int sub, JSONObject data) {
+    JSONObject part = data.optJSONObject("frostchain");
+    String address = part == null ? "" : part.optString("address");
+    if (address.length() == 97) {
+      PreferenceManager.getDefaultSharedPreferences(activity).edit().putString(addressKey(sub), address).apply();
+    }
+  }
+
+  /** This identity's receive address, or null when it has none yet. */
+  static String receiveAddress(Activity activity, MasterSecret master, int sub) {
+    String address = PreferenceManager.getDefaultSharedPreferences(activity).getString(addressKey(sub), null);
+    if (address == null) return null;
+    byte[] seed = new SilencePqStore(activity, master, sub).loadOwnPqIdentitySeed();
+    try {
+      return FrostchainAddress.belongsTo(address, IdentityKeyUtil.getIdentityKey(activity, sub).serialize(),
+          FrostedPqIdentity.publicKey(seed)) ? address : null;
+    } finally {
+      java.util.Arrays.fill(seed, (byte) 0);
+    }
+  }
+
   // Read-only check. Never restore or replace a device identity during unlock.
   static boolean matchesLocal(Activity activity, MasterSecret master, int sub, InputStream input, char[] pass, String[] alias)
       throws Exception {
@@ -445,6 +476,7 @@ final class FotrKeyFlow {
       boolean matches = java.security.MessageDigest.isEqual(pq,localPq);
       String savedName = data.optString("qoinAlias", "");
       if (matches && alias != null && alias.length > 0 && FotrAliasPolicy.validLabel(savedName)) alias[0] = savedName;
+      if (matches) rememberAddress(activity, sub, data);
       return matches;
     } finally {
       for(byte[] part:new byte[][]{plain,saved,here,pq,localPq})

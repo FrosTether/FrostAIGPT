@@ -37,6 +37,8 @@ jobs:
           node --input-type=module --check < assets/frosted/chat.js
           node --input-type=module --check < assets/frosted/phone.js
           node --test server/phone-directory/test.mjs
+          (cd server/frostchain-names && npm ci --ignore-scripts --no-audit --no-fund && npm run build)
+          git diff --exit-code -- server/frostchain-names/dist
           mkdir -p "$RUNNER_TEMP/opus-test"
           javac -d "$RUNNER_TEMP/opus-test" src/org/smssecure/smssecure/crypto/FrostOpus.java tools/frostopus/RoundTrip.java
           java -cp "$RUNNER_TEMP/opus-test" RoundTrip "$RUNNER_TEMP/opus-test/fixture.opus"
@@ -51,6 +53,9 @@ jobs:
           C=src/org/smssecure/smssecure/crypto
           javac -cp "$DIR/bc.jar" -d "$DIR" $C/FrostAudio.java $C/FrostAudioModem.java $C/FrostedMaster.java $C/FrostedPq.java $C/FrostedPqIdentity.java tools/frostaudio/AudioTest.java
           java -cp "$DIR:$DIR/bc.jar" AudioTest "$DIR/work"
+          javac -cp "$DIR:$DIR/bc.jar" -d "$DIR" $C/FrostchainAddress.java tools/frosted-messenger/AddressTest.java
+          java -cp "$DIR:$DIR/bc.jar" AddressTest server/frostchain-names/address-vectors.json
+          (cd server/frostchain-names && node --test test.mjs)
       - name: Compile unified Android app without release credentials
         run: |
           chmod +x gradlew

@@ -1,0 +1,21 @@
+name = "frostchain-names"
+main = "dist/worker.js"
+compatibility_date = "2026-12-01"
+# ML-DSA-87 signature checks
+compatibility_flags = ["webcrypto_modern_algorithms"]
+
+[build]
+command = "npm run build"
+
+[vars]
+# Where links point. Change it to https://qoin.me once that domain is in this Cloudflare account.
+PUBLIC_ORIGIN = "https://me.finux.tech"
+# Hard ceiling on new names per day for everyone together.
+MAX_NAMES_PER_DAY = "500"
+
+# Create it with: wrangler d1 create frostchain-names, then paste its id here.
+# PEPPER is a secret of 32 or more random characters: wrangler secret put PEPPER
+[[d1_databases]]
+binding = "DB"
+database_name = "frostchain-names"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"

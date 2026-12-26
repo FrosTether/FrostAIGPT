@@ -16,7 +16,7 @@ those two are what to guard.
 | --- | --- | --- |
 | `frosted.identity` | Frosted SMS (identity key), Frosted (fOTR ID) | 32 bytes, clamped, Curve25519 |
 | `frosted.identity.mldsa87` | Frosted SMS and Frosted: quantum-resistant identity | 32-byte ML-DSA-87 seed (FIPS 204 keygen) |
-| `qoin.me.name` | reserved for qoin.me addresses | not built yet |
+| `qoin.me.name` | unused: receive addresses have their own random spend key, see FROSTCHAIN-NAMES.md | not used |
 | `libregpt.login` | reserved for LibreTY / FrozenGPT sign-in | not built yet |
 
 The fOTR ID (v2, quantum-resistant) is `FR-XXXX-XXXX-XXXX-XXXX`: the first 80 bits of
