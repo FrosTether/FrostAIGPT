@@ -1,6 +1,7 @@
 // Runs the directory against real SQLite with a fake texting service. node server/phone-directory/test.mjs
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { generateKeyPairSync, sign } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import test, { beforeEach } from 'node:test';
 import worker from './worker.js';
@@ -40,14 +41,23 @@ beforeEach(() => {
     ALLOWED_PREFIXES: '+1', MAX_TEXTS_PER_DAY: '50' };
 });
 
-async function call(method, path, body, token) {
-  const res = await worker.fetch(new Request('https://d.test' + path, { method, body: body && JSON.stringify(body),
-    headers: { 'cf-connecting-ip': ip, ...(token && { authorization: 'Bearer ' + token }) } }), env);
-  const text = await res.text();
-  return { status: res.status, ...(text && JSON.parse(text)) };
+// A phone signs in DER, as Android's keystore does.
+const newPhone = () => {
+  const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  return { privateKey, device: publicKey.export({ type: 'spki', format: 'der' }).toString('base64') };
+};
+let phone = newPhone();
+
+async function call(method, path, body, token, { by = phone, time = Date.now(), sent } = {}) {
+  const text = body ? JSON.stringify(body) : '';
+  const signature = sign('sha256', Buffer.from(['frosted-directory-v1', method, path, time, text].join('\n')), by.privateKey).toString('base64');
+  const res = await worker.fetch(new Request('https://d.test' + path, { method, body: (sent ? JSON.stringify(sent) : text) || undefined,
+    headers: { 'cf-connecting-ip': ip, 'x-frosted-time': String(time), 'x-frosted-signature': signature, ...(token && { authorization: 'Bearer ' + token }) } }), env);
+  const answer = await res.text();
+  return { status: res.status, ...(answer && JSON.parse(answer)) };
 }
 const ALICE = '+12125550101', BOB = '+12125550102';
-const start = (number, address = 'a@x.example') => call('POST', '/v1/start', { number, address });
+const start = (number, address = 'a@x.example') => call('POST', '/v1/start', { number, address, device: phone.device });
 const verify = (session, number, code) => call('POST', '/v1/verify', { session, number, code });
 async function register(number, address) {
   const { session } = await start(number, address);
@@ -162,4 +172,43 @@ test('lookups are capped per person', async () => {
   const token = await register(ALICE, 'a@x.example');
   for (let i = 0; i < 100; i++) assert.equal((await call('POST', '/v1/lookup', { number: BOB }, token)).status, 404);
   assert.equal((await call('POST', '/v1/lookup', { number: BOB }, token)).status, 429);
+});
+
+test('a registration only works on the phone that made it', async () => {
+  const token = await register(ALICE, 'a@x.example');
+  const look = (options) => call('POST', '/v1/lookup', { number: ALICE }, token, options);
+  assert.equal((await look()).status, 200);
+  for (let i = 0; i < 40; i++) assert.equal((await look()).status, 200); // signature lengths vary in DER
+  assert.equal((await look({ by: newPhone() })).error, 'wrong_phone');
+  assert.equal((await look({ sent: { number: BOB } })).error, 'wrong_phone');
+  assert.equal((await look({ time: Date.now() - 301_000 })).error, 'wrong_clock');
+  assert.equal((await call('DELETE', '/v1/registration', null, token, { by: newPhone() })).status, 401);
+});
+
+test('a code can only be used on the phone that asked for it', async () => {
+  const { session } = await start(ALICE);
+  const body = { session, number: ALICE, code: texts[0].code };
+  assert.equal((await call('POST', '/v1/verify', body, null, { by: newPhone() })).error, 'wrong_phone');
+  assert.equal((await call('POST', '/v1/verify', body)).status, 200);
+  assert.equal((await call('POST', '/v1/start', { number: BOB, address: 'a@x.example', device: newPhone().device })).error, 'wrong_phone');
+  assert.equal((await call('POST', '/v1/start', { number: BOB, address: 'a@x.example' })).error, 'wrong_phone');
+  assert.equal(texts.length, 1);
+});
+
+test('moving a number to a new phone shows up in lookups', async () => {
+  const bob = await register(BOB, 'b@x.example');
+  const bobPhone = phone;
+  await register(ALICE, 'a@x.example');
+  const look = () => call('POST', '/v1/lookup', { number: ALICE }, bob, { by: bobPhone });
+  const before = await look();
+  later(61);
+  await register(ALICE, 'a@x.example');
+  assert.equal((await look()).device, before.device);
+  later(61);
+  phone = newPhone();
+  await register(ALICE, 'a@x.example');
+  phone = bobPhone;
+  const after = await look();
+  assert.equal(after.address, before.address);
+  assert.notEqual(after.device, before.device);
 });
