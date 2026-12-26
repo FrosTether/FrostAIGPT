@@ -126,15 +126,9 @@ final class FrostHome {
       phoneSetup(box);
       return;
     }
-    if(index==2&&unlocked&&!settings&&Build.VERSION.SDK_INT>=28){
-      online.setVisibility(View.GONE);
-      inbox.setVisibility(View.VISIBLE);
-      if(web==null)chat(null);
-      return;
-    }
     if(index==2) box.addView(label("Frozen Messenger · "+BuildConfig.VERSION_NAME));
     if(!unlocked){
-      box.addView(label("Frozen Off the Record\n\nChat is optional. Local SMS works without a WAV, an XMPP account, or the phone directory. Create or open a password-protected WAV only when you want Chat or Quantum. Legacy 25-word keys still work."));
+      box.addView(label("Frozen Off the Record\n\nLocal SMS works without a WAV or online registration. Create or open a password-protected WAV only when you want Chat or Quantum. Legacy 25-word keys still work."));
       action(box,"Use Phone without registration",v->select(0));
       action(box,"Create Qoin.me / Frost.me WAV",v->keyFlow.startNamedSave());
       action(box,"Open private WAV (device or Drive)",v->pick());
@@ -143,8 +137,7 @@ final class FrostHome {
       return;
     }
     if(index==2){
-      action(box,"Open XMPP chat",v->select(2));
-      action(box,"Reload sign-in",v->{removeWeb();select(2);});
+      action(box,"Open SMS / MMS conversations",v->select(0));
       action(box,"Share my FrostOpus key",v->audio.shareOpus());
       action(box,"Import FrostOpus key",v->audio.pickOpus());
     }
@@ -157,15 +150,15 @@ final class FrostHome {
       action(box,"Open audio from Messenger",v->audio.pick());
       action(box,"Share my audio address",v->audio.shareAddress());
       action(box,"Remove an audio contact",v->audio.removeContact());
-      box.addView(label("Meta · Messenger\n\nUse Facebook via Tor Browser or choose ordinary Messenger explicitly. Neither one encrypts what you type there; the current onion login is unverified. An XMPP gateway can read relayed messages. Keep your Facebook password out of XMPP."));
+      box.addView(label("Meta · Messenger\n\nUse Facebook via Tor Browser or choose ordinary Messenger explicitly. Neither one encrypts what you type there; the current onion login is unverified."));
       action(box,"Facebook via Tor Browser",v->openFacebookTor());
       action(box,"Open Messenger normally",v->{
         try{a.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://www.messenger.com/")));}
         catch(Exception e){note("No browser or Messenger app found.");}
       });
-      action(box,"Open gateway contact",v->prompt(false));
+
     }else{
-      box.addView(label("Sign in with an XMPP address or restore your Chat backup. Choose New chat to reopen sign-in."));
+      box.addView(label("IceSilence preview: exchange public keys here. Use Phone for carrier conversations. The new session protocol is not yet implemented."));
       action(box,"Remove a trusted contact",v->{removeWeb();showTab(2,true);audio.removeContact();});
       action(box,"Export public Frost.me contact card",v->prompt(true));
     }
