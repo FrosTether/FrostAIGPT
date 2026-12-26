@@ -66,8 +66,15 @@ async function call(method, path, body, token) {
       signal: AbortSignal.timeout(20000),
     });
   } catch { throw new DirectoryError('unreachable'); }
-  try { data = await res.json(); } catch { /* 204, or not our server */ }
+  if (res.status !== 204) {
+    try { data = await res.json(); } catch { throw new DirectoryError('unreachable'); }
+    if (!data || typeof data !== 'object') throw new DirectoryError('unreachable');
+  }
   if (!res.ok) throw new DirectoryError(data.error, data);
+  if ((path === '/v1/start' && (typeof data.session !== 'string' || !data.session || !Number.isFinite(data.resendAfter))) ||
+      (path === '/v1/verify' && (typeof data.token !== 'string' || !data.token))) {
+    throw new DirectoryError('unreachable');
+  }
   return data;
 }
 
@@ -117,12 +124,13 @@ export function phonePanel({ ui, account, openChat, bridge }) {
     const go = gold('Text me a code');
     const c = card('Register your phone number',
       'We\u2019ll text you a six-digit code. Your number then belongs to this phone only. After that, registered people who have your number can find ' + address +
-      '. Your carrier may charge for the text.', number, go);
+      '. Your carrier may charge for the text.', outline('Skip for now', close), number, go);
     go.onclick = () => {
       const full = normalizeNumber(number.value);
       if (!full) return c.status(MESSAGES.bad_number, true);
       return run(c, go, 'Sending a code\u2026', async () => {
-        askCode(address, full, await directory.start(full, address));
+        const started = await directory.start(full, address);
+        if (c.isConnected && account() === address) askCode(address, full, started);
       });
     };
     show(c);
@@ -135,11 +143,12 @@ export function phonePanel({ ui, account, openChat, bridge }) {
     const go = gold('Confirm');
     const again = outline('Send a new code');
     const c = card('Enter your code', 'We texted a code to ' + number + '. It works for ten minutes.',
-      code, go, again, outline('Change number', () => askNumber(address, number)));
+      outline('Skip for now', close), code, go, again, outline('Change number', () => askNumber(address, number)));
     const coolDown = (seconds) => {
       again.disabled = true;
       let left = seconds;
       const tick = () => {
+        if (!c.isConnected) return;
         if (left <= 0) { again.disabled = false; again.textContent = 'Send a new code'; return; }
         again.textContent = 'Send a new code in ' + left-- + 's';
         setTimeout(tick, 1000);
@@ -152,7 +161,7 @@ export function phonePanel({ ui, account, openChat, bridge }) {
       return run(c, go, 'Checking\u2026', async () => {
         const { token } = await directory.verify(session, number, digits);
         localStorage.setItem(slot(address), JSON.stringify({ number, token }));
-        find(address, 'Your number is registered.');
+        if (c.isConnected && account() === address) find(address, 'Your number is registered.');
       });
     };
     again.onclick = async () => {
@@ -230,7 +239,7 @@ export function phonePanel({ ui, account, openChat, bridge }) {
   return {
     open() {
       const address = account();
-      if (!address) return show(card('Phone number', 'Sign in to your chat account first, then come back here to register your number.'));
+      if (!address) return show(card('Phone number', 'Phone lookup is optional. First sign in with your XMPP address and password, or use Chat backup to restore your account. Return here to link your number.', outline('Return to sign-in', close)));
       return saved(address) ? find(address) : askNumber(address);
     },
     picked(value) { if (picked) picked(String(value || '')); },

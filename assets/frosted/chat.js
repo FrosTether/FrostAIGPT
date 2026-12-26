@@ -1,4 +1,6 @@
 import { homeScreen } from './home.js';
+import { discover, serverOf } from './signin.js';
+import { direct } from './direct.js';
 import { roomsPanel } from './rooms.js';
 import { socialsPanel } from './socials.js';
 import converse from './converse/converse.min.js';
@@ -33,6 +35,7 @@ const client = window.converse || converse;
 client.plugins.add('frosted-backup', {initialize() {
   converseApp = this._converse;
   api = converseApp.api;
+  if (!gateway) window.frozenDirect = direct(api, bridge, attrs => client.env.$msg(attrs));
   api.listen.on('connected', async () => {
     document.body.classList.remove('fz-signin');
     await Promise.all([api.waitUntil('rosterContactsFetched'), api.waitUntil('chatBoxesFetched')]);
@@ -79,8 +82,8 @@ if (gateway) {
 try {
   await client.initialize({
     assets_path:'./converse/', view_mode:'fullscreen', theme:'frosted', dark_theme:'frosted',
-    i18n:'en', omemo_default:true, allow_registration:true, discover_connection_methods:true,
-    show_converseAppinfo:false, allow_url_history_change:false,
+    i18n:'en', omemo_default:true, allow_registration:false, discover_connection_methods:true,
+    show_client_info:false, allow_url_history_change:false,
     allow_non_roster_messaging:true, persistent_store:'IndexedDB', play_sounds:false, popular_emojis:[':thumbsup:',':heart:',':joy:',':fire:',':skull:'],
     auto_reconnect:true, loglevel:'warn', whitelisted_plugins:gateway ? ['frozen-gateway','frosted-backup','frosted-rooms'] : ['frosted-backup','frosted-rooms']
   });
@@ -138,6 +141,67 @@ function card(title, text, ...rows) {
   return c;
 }
 
+function accountLogin() {
+  if(api?.connection.connected()){close();return;}
+  const addr=field('XMPP address','text','username');
+  addr.autocapitalize='none';
+  const password=field('XMPP password','password','current-password');
+  const submit=el('button',{className:'fk-gold',textContent:'Sign in'});
+  const providers=el('a',{href:'https://jabber.hot-chilli.net/forms/create/',className:'fk-outline',textContent:'Create an account with Hot-Chilli ↗'});
+  const c=plainCard('Chat sign-in','Use an XMPP account, separate from your Frost.me key. Use your own provider or register in your browser, then return here.',
+    addr,password,submit,providers,el('button',{className:'fk-link',textContent:'Restore account from WAV',onclick:openSignIn}));
+  submit.onclick=async()=>{
+    if(!password.value)return c.status('Enter the password for your XMPP account.',true);
+    const jid=addr.value.trim();
+    submit.disabled=true;addr.disabled=true;password.disabled=true;
+    c.status('Looking up your chat server…');
+    try{
+      await signIntoChat(jid,password.value,c);
+      password.value='';
+    }catch(error){
+      submit.disabled=false;addr.disabled=false;password.disabled=false;
+      c.status(error.message,true);
+    }
+  };
+  c.style.padding='12px';c.style.gap='5px';
+  c.insertBefore(c.lastElementChild,c.firstElementChild);
+  show(c);
+}
+async function signIntoChat(jid,password,c){
+  if(!api||!password)throw Error('Enter the XMPP account credentials.');
+  const endpoints=await discover(jid);
+  if(!panel.contains(c))return;
+  if(api.connection.connected())throw Error('An account is already connected. Sign out before switching accounts.');
+  api.settings.set('discover_connection_methods',false);
+  api.settings.set('websocket_url',endpoints.websocket_url);
+  api.settings.set('bosh_service_url',endpoints.bosh_service_url);
+  c.status('Connecting to '+serverOf(jid)+'…');
+  let timer;
+  try{
+    await Promise.race([
+      Promise.resolve().then(()=>api.user.login(jid,password)).then(()=>new Promise((resolve,reject)=>{
+        const end=Date.now()+18000;
+        function check(){
+          if(api.connection.connected()&&api.connection.get()?.authenticated&&bare(api.user.jid())===bare(jid))return resolve();
+          if(!panel.contains(c)||Date.now()>=end)return reject();
+          setTimeout(check,250);
+        }
+        check();
+      })),
+      new Promise((_,reject)=>{timer=setTimeout(reject,20000);})
+    ]);
+    if(panel.contains(c))close();
+  }catch{
+    try{api.connection.get()?.disconnect();}catch{}
+    throw Error('Sign-in did not complete. Check your XMPP password and network. Use Account → Reload sign-in to reset the connection.');
+  }finally{
+    clearTimeout(timer);
+    api.settings.set('discover_connection_methods',true);
+    api.settings.set('websocket_url','');
+    api.settings.set('bosh_service_url','');
+  }
+}
+
 function openSignIn() {
   const file = el('input', { type: 'file', accept: 'audio/wav,audio/x-wav,.wav', className: 'fk-file' });
   const pass = field('Passphrase', 'password', 'current-password');
@@ -158,11 +222,10 @@ function openSignIn() {
           'then use Save sound key and pick this file to add your account to it.');
       }
       localStorage.setItem('fotr_id:' + bare(key.jid), key.id);
-      if (api.connection.connected()) await api.user.logout();
+      if (api.connection.connected()) throw Error("Sign out of your current chat account first.");
       c.status('Signing in as ' + key.jid + '…');
-      await api.user.login(key.jid, key.password);
+      await signIntoChat(key.jid, key.password,c);
       pass.value = '';
-      close();
     } catch (e) {
       c.status(e.message || String(e), true);
       go.disabled = false;
@@ -235,5 +298,6 @@ const numbers=phonePanel({
   account:()=>api && api.connection.connected() ? bare(api.user.jid()) : '',
   openChat:jid=>api.chats.open(jid)
 });
+if (!gateway && api && !api.connection.connected()) accountLogin();
 // Number sign-up stays out of sight until the directory says it is switched on.
 if (bridge) phoneReady = await directory.ready();

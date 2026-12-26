@@ -33,6 +33,8 @@ jobs:
           javac -d "$RUNNER_TEMP/alias-test" src/org/smssecure/smssecure/crypto/FotrAliasPolicy.java src/org/smssecure/smssecure/crypto/FotrSoundKey.java tools/frosted-messenger/AliasBackupTest.java
           java -cp "$RUNNER_TEMP/alias-test" AliasBackupTest "$RUNNER_TEMP/alias-test/native.wav"
           node tools/frosted-messenger/backup-test.mjs "$RUNNER_TEMP/alias-test/native.wav"
+          node tools/frosted-messenger/direct-test.mjs
+          node tools/frosted-messenger/signin-test.mjs
           node tools/frosted-messenger/rooms-test.mjs
           node --input-type=module --check < assets/frosted/chat.js
           node --input-type=module --check < assets/frosted/phone.js
@@ -52,7 +54,7 @@ jobs:
           mkdir -p "$DIR/work"
           curl -fsSL -o "$DIR/bc.jar" https://repo.maven.apache.org/maven2/org/bouncycastle/bcprov-jdk15to18/1.80/bcprov-jdk15to18-1.80.jar
           C=src/org/smssecure/smssecure/crypto
-          javac -cp "$DIR/bc.jar" -d "$DIR" $C/FrostAudio.java $C/FrostAudioModem.java $C/FrostedMaster.java $C/FrostedPq.java $C/FrostedPqIdentity.java tools/frostaudio/AudioTest.java
+          javac -cp "$DIR/bc.jar" -d "$DIR" $C/FrostOpus.java $C/FrostAudio.java $C/FrostAudioModem.java $C/FrostedMaster.java $C/FrostedPq.java $C/FrostedPqIdentity.java tools/frostaudio/AudioTest.java
           java -cp "$DIR:$DIR/bc.jar" AudioTest "$DIR/work"
           javac -cp "$DIR:$DIR/bc.jar" -d "$DIR" $C/FrostchainAddress.java tools/frosted-messenger/AddressTest.java
           java -cp "$DIR:$DIR/bc.jar" AddressTest server/frostchain-names/address-vectors.json
