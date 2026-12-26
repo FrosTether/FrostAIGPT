@@ -40,7 +40,7 @@ import re, sys, xml.etree.ElementTree as ET
 nodes = list(ET.parse(sys.argv[1]).getroot().iter("node"))
 for node in nodes:
     rid = node.get("resource-id", "")
-    if rid.endswith(":id/welcome_continue_button") and node.get("text", "") == "Continue":
+    if rid.endswith(":id/welcome_continue_button") and node.get("text", "").strip().casefold() == "continue" and node.get("package", "") == "tech.finux.frosted.sms":
         print("WELCOME"); break
 else:
     text = " ".join(n.get("text", "") for n in nodes).lower()
