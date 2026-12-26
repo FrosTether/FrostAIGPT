@@ -158,7 +158,7 @@ click(wait_for(is_text('Chat'),'Chat tab'))
 # The bundled XMPP client must reach its sign-in form inside the app's own WebView.
 wait_for(is_text('Quantum'),'Missing Quantum option')
 wait_for(is_text('Chat sign-in'),'XMPP sign-in form did not load',seconds=90)
-wait_for(lambda n:'create an account with a provider' in text(n),'Provider registration missing')
+wait_for(lambda n:'create an account with hot-chilli' in (text(n)+n.get('content-desc','').casefold()),'Provider registration missing')
 click(wait_for(is_text('Close'),'Cannot close sign-in'))
 click(wait_for(is_text('New chat'),'Sign-in retry missing'))
 wait_for(is_text('Chat sign-in'),'Sign-in retry failed')

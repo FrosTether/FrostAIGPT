@@ -20,6 +20,9 @@ export function selectEndpoint(domain,links){
 }
 export async function discover(jid,request=fetch,limit=9000){
   const domain=serverOf(jid), controller=new AbortController();
+  // Published at https://jabber.hot-chilli.net/server-specifications/
+  // Only for this exact provider, never redirect another domain's login.
+  if(domain==='jabber.hot-chilli.net')return {websocket_url:'wss://jabber.hot-chilli.net/xmpp-websocket',bosh_service_url:'https://jabber.hot-chilli.net/http-bind'};
   const timer=setTimeout(()=>controller.abort(),limit);
   try{
     const read=async json=>{

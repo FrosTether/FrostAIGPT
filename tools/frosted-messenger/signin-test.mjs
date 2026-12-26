@@ -8,6 +8,8 @@ const link=href=>({rel:'urn:xmpp:alt-connections:websocket',href});
 for(const url of ['ws://example.org','wss://example.org.invalid','wss://user@example.org','wss://badexample.org'])assert.equal(selectEndpoint('example.org',[link(url)]),null);
 const endpoint='wss://chat.example.org/xmpp-websocket';
 const wait=(_,options)=>new Promise((resolve,reject)=>options.signal.addEventListener('abort',()=>reject(Error('timeout'))));
+const known=await discover('alice@jabber.hot-chilli.net',()=>{throw Error('discovery not required');});
+assert.equal(known.websocket_url,'wss://jabber.hot-chilli.net/xmpp-websocket');
 const result=await discover(jid,async(url,opt)=>{
   assert(!url.includes('alice'));assert.equal(opt.credentials,'omit');
   if(!url.endsWith('.json'))return wait(url,opt);

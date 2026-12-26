@@ -147,8 +147,8 @@ function accountLogin() {
   addr.autocapitalize='none';
   const password=field('XMPP password','password','current-password');
   const submit=el('button',{className:'fk-gold',textContent:'Sign in'});
-  const providers=el('a',{href:'https://providers.xmpp.net/',className:'fk-outline',textContent:'Create an account with a provider ↗'});
-  const c=plainCard('Chat sign-in','Use an XMPP account, separate from your Frost.me key. Register in your browser, then return here.',
+  const providers=el('a',{href:'https://jabber.hot-chilli.net/forms/create/',className:'fk-outline',textContent:'Create an account with Hot-Chilli ↗'});
+  const c=plainCard('Chat sign-in','Use an XMPP account, separate from your Frost.me key. Use your own provider or register in your browser, then return here.',
     addr,password,submit,providers,el('button',{className:'fk-link',textContent:'Restore account from WAV',onclick:openSignIn}));
   submit.onclick=async()=>{
     if(!password.value)return c.status('Enter the password for your XMPP account.',true);
