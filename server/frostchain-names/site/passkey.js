@@ -38,6 +38,6 @@ export async function newPasskey(name) {
     authenticatorSelection: { residentKey: 'required', requireResidentKey: true, userVerification: 'required' },
     extensions: { prf: {} },
   } }));
-  if (made.getClientExtensionResults().prf?.enabled !== true) throw new Error(NO_PRF);
+  // Samsung Pass doesn't say here that it supports PRF, but then answers with it. So only the use below decides.
   return { id: made.rawId, keys: await unlock(['wallet', 'spend'], made.rawId) };
 }
