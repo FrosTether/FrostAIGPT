@@ -32,12 +32,21 @@ def screen(title):
         if n.get('text') or n.get('content-desc'):
             print('  ',n.get('package'),n.get('resource-id'),repr(n.get('text')),repr(n.get('content-desc')),n.get('enabled'))
     sys.stdout.flush()
+def first_launch_prompt(ns):
+    """Android's own questions for a newly opened app: built for an older version, and notifications."""
+    asks_notifications=any('send you notifications' in text(n) for n in ns)
+    for n in ns:
+        rid=n.get('resource-id','')
+        if (text(n)=='ok' and n.get('package')=='android') or (asks_notifications and rid.endswith(':id/permission_allow_button')):
+            click(n);return
 def find(predicate):return next((n for n in nodes() if predicate(n)),None)
 def wait_for(predicate,desc,seconds=45):
     end=time.monotonic()+seconds
     while time.monotonic()<end:
-        n=find(predicate)
+        ns=nodes()
+        n=next((x for x in ns if predicate(x)),None)
         if n is not None:return n
+        first_launch_prompt(ns)
         time.sleep(.5)
     screen('failed: '+desc)
     raise RuntimeError(desc)
@@ -61,9 +70,6 @@ def start(source):
     adb('push',APK,'/data/local/tmp/frozen.apk')
     print(adb('shell','pm','install','--package-source',source,'/data/local/tmp/frozen.apk').strip())
     adb('shell','monkey','-p',P,'-c','android.intent.category.LAUNCHER','1')
-    # Android first warns that the app targets an older version. Newer phones show this once.
-    first=wait_for(lambda n:text(n)=='continue' or (text(n)=='ok' and n.get('package')=='android'),'Welcome screen')
-    if text(first)=='ok':click(first)
     click(wait_for(is_text('continue'),'Welcome screen'))
     click(wait_for(is_text('phone'),'Phone tab'))
 def conversation():
