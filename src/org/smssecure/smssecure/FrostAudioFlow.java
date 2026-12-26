@@ -67,6 +67,41 @@ final class FrostAudioFlow {
 
   // ---- Making audio ----
 
+  private static final int PICK_OPUS=0x3E18;
+  private byte[] carrier(String ext) throws IOException {
+    try(InputStream in=a.getAssets().open("frostopus/carrier."+ext)){return readAll(in,33000);}
+  }
+  private org.smssecure.smssecure.crypto.FrostOpus codec() throws IOException {
+    return new org.smssecure.smssecure.crypto.FrostOpus(carrier("opus"),carrier("wav"));
+  }
+  static String safety(FrostAudio.Address addr){
+    StringBuilder code=new StringBuilder();
+    byte[] hash=addr.hash();
+    for(int i=0;i<16;i++){
+      if(i>0&&i%2==0)code.append(' ');
+      code.append(String.format(java.util.Locale.US,"%02X",hash[i]&255));
+    }
+    return code.toString();
+  }
+  void shareOpus(){
+    work("Preparing FrostOpus…",()->{
+      byte[] secret=seed();
+      try{
+        FrostAudio.Address addr=own(secret);
+        File file=write("frosted-public.opus",codec().wrap(addr.encode()));
+        a.runOnUiThread(()->{
+          if(!closed)new AlertDialog.Builder(a).setTitle("Share public FrostOpus key")
+            .setMessage("Compare this safety code on another channel. Send the original file without converting it.\n\n"+safety(addr))
+            .setPositiveButton("Share file",(d,w)->share(file)).setNegativeButton("Cancel",null).show();
+        });
+      }finally{Arrays.fill(secret,(byte)0);}
+    });
+  }
+  void pickOpus(){
+    try{a.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),PICK_OPUS);}
+    catch(Exception e){note("No document picker available.");}
+  }
+
   void shareAddress() {
     work("Making your audio address…", () -> {
       byte[] seed = seed();
@@ -188,7 +223,7 @@ final class FrostAudioFlow {
   private void share(File file) {
     if (closed) return;
     Uri uri = FileProviderUtil.getUriFor(a, file);
-    Intent send = new Intent(Intent.ACTION_SEND).setType("audio/wav").putExtra(Intent.EXTRA_STREAM, uri)
+    Intent send = new Intent(Intent.ACTION_SEND).setType(file.getName().endsWith(".opus")?"audio/ogg":"audio/wav").putExtra(Intent.EXTRA_STREAM, uri)
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
     send.setClipData(android.content.ClipData.newRawUri(null, uri));
     try { a.startActivity(Intent.createChooser(send, "Send encrypted audio")); }
@@ -216,10 +251,19 @@ final class FrostAudioFlow {
 
   /** Returns true when the result was ours. */
   boolean onActivityResult(int request, int result, Intent data) {
-    if (request != PICK) return false;
+    if (request != PICK && request != PICK_OPUS) return false;
     final Uri uri = result == Activity.RESULT_OK && data != null ? data.getData() : null;
     if (uri == null || !"content".equals(uri.getScheme())) return true;
     work("Opening audio…", () -> {
+      if(request==PICK_OPUS){
+        try(InputStream in=a.getContentResolver().openInputStream(uri)){
+          byte[] file=in==null?null:readAll(in,61000);
+          if(file==null)throw new Problem("Use the original FrostOpus file.");
+          FrostAudio.Address key=FrostAudio.Address.parse(codec().unwrap(file));
+          a.runOnUiThread(()->saveContact(key));
+        }catch(IllegalArgumentException bad){throw new Problem("Invalid signed FrostOpus address. Ask for the original file.");}
+        return;
+      }
       FrostAudioModem.Frame frame = read(uri);
       if (frame.type == FrostAudio.TYPE_ADDRESS) {
         FrostAudio.Address address;
@@ -247,7 +291,7 @@ final class FrostAudioFlow {
     field.setSingleLine(true);
     field.setHint("Name");
     final AlertDialog dialog = new AlertDialog.Builder(a).setTitle("Add audio contact")
-        .setMessage("fOTR ID " + address.fotrId() + "\n\nMessenger could have swapped this audio for someone else's. Before saving, ask them for their fOTR ID in person or on a call and check it's the same.")
+        .setMessage("fOTR ID " + address.fotrId() + "\nSafety code\n"+safety(address)+"\n\nCompare the code in person or on a trusted call before saving.")
         .setView(field).setNegativeButton(android.R.string.cancel, null)
         .setPositiveButton("It matches, save", null).create();
     dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
@@ -375,7 +419,7 @@ final class FrostAudioFlow {
 
   private SharedPreferences prefs() { return a.getSharedPreferences(CONTACTS, Context.MODE_PRIVATE); }
 
-  private TreeMap<String, FrostAudio.Address> contacts() {
+  TreeMap<String, FrostAudio.Address> contacts() {
     TreeMap<String, FrostAudio.Address> out = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
     for (String name : prefs().getAll().keySet()) {
       try { out.put(name, FrostAudio.Address.parse(Base64.decode(prefs().getString(name, "")))); }

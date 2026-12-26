@@ -6,6 +6,7 @@ import android.util.Log;
 import android.util.Pair;
 
 import org.smssecure.smssecure.ApplicationContext;
+import org.smssecure.smssecure.crypto.AutoEncrypt;
 import org.smssecure.smssecure.crypto.MasterSecret;
 import org.smssecure.smssecure.crypto.MasterSecretUtil;
 import org.smssecure.smssecure.database.DatabaseFactory;
@@ -115,6 +116,9 @@ public class SmsReceiveJob extends ContextJob {
       ApplicationContext.getInstance(context)
                         .getJobManager()
                         .add(new SmsDecryptJob(context, messageAndThreadId.first, masterSecret == null));
+    } else {
+      AutoEncrypt.onPlainText(context, masterSecret, message.getSender(), message.getMessageBody(),
+                              message.getSubscriptionId(), messageAndThreadId.second);
     }
 
     return messageAndThreadId;

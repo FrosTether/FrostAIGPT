@@ -4,6 +4,8 @@ import android.content.Context;
 import android.os.Build;
 import android.util.Log;
 
+import org.smssecure.smssecure.crypto.AutoEncrypt;
+import org.smssecure.smssecure.crypto.OpusExchange;
 import org.smssecure.smssecure.crypto.AsymmetricMasterCipher;
 import org.smssecure.smssecure.crypto.AsymmetricMasterSecret;
 import org.smssecure.smssecure.crypto.KeyExchangeInitiator;
@@ -93,7 +95,11 @@ public class SmsDecryptJob extends MasterSecretJob {
       else if (message.isKeyExchange())   handleKeyExchangeMessage(masterSecret, messageId, threadId, (IncomingKeyExchangeMessage) message);
       else if (message.isEndSession())    handleSecureMessage(masterSecret, messageId, threadId, message);
       else if (message.isXmppExchange())  handleXmppExchangeMessage(masterSecret, messageId, threadId, (IncomingXmppExchangeMessage) message);
-      else                                database.updateMessageBody(masterSecret, messageId, message.getMessageBody());
+      else {
+        database.updateMessageBody(masterSecret, messageId, message.getMessageBody());
+        AutoEncrypt.onPlainText(context, masterSecret, message.getSender(), message.getMessageBody(),
+                                message.getSubscriptionId(), threadId);
+      }
 
       if (!isReceivedWhenLocked) {
         MessageNotifier.updateNotification(context, masterSecret, threadId);
@@ -173,6 +179,7 @@ public class SmsDecryptJob extends MasterSecretJob {
 
       if (shouldSend()) {
         database.markAsProcessedKeyExchange(messageId);
+        OpusExchange.forget(context, threadId, message.getSubscriptionId());
         SecurityEvent.broadcastSecurityUpdateEvent(context, threadId);
 
         if (response != null) {
