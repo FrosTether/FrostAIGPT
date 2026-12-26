@@ -43,7 +43,7 @@ import java.util.TreeMap;
  */
 final class FrostAudioFlow {
   private static final int PICK = 0x3E16, MICROPHONE = 0x3E15;
-  private static final int MAX_FILE = 40 * 1024 * 1024, MAX_SECONDS = 240, VOICE_MS = 20000;
+  private static final int MAX_FILE = 40 * 1024 * 1024, MAX_SECONDS = 300, VOICE_MS = 20000;
   private static final String CONTACTS = "frosted_audio_contacts";
 
   private final Activity     a;

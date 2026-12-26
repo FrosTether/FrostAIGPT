@@ -53,7 +53,7 @@ jobs:
           sudo apt-get install -y -qq ffmpeg > /dev/null
           DIR="$RUNNER_TEMP/audio-test"
           mkdir -p "$DIR/work"
-          curl -fsSL -o "$DIR/bc.jar" https://repo.maven.apache.org/maven2/org/bouncycastle/bcprov-jdk15to18/1.80/bcprov-jdk15to18-1.80.jar
+          curl -fsSL --retry 5 --retry-delay 10 -o "$DIR/bc.jar" https://repo.maven.apache.org/maven2/org/bouncycastle/bcprov-jdk15to18/1.80/bcprov-jdk15to18-1.80.jar
           C=src/org/smssecure/smssecure/crypto
           javac -cp "$DIR/bc.jar" -d "$DIR" $C/FrostOpus.java $C/FrostAudio.java $C/FrostAudioModem.java $C/FrostedMaster.java $C/FrostedPq.java $C/FrostedPqIdentity.java tools/frostaudio/AudioTest.java
           java -cp "$DIR:$DIR/bc.jar" AudioTest "$DIR/work"

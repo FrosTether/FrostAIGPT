@@ -11,13 +11,18 @@ import java.util.zip.CRC32;
  * Carries bytes as sound that still decodes after a chat app has recompressed it.
  *
  * Unlike FrostOpus and fOTR WAVs, which need the exact original file, this puts the data in the
- * sound itself: 60 tones between 0.8 and 4.9 kHz, DQPSK between neighbouring symbols, and
- * Reed-Solomon (255,159) across the whole recording. The tones are spaced apart on purpose:
- * packed closer they sound like noise, which AAC and Opus throw away and replace with their own. It offers no secrecy; see FrostAudio.
+ * sound itself: 96 tones between 0.6 and 3.9 kHz, DQPSK between neighbouring symbols, and
+ * Reed-Solomon (255,127) across the whole recording. The tones are spaced apart on purpose:
+ * packed closer they sound like noise, which AAC and Opus throw away and replace with their own.
+ * It offers no secrecy; see FrostAudio.
  *
- *   sound   = silence | rising chirp | reference symbol | header symbols | data symbols | silence
- *   header  = "FA" | version 1 | type | payload length (4), Reed-Solomon (48,8)
+ *   sound   = silence | rising chirp | header | data | silence
+ *   header  = "FA" | version | type | payload length (4), Reed-Solomon (48,8), always in layout V1
  *   data    = payload | CRC-32, whitened, Reed-Solomon coded and interleaved
+ *
+ * We send version 2 and also read version 1, which app version 227 sends. Changing a layout makes
+ * old recordings unreadable, so add a new version instead. The header never moves, so an old app
+ * can always tell the user that audio came from a newer one.
  *
  * Pure Java, so it can be tested off the phone.
  */
@@ -37,12 +42,41 @@ public final class FrostAudioModem {
   public static final int RATE        = 48000;
   public static final int MAX_PAYLOAD = 32 * 1024;
 
-  private static final int FFT = 2048, PREFIX = 256, SYMBOL = FFT + PREFIX;
-  private static final int FIRST_BIN = 33, SPACING = 3, CARRIERS = 60, SYMBOL_BITS = CARRIERS * 2;
+  /** How one version lays its bits out over time and pitch. */
+  private static final class Layout {
+    final int fft, symbol, firstBin, carriers, bits, parity, data;
+    final boolean scatter;
+
+    Layout(int fft, int firstBin, int carriers, int parity, boolean scatter) {
+      this.fft = fft; this.symbol = fft + PREFIX; this.firstBin = firstBin;
+      this.carriers = carriers; this.bits = carriers * 2; this.scatter = scatter;
+      this.parity = parity; this.data = CODE - parity;
+    }
+
+    int bin(int carrier)      { return firstBin + SPACING * carrier; }
+    int symbols(int bytes)    { return (bytes * 8 + bits - 1) / bits; }
+    int blocks(int payload)   { return (payload + 4 + data - 1) / data; }
+
+    /**
+     * Which of the symbol's bit pairs this tone carries. Version 1 kept a fixed order, so with some
+     * message lengths a whole code word sat on the same few tones and died with them. Version 2
+     * shifts the order, by whole bytes, in every symbol.
+     */
+    int pair(int symbol, int carrier) {
+      if (!scatter) return carrier;
+      int h = symbol * 0x9e3779b1;
+      h = (h ^ (h >>> 15)) * 0x85ebca77;
+      h ^= h >>> 13;
+      return (carrier + (h >>> 1) % (carriers / 4) * 4) % carriers;
+    }
+  }
+
+  private static final int PREFIX = 256, SPACING = 3;
+  private static final Layout V1 = new Layout(2048, 33, 60, 96, false),
+                              V2 = new Layout(4096, 50, 96, 128, true);
   private static final int CHIRP = 5760, GAP = 960, EDGE = 4800;
-  private static final int CODE = 255, PARITY = 96, DATA = CODE - PARITY;
+  private static final int CODE = 255;
   private static final int HEADER = 8, HEADER_CODE = 48;
-  private static final int HEADER_SYMBOLS = (HEADER_CODE * 8 + SYMBOL_BITS - 1) / SYMBOL_BITS;
   private static final int SEARCH = 1 << 19;       // the chirp must start in the first ~10 seconds
   private static final double LEVEL = 5200, CLIP = 3.2;
   private static final Charset ASCII = Charset.forName("US-ASCII");
@@ -56,69 +90,64 @@ public final class FrostAudioModem {
   }
 
   /** Length of the sound a payload of this size makes. */
-  public static double seconds(int payloadLength) {
-    return samples(dataSymbols(payloadLength)) / (double) RATE;
-  }
+  public static double seconds(int payloadLength) { return samples(payloadLength) / (double) RATE; }
 
-  private static int blocks(int payloadLength)      { return (payloadLength + 4 + DATA - 1) / DATA; }
-  private static int dataSymbols(int payloadLength) {
-    return (blocks(payloadLength) * CODE * 8 + SYMBOL_BITS - 1) / SYMBOL_BITS;
-  }
-  private static int samples(int dataSymbols) {
-    return EDGE + CHIRP + GAP + (1 + HEADER_SYMBOLS + dataSymbols) * SYMBOL + EDGE;
+  private static int samples(int payloadLength) {
+    return EDGE + CHIRP + GAP + (1 + V1.symbols(HEADER_CODE)) * V1.symbol
+        + (1 + V2.symbols(V2.blocks(payloadLength) * CODE)) * V2.symbol + EDGE;
   }
 
   static short[] modulate(int type, byte[] payload) {
     if (type < 0 || type > 255 || payload.length < 1 || payload.length > MAX_PAYLOAD) {
       throw new IllegalArgumentException("Payload length");
     }
-    byte[] header = ByteBuffer.allocate(HEADER).put((byte) 'F').put((byte) 'A').put((byte) 1)
+    byte[] header = ByteBuffer.allocate(HEADER).put((byte) 'F').put((byte) 'A').put((byte) 2)
                               .put((byte) type).putInt(payload.length).array();
-    int blocks = blocks(payload.length), symbols = dataSymbols(payload.length);
-    byte[] plain = Arrays.copyOf(payload, blocks * DATA);
+    int blocks = V2.blocks(payload.length);
+    byte[] plain = Arrays.copyOf(payload, blocks * V2.data);
     ByteBuffer.wrap(plain).putInt(payload.length, crc(payload));
     whiten(plain);
-
-    byte[] bits = new byte[(HEADER_SYMBOLS + symbols) * SYMBOL_BITS];
-    writeBits(bits, 0, ReedSolomon.encode(header, HEADER_CODE - HEADER));
     byte[] mixed = new byte[blocks * CODE];
     for (int b = 0; b < blocks; b++) {
-      byte[] code = ReedSolomon.encode(Arrays.copyOfRange(plain, b * DATA, (b + 1) * DATA), PARITY);
+      byte[] code = ReedSolomon.encode(Arrays.copyOfRange(plain, b * V2.data, (b + 1) * V2.data), V2.parity);
       for (int i = 0; i < CODE; i++) mixed[i * blocks + b] = code[i];
     }
-    writeBits(bits, HEADER_SYMBOLS * SYMBOL_BITS, mixed);
 
-    short[] out = new short[samples(symbols)];
+    short[] out = new short[samples(payload.length)];
     double[] chirp = chirp();
     for (int i = 0; i < CHIRP; i++) out[EDGE + i] = (short) Math.round(12000 * chirp[i]);
+    int at = write(out, EDGE + CHIRP + GAP, V1, ReedSolomon.encode(header, HEADER_CODE - HEADER));
+    write(out, at, V2, mixed);
+    return out;
+  }
 
-    int[] phase = new int[CARRIERS];
-    // Quadratic phases keep the peak of sixty summed tones low.
-    for (int c = 0; c < CARRIERS; c++) phase[c] = (int) ((long) c * c * 4 / (2 * CARRIERS)) & 3;
-    double[] re = new double[FFT], im = new double[FFT];
-    double scale = LEVEL / Math.sqrt(CARRIERS / 2.0), limit = LEVEL * CLIP;
-    int at = EDGE + CHIRP + GAP, bit = 0;
-    for (int s = 0; s <= HEADER_SYMBOLS + symbols; s++) {
-      if (s > 0) {
-        for (int c = 0; c < CARRIERS; c++) {
-          int hi = bits[bit++], lo = bits[bit++];
-          phase[c] = (phase[c] + (hi << 1 | (hi ^ lo))) & 3;
-        }
-      }
+  /** Writes a reference symbol and then the bytes, and returns where the sound ends. */
+  private static int write(short[] out, int at, Layout layout, byte[] bytes) {
+    int fft = layout.fft, carriers = layout.carriers, symbols = layout.symbols(bytes.length);
+    int[] phase = new int[carriers];
+    double[] re = new double[fft], im = new double[fft];
+    double scale = LEVEL / Math.sqrt(carriers / 2.0), limit = LEVEL * CLIP;
+    for (int s = -1; s < symbols; s++) {
       Arrays.fill(re, 0);
       Arrays.fill(im, 0);
-      for (int c = 0; c < CARRIERS; c++) {
-        double angle = phase[c] * Math.PI / 2 + Math.PI * c * c / CARRIERS;
-        re[FIRST_BIN + SPACING * c] = Math.cos(angle);
-        im[FIRST_BIN + SPACING * c] = Math.sin(angle);
+      for (int c = 0; c < carriers; c++) {
+        if (s >= 0) {
+          int pair = s * carriers + layout.pair(s, c);
+          int two = pair < bytes.length * 4 ? bytes[pair >> 2] >> (6 - 2 * (pair & 3)) & 3 : 0;
+          phase[c] = (phase[c] + (two ^ (two >> 1))) & 3;
+        }
+        // Quadratic phases keep the peak of all the summed tones low.
+        double angle = phase[c] * Math.PI / 2 + Math.PI * c * c / carriers;
+        re[layout.bin(c)] = Math.cos(angle);
+        im[layout.bin(c)] = Math.sin(angle);
       }
       fft(re, im, true);
-      for (int i = 0; i < SYMBOL; i++) {
-        double v = re[(i + FFT - PREFIX) % FFT] * scale;
+      for (int i = 0; i < layout.symbol; i++) {
+        double v = re[(i + fft - PREFIX) % fft] * scale;
         out[at++] = (short) Math.round(Math.max(-limit, Math.min(limit, v)));
       }
     }
-    return out;
+    return at;
   }
 
   // ---- Sound to bytes ----
@@ -159,22 +188,25 @@ public final class FrostAudioModem {
       mono[i] = sum / channels;
     }
     float[] x = resample(mono, rate);
-    int first = findChirp(x) + CHIRP + GAP;
+    int start = findChirp(x) + CHIRP + GAP;
 
-    Reader reader = new Reader(x, first);
-    byte[] header = repair(reader.bytes(HEADER_SYMBOLS, HEADER_CODE), 0, 1, HEADER_CODE, HEADER_CODE - HEADER);
+    Reader reader = new Reader(x, start, V1);
+    byte[] header = repair(reader.bytes(HEADER_CODE), 0, 1, HEADER_CODE, HEADER_CODE - HEADER);
     if (header == null || header[0] != 'F' || header[1] != 'A') throw new UnreadableException("No Frosted audio found.");
-    if (header[2] != 1) throw new UnreadableException("This audio was made by a newer app.");
+    if (header[2] != 1 && header[2] != 2) throw new UnreadableException("This audio was made by a newer app.");
     int length = ByteBuffer.wrap(header).getInt(4);
     if (length < 1 || length > MAX_PAYLOAD) throw new UnreadableException("No Frosted audio found.");
 
-    int blocks = blocks(length);
-    Heard mixed = reader.bytes(dataSymbols(length), blocks * CODE);
-    byte[] plain = new byte[blocks * DATA];
+    Layout layout = header[2] == 1 ? V1 : V2;
+    // Version 1 data follows straight on from the header, on the same tones.
+    if (layout != V1) reader = new Reader(x, start + (1 + V1.symbols(HEADER_CODE)) * V1.symbol, layout);
+    int blocks = layout.blocks(length);
+    Heard mixed = reader.bytes(blocks * CODE);
+    byte[] plain = new byte[blocks * layout.data];
     for (int b = 0; b < blocks; b++) {
-      byte[] data = repair(mixed, b, blocks, CODE, PARITY);
+      byte[] data = repair(mixed, b, blocks, CODE, layout.parity);
       if (data == null) throw new UnreadableException("The audio was damaged too much on the way.");
-      System.arraycopy(data, 0, plain, b * DATA, DATA);
+      System.arraycopy(data, 0, plain, b * layout.data, layout.data);
     }
     whiten(plain);
     byte[] payload = Arrays.copyOf(plain, length);
@@ -218,47 +250,54 @@ public final class FrostAudioModem {
 
   private static final class Reader {
     private final float[]  x;
-    private final double[] re = new double[FFT], im = new double[FFT];
-    private final double[] lastRe = new double[CARRIERS], lastIm = new double[CARRIERS];
+    private final Layout   layout;
+    private final double[] re, im, lastRe, lastIm;
     private int at;
 
-    Reader(float[] x, int start) throws UnreadableException {
-      this.x = x;
+    /** Starts at a reference symbol. */
+    Reader(float[] x, int start, Layout layout) throws UnreadableException {
+      this.x      = x;
+      this.layout = layout;
+      this.re     = new double[layout.fft];
+      this.im     = new double[layout.fft];
+      this.lastRe = new double[layout.carriers];
+      this.lastIm = new double[layout.carriers];
       // Read from the middle of the cyclic prefix, so small timing errors do no harm.
       this.at = start + PREFIX / 2;
       next();
     }
 
     private void next() throws UnreadableException {
-      if (at + FFT > x.length) throw new UnreadableException("The audio was cut short.");
-      for (int i = 0; i < FFT; i++) { re[i] = x[at + i]; im[i] = 0; }
+      if (at + layout.fft > x.length) throw new UnreadableException("The audio was cut short.");
+      for (int i = 0; i < layout.fft; i++) { re[i] = x[at + i]; im[i] = 0; }
       fft(re, im, false);
-      at += SYMBOL;
+      at += layout.symbol;
     }
 
-    Heard bytes(int symbols, int length) throws UnreadableException {
+    private void remember() {
+      for (int c = 0; c < layout.carriers; c++) { lastRe[c] = re[layout.bin(c)]; lastIm[c] = im[layout.bin(c)]; }
+    }
+
+    Heard bytes(int length) throws UnreadableException {
+      int symbols = layout.symbols(length);
       // Refuse early, so a false header cannot make us allocate much.
-      if (at + (long) (symbols - 1) * SYMBOL + FFT > x.length) throw new UnreadableException("The audio was cut short.");
+      if (at + (long) (symbols - 1) * layout.symbol + layout.fft > x.length) throw new UnreadableException("The audio was cut short.");
       byte[] out = new byte[length];
       float[] clarity = new float[length];
       Arrays.fill(clarity, Float.MAX_VALUE);
-      int n = 0;
-      for (int c = 0; c < CARRIERS; c++) { lastRe[c] = re[FIRST_BIN + SPACING * c]; lastIm[c] = im[FIRST_BIN + SPACING * c]; }
       for (int s = 0; s < symbols; s++) {
+        remember();
         next();
-        for (int c = 0; c < CARRIERS; c++) {
-          double r = re[FIRST_BIN + SPACING * c], i = im[FIRST_BIN + SPACING * c];
+        for (int c = 0; c < layout.carriers; c++) {
+          int pair = s * layout.carriers + layout.pair(s, c);
+          if (pair >= length * 4) continue;
+          double r = re[layout.bin(c)], i = im[layout.bin(c)];
           double dr = r * lastRe[c] + i * lastIm[c], di = i * lastRe[c] - r * lastIm[c];
           int turn = Math.abs(dr) >= Math.abs(di) ? (dr >= 0 ? 0 : 2) : (di >= 0 ? 1 : 3);
+          double power = r * r + i * i + lastRe[c] * lastRe[c] + lastIm[c] * lastIm[c];
           // Each byte is four turns, on neighbouring tones that tend to suffer together.
-          if (n < length * 4) {
-            out[n >> 2] |= (turn ^ (turn >> 1)) << (6 - 2 * (n & 3));
-            double power = r * r + i * i + lastRe[c] * lastRe[c] + lastIm[c] * lastIm[c];
-            clarity[n >> 2] = Math.min(clarity[n >> 2], (float) (Math.abs(Math.abs(dr) - Math.abs(di)) / (power + 1e-9)));
-          }
-          n++;
-          lastRe[c] = r;
-          lastIm[c] = i;
+          out[pair >> 2] |= (turn ^ (turn >> 1)) << (6 - 2 * (pair & 3));
+          clarity[pair >> 2] = Math.min(clarity[pair >> 2], (float) (Math.abs(Math.abs(dr) - Math.abs(di)) / (power + 1e-9)));
         }
       }
       return new Heard(out, clarity);
@@ -331,10 +370,6 @@ public final class FrostAudioModem {
       s ^= s << 13; s ^= s >>> 17; s ^= s << 5;
       data[i] ^= (byte) (s >>> 11);
     }
-  }
-
-  private static void writeBits(byte[] bits, int at, byte[] data) {
-    for (int i = 0; i < data.length * 8; i++) bits[at + i] = (byte) (data[i >> 3] >> (7 - (i & 7)) & 1);
   }
 
   private static byte[] wav(short[] pcm) {

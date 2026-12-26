@@ -16,7 +16,9 @@ A Qoin wallet address is an ML-DSA-65 key. ML-DSA signs and cannot decrypt, so a
 
 Layouts are in the comments of `FrostAudio.java` and `FrostAudioModem.java`. A fresh X25519 key and ML-KEM-768 both feed the message key, so an attacker needs to break both. AES-256-GCM seals the content, and the sender signs it with ML-DSA-87 for that one recipient. The sender's name is inside the sealed part.
 
-The data is in the sound itself, not in file metadata, so it survives recompression. `tools/frostaudio/AudioTest.java` sends it through ffmpeg: AAC down to 32 kbps, MP3 down to 48 kbps and Opus down to 24 kbps all open. Opus voice mode at 16 kbps does not. Opus at 24 kbps is near the limit; the reader gives up on the tones it heard badly, which is what keeps it working there. Audio made by version 227 must keep opening, so a new sound layout needs a new header version. Messenger's own processing has not been measured. A text takes about 30 seconds of audio, a 20-second voice message about 100.
+The data is in the sound itself, not in file metadata, so it survives recompression. `tools/frostaudio/AudioTest.java` sends it through ffmpeg. AAC down to 32 kbps, including with everything above 4 kHz cut off, MP3 down to 48 kbps and Opus down to 24 kbps all open. Opus voice mode at 16 kbps does not, and neither does AAC at 32 kbps from an encoder that drops quiet bands instead of filling them with noise. Messenger's own processing has not been measured. A text takes about 45 seconds of audio, a 20-second voice message about 150.
+
+The header carries a layout version. Version 1 is what app version 227 sends; version 2 is sturdier and takes about half as long again. The app sends 2 and reads both. Version 227 tells the user that version 2 audio came from a newer app. Never change an existing layout, because old recordings would stop opening.
 
 ## Limits
 
