@@ -35,6 +35,7 @@ final class FrostHome {
   private final LinearLayout root,bar,online;
   private final FrameLayout phone;
   private WebView web;
+  private View phoneButton;
   private byte[] pending, pendingChatBackup;
   private ValueCallback<Uri[]> pendingChatFile;
   private int selected;
@@ -77,6 +78,7 @@ final class FrostHome {
   void close(){closed=true; unlocked=false; pending=null; removeWeb();}
   private void removeWeb(){
     online.removeAllViews();
+    phoneButton=null;
     if(pendingChatFile!=null){pendingChatFile.onReceiveValue(null);pendingChatFile=null;}
     wipe(pendingChatBackup);pendingChatBackup=null;
     if(web!=null){web.stopLoading();web.destroy();web=null;}
@@ -286,6 +288,9 @@ final class FrostHome {
       action(online,"Phone number · Find people",v->{
         if(web!=null)web.evaluateJavascript("window.frostedPhone && window.frostedPhone.open()",null);
       });
+      // Hidden until the page hears from the phone directory that sign-up is switched on.
+      phoneButton=online.getChildAt(online.getChildCount()-1);
+      phoneButton.setVisibility(View.GONE);
     }
     web=new WebView(a);
     WebSettings settings=web.getSettings();
@@ -325,6 +330,9 @@ final class FrostHome {
   private final class ChatBackupBridge{
     private final WebView sender;
     ChatBackupBridge(WebView sender){this.sender=sender;}
+    @JavascriptInterface public void phoneSignUpReady(){
+      a.runOnUiThread(()->{if(!closed&&web==sender&&phoneButton!=null)phoneButton.setVisibility(View.VISIBLE);});
+    }
     /** This phone's public key, or "" if it can't make one. */
     @JavascriptInterface public String deviceKey(){
       if(closed||!unlocked||web!=sender)return "";

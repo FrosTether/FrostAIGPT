@@ -1,6 +1,6 @@
 import converse from './converse/converse.min.js';
 import { makeSoundKey, openSoundKey, wavToBase64 } from './fotr.js';
-import { phonePanel } from './phone.js';
+import { directory, phonePanel } from './phone.js';
 const bridge = window.FrostedBackup;
 let api = null;
 const bare = jid => String(jid || '').split('/')[0].toLowerCase();
@@ -176,3 +176,4 @@ window.frostedPhone=phonePanel({
   account:()=>api && api.connection.connected() ? bare(api.user.jid()) : '',
   openChat:jid=>api.chats.open(jid)
 });
+if (bridge && bridge.phoneSignUpReady && await directory.ready()) bridge.phoneSignUpReady();

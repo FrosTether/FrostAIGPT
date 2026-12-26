@@ -72,6 +72,13 @@ async function call(method, path, body, token) {
 }
 
 export const directory = {
+  /** Whether sign-up is switched on. Any trouble reaching the directory counts as off. */
+  ready: async () => {
+    try {
+      const res = await fetch(DIRECTORY + '/v1/status', { signal: AbortSignal.timeout(20000) });
+      return res.ok && (await res.json()).ready === true;
+    } catch { return false; }
+  },
   start: async (number, address) => {
     // Asking for the key also makes it the first time, so it has to come before signing.
     const device = window.FrostedBackup && window.FrostedBackup.deviceKey ? window.FrostedBackup.deviceKey() : '';
