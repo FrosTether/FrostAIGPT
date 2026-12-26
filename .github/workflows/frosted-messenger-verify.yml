@@ -38,7 +38,9 @@ jobs:
           node tools/frosted-messenger/rooms-test.mjs
           node --input-type=module --check < assets/frosted/chat.js
           node --input-type=module --check < assets/frosted/phone.js
+          node --input-type=module --check < assets/frosted/home.js
           node --test server/phone-directory/test.mjs
+          (cd server/relay && npm ci --ignore-scripts --no-audit --no-fund && npm test)
           (cd server/frostchain-names && npm ci --ignore-scripts --no-audit --no-fund && npm run build)
           git diff --exit-code -- server/frostchain-names/dist
           mkdir -p "$RUNNER_TEMP/opus-test"
@@ -58,6 +60,18 @@ jobs:
           javac -cp "$DIR:$DIR/bc.jar" -d "$DIR" $C/FrostchainAddress.java tools/frosted-messenger/AddressTest.java
           java -cp "$DIR:$DIR/bc.jar" AddressTest server/frostchain-names/address-vectors.json
           (cd server/frostchain-names && node --test test.mjs)
+      - name: App relay code against a real relay
+        run: |
+          set -euo pipefail
+          DIR="$RUNNER_TEMP/relay-test"
+          mkdir -p "$DIR/out"
+          M=https://repo.maven.apache.org/maven2
+          curl -fsSL --retry 5 --retry-all-errors -o "$DIR/okhttp.jar" $M/com/squareup/okhttp3/okhttp/3.12.13/okhttp-3.12.13.jar
+          curl -fsSL --retry 5 --retry-all-errors -o "$DIR/okio.jar" $M/com/squareup/okio/okio/1.15.0/okio-1.15.0.jar
+          curl -fsSL --retry 5 --retry-all-errors -o "$DIR/json.jar" $M/org/json/json/20160810/json-20160810.jar
+          CP="$DIR/okhttp.jar:$DIR/okio.jar:$DIR/json.jar:$RUNNER_TEMP/audio-test/bc.jar"
+          javac -cp "$CP" -d "$DIR/out" src/org/smssecure/smssecure/relay/*.java tools/relay/RelayTest.java
+          node tools/relay/relay-test.mjs "$CP:$DIR/out"
       - name: Compile unified Android app without release credentials
         run: |
           chmod +x gradlew
@@ -84,17 +98,7 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - name: Turn on SMS by tapping, on Android 15
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 35
-          target: google_apis
-          arch: x86_64
-          disable-animations: true
-          script: python3 tools/frosted-messenger/android-sms-setup.py "$RUNNER_TEMP/frosted-messenger/Frosted-Messenger-internal.apk"
       - name: Android fresh install and launch smoke check
-        # Also runs when the Android 15 test fails, so one run shows both results. The job still fails.
-        if: ${{ !cancelled() && steps.apk.outcome == 'success' }}
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
@@ -102,6 +106,24 @@ jobs:
           arch: x86_64
           disable-animations: true
           script: bash tools/frosted-messenger/android-smoke.sh && python3 tools/frosted-messenger/android-alias-ui.py
+      - name: Turn on SMS by tapping, on Android 15
+        # Also runs when the check above fails, so one run shows both results. The job still fails.
+        if: ${{ !cancelled() && steps.apk.outcome == 'success' }}
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: python3 tools/frosted-messenger/android-sms-setup.py "$RUNNER_TEMP/frosted-messenger/Frosted-Messenger-internal.apk"
+      - name: Save screenshots of the emulator run
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: /tmp/frozen-shots/
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Save internal verified-build artifact
         uses: actions/upload-artifact@v4
         with:

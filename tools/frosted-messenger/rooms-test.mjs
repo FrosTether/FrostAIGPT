@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 const load=async file=>import('data:text/javascript;base64,'+(await readFile('assets/frosted/'+file)).toString('base64'));
 const {validPin,findRoomCode,newRoomId,inviteText}=await load('rooms.js');
-const {socialUrl,readSocials,writeSocials}=await load('socials.js');
+const {socialUrl,readSocials,writeSocials,spotItem,readSpot,writeSpot}=await load('socials.js');
 
 for(const pin of ['1234','000000','123456789012'])assert.ok(validPin(pin),pin);
 for(const pin of ['','123','1234567890123','12a4','12 34','１２３４'])assert.ok(!validPin(pin),pin);
@@ -31,4 +31,12 @@ const links=[{label:'YouTube',url:'https://www.youtube.com/@frosted'},{label:'X'
 assert.deepEqual(readSocials(writeSocials(links,'I like hockey')),{links,other:'I like hockey'});
 assert.deepEqual(readSocials('YouTube: https://evil.example/x').links,[]);
 assert.deepEqual(readSocials(''),{links:[],other:''});
+// A spot shares the free text of the profile with social links and the person's own words.
+const items=[{title:'My beat: part 2',url:'https://soundcloud.com/jay/tape'}];
+const saved=readSocials(writeSocials(links,writeSpot(items,'I like hockey')));
+assert.deepEqual(saved.links,links);
+assert.deepEqual(readSpot(saved.other),{items,other:'I like hockey'});
+for(const [title,url] of [['',' https://a.example'],['Song','javascript:alert(1)'],['Song','https://user@a.example/'],['Song','not a link']]) assert.equal(spotItem(title,url),null,title+' '+url);
+assert.deepEqual(readSpot('Spot - Song: javascript:alert(1)').items,[]);
+assert.deepEqual(spotItem('two\nlines','a.example'),{title:'two lines',url:'https://a.example/'});
 console.log('Room codes, PIN rules and social link checks passed.');

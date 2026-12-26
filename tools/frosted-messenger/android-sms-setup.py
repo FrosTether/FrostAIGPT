@@ -42,13 +42,24 @@ def first_launch_prompt(ns):
         if (text(n)=='ok' and n.get('package')=='android') or (launcher_froze and rid=='android:id/aerr_wait') or (asks_notifications and rid.endswith(':id/permission_allow_button')):
             click(n);return
 def find(predicate):return next((n for n in nodes() if predicate(n)),None)
+def scroll(ns,down):
+    """Our setup screen can be taller than this small emulator."""
+    if not any(text(n)=='continue to chat without sms' or text(n).startswith('encrypted texts') or text(n)=='open app settings' for n in ns):return
+    n=next((n for n in ns if n.get('package')==P and n.get('scrollable')=='true'),None)
+    if n is None:return
+    l,t,r,b=map(int,re.findall(r'\d+',n.get('bounds','')))
+    x,high,low=(l+r)//2,t+(b-t)//5,b-(b-t)//5
+    adb('shell','input','swipe',str(x),str(low if down else high),str(x),str(high if down else low),'400')
 def wait_for(predicate,desc,seconds=45):
     end=time.monotonic()+seconds
+    tries=0
     while time.monotonic()<end:
         ns=nodes()
         n=next((x for x in ns if predicate(x)),None)
         if n is not None:return n
         first_launch_prompt(ns)
+        tries+=1
+        if tries%4==0:scroll(ns,tries//12%2==0)
         time.sleep(.5)
     screen('failed: '+desc)
     print(adb('logcat','-d','-s','FrozenSms','AndroidRuntime:E')[-4000:])
