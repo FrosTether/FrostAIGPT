@@ -26,13 +26,14 @@ final class FrostHome {
   private static final int OPEN=0x3E10, SAVE=0x3E11, CHAT_PICK=0x3E12, CHAT_SAVE=0x3E13, CHAT_CONTACT=0x3E14;
   private static final int MAX_CHAT_BACKUP=4*1024*1024;
   private static final int GOLD=0xffffcc1a;
+  private static final String NAMES="https://me.finux.tech";
   private static final String HOST="appassets.androidplatform.net";
   private final ConversationListActivity a;
   private final MasterSecret master;
   private final int sub;
   private final FotrKeyFlow keyFlow;
   private final FrostAudioFlow audio;
-  private String localAlias;
+  private String localAlias, address;
   private final LinearLayout root,bar,online;
   private final FrameLayout phone;
   private WebView web;
@@ -126,7 +127,9 @@ final class FrostHome {
       action(box,"Link a Frost.me key or save a backup",v->a.openFrostIdentity(sub));
       return;
     }
-    if(localAlias!=null) box.addView(label(localAlias+".qoin.me  /  "+localAlias+".frost.me\nLocal aliases · registry not verified"));
+    if(localAlias!=null) box.addView(label(localAlias+".frostchain\n"+localAlias+".qoin.me  /  "+localAlias+".frost.me\n\n"
+        +(address!=null?"Receive address\n"+address:"No receive address yet. “My .frostchain link” makes one.")));
+    action(box,"My .frostchain link",v->frostchainLink());
     if(index==1){
       box.addView(label("Meta · Encrypted audio\n\nTurn a message into a sound file and send it in Messenger like any other audio. Facebook can hear it, but only the person you made it for can open it. Swap audio addresses first."));
       action(box,"Send encrypted audio",v->audio.compose());
@@ -146,7 +149,45 @@ final class FrostHome {
       action(box,"Find by username",v->prompt(false));
       action(box,"Export public Frost.me contact card",v->prompt(true));
     }
-    action(box,"Lock online tabs",v->{unlocked=false;localAlias=null;select(selected);});
+    action(box,"Lock online tabs",v->{unlocked=false;localAlias=null;address=null;select(selected);});
+  }
+  /** Shares the link if the site shows this name with this phone's own address. Otherwise opens the page that makes both. */
+  private void frostchainLink(){
+    if(busy||!unlocked)return;
+    final String name=localAlias, mine=address;
+    final String page=NAMES+"/"+(name==null?"":"#"+name);
+    if(name==null||mine==null){openNames(page);return;}
+    busy=true;
+    new Thread(()->{
+      int status=0; String theirs=null;
+      java.net.HttpURLConnection c=null;
+      try{
+        c=(java.net.HttpURLConnection)new java.net.URL(NAMES+"/api/names/"+name).openConnection();
+        c.setConnectTimeout(8000);c.setReadTimeout(8000);
+        status=c.getResponseCode();
+        if(status==200){
+          ByteArrayOutputStream body=new ByteArrayOutputStream();byte[] part=new byte[4096];int n;
+          try(InputStream in=c.getInputStream()){while((n=in.read(part))>0&&body.size()<65536)body.write(part,0,n);}
+          theirs=new JSONObject(body.toString("UTF-8")).optString("address");
+        }
+      }catch(Exception e){status=0;}
+      finally{if(c!=null)c.disconnect();}
+      final int code=status; final boolean same=mine.equals(theirs);
+      a.runOnUiThread(()->{
+        busy=false;
+        if(closed||!unlocked)return;
+        if(same)a.startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain")
+            .putExtra(Intent.EXTRA_TEXT,NAMES+"/"+name),"Share your link"));
+        else if(code==200)note("Someone else has "+name+".frostchain. Choose another name in a new WAV.");
+        else if(code==404||code==410)openNames(page);
+        else note("Can’t reach the name site. Try again later.");
+      });
+    },"FrostchainName").start();
+  }
+  private void openNames(String page){
+    note("Choose “Use the WAV I already have” and pick this phone’s WAV.");
+    try{a.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(page)));}
+    catch(Exception e){note("No browser found.");}
   }
   private void openFacebookTor(){
     // Start at the official HTTPS domain inside Tor Browser; let its own
@@ -257,7 +298,8 @@ final class FrostHome {
           }catch(Exception ignored){}
           finally{Arrays.fill(pass,'\0');}
           final boolean ok=match;
-          a.runOnUiThread(()->{busy=false;if(closed)return;if(!ok){note("That password didn’t open this WAV, or it holds a different identity. To move an identity from another phone, use Restore identity.");return;}localAlias=alias[0];unlocked=true;select(selected);});
+          final String receive=match?FotrKeyFlow.receiveAddress(a,master,sub):null;
+          a.runOnUiThread(()->{busy=false;if(closed)return;if(!ok){note("That password didn’t open this WAV, or it holds a different identity. To move an identity from another phone, use Restore identity.");return;}localAlias=alias[0];address=receive;unlocked=true;select(selected);});
         }).start();
       }).show();
     return true;

@@ -115,6 +115,7 @@ export async function makeSoundKey({ jid, password, passphrase, existing }) {
     if (!validAlias(existing.qoinAlias)) throw new Error('Invalid Qoin.me alias in backup.');
     data.qoinAlias = existing.qoinAlias;
   }
+  if (existing?.frostchain) data.frostchain = existing.frostchain; // the public receive address
   const payload = new TextEncoder().encode(JSON.stringify(data));
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const nonce = crypto.getRandomValues(new Uint8Array(12));
@@ -152,6 +153,8 @@ function validAlias(label) {
     /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/.test(label) && !/[\r\n]/.test(label);
 }
 
+const validReceive = (part) => part?.v === 1 && /^fr[1-9A-HJ-NP-Za-km-z]{95}$/.test(part.address);
+
 async function readSealed(plain) {
   const data = JSON.parse(new TextDecoder().decode(plain));
   if (!data || typeof data !== 'object') throw new Error('This isn\u2019t an fOTR sound key.');
@@ -160,7 +163,8 @@ async function readSealed(plain) {
   // Frosted SMS keeps its key under "sms" (or "identity" in its first version).
   const sms = data.sms || (data.app === 'Frosted SMS' && data.identity ? { identity: data.identity } : null);
   if (data.qoinAlias != null && !validAlias(data.qoinAlias)) throw new Error('Invalid Qoin.me alias in backup.');
-  return { jid: data.jid || '', password: data.password, id, fotr: data.fotr || null, sms, qoinAlias: data.qoinAlias || null };
+  return { jid: data.jid || '', password: data.password, id, fotr: data.fotr || null, sms, qoinAlias: data.qoinAlias || null,
+    frostchain: validReceive(data.frostchain) ? data.frostchain : null };
 }
 
 export function wavToBase64(buf) {

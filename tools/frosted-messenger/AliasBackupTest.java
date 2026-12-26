@@ -11,7 +11,7 @@ public class AliasBackupTest {
     if(FotrAliasPolicy.newPassphrase("12345678901234".toCharArray())) throw new AssertionError("14-character password");
     if(!FotrAliasPolicy.newPassphrase("123456789012345".toCharArray())) throw new AssertionError("15-character password");
     if(FotrAliasPolicy.newPassphrase("😀😀😀😀😀😀😀😀😀😀😀😀😀😀".toCharArray())) throw new AssertionError("Count code points");
-    byte[] payload="{\"v\":2,\"app\":\"Frosted\",\"sms\":{\"identity\":\"fixture-only\",\"mldsa87\":\"fixture-only\"},\"qoinAlias\":\"frost-core\"}".getBytes(StandardCharsets.UTF_8);
+    byte[] payload="{\"v\":2,\"app\":\"Frosted\",\"sms\":{\"identity\":\"fixture-only\",\"mldsa87\":\"fixture-only\"},\"qoinAlias\":\"frost-core\",\"frostchain\":{\"v\":1,\"address\":\"frEE3uCKGU9iAphphAxem3Vu3RnZD2MqZLSvw6HBtExuR1mc3Z4Fw5GAGmnXDF5yY8EfcNhxnh1EB9UvsjzZ8xWj1jmqCHX6p\"}}".getBytes(StandardCharsets.UTF_8);
     char[] pass="disposable-fixture-password".toCharArray();
     byte[] wav=FotrSoundKey.seal(payload,pass);
     if(!Arrays.equals(payload,FotrSoundKey.open(wav,pass))) throw new AssertionError("Native restore");
