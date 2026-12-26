@@ -6,6 +6,7 @@ import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
+import android.preference.PreferenceManager;
 import android.support.v4.app.NotificationCompat;
 import android.telephony.SubscriptionInfo;
 import android.telephony.SubscriptionManager;
@@ -14,6 +15,7 @@ import android.util.Log;
 import org.smssecure.smssecure.crypto.IdentityKeyUtil;
 import org.smssecure.smssecure.crypto.MasterSecret;
 import org.smssecure.smssecure.crypto.MasterSecretUtil;
+import org.smssecure.smssecure.crypto.storage.SilencePqStore;
 import org.smssecure.smssecure.crypto.storage.SilenceSessionStore;
 import org.smssecure.smssecure.notifications.NotificationChannels;
 import org.smssecure.smssecure.R;
@@ -22,6 +24,7 @@ import org.smssecure.smssecure.util.SilencePreferences;
 import org.whispersystems.libsignal.util.guava.Optional;
 
 import java.io.File;
+import java.util.Arrays;
 import java.util.LinkedList;
 import java.util.List;
 
@@ -29,6 +32,11 @@ public class DualSimUtil {
   private static final String TAG = DualSimUtil.class.getSimpleName();
 
   private static final int NOTIFICATION_ID = 1340;
+
+  /** Which identity the online tabs use; set by ConversationListActivity on first start. */
+  public  static final String ONLINE_IDENTITY_PREF = "frosted_online_identity_sub";
+  private static final int    SIMLESS              = -1;
+  private static final int    NO_ONLINE_IDENTITY   = Integer.MIN_VALUE;
 
   public static void moveIdentityKeysAndSessionsToSubscriptionId(Context context, int originalSubscriptionId, int subscriptionId) {
     Log.w(TAG, "moveIdentityKeysMasterSecretAndSessionsToSubscriptionId(" + originalSubscriptionId + ", " + subscriptionId + ")");
@@ -96,9 +104,55 @@ public class DualSimUtil {
     for (SubscriptionInfoCompat subscriptionInfo : activeSubscriptions) {
       int subscriptionId = subscriptionInfo.getSubscriptionId();
 
-      if (!IdentityKeyUtil.hasIdentityKey(context, subscriptionId))
-        IdentityKeyUtil.generateIdentityKeys(context, masterSecret, subscriptionId, displayNotification);
+      if (IdentityKeyUtil.hasIdentityKey(context, subscriptionId)) continue;
+
+      if (hasSimlessOnlineIdentity(context)) copyIdentity(context, masterSecret, SIMLESS, subscriptionId);
+      else IdentityKeyUtil.generateIdentityKeys(context, masterSecret, subscriptionId, displayNotification);
     }
+  }
+
+  /**
+   * True when the identity was made before Phone was turned on. Its backup WAV holds that key, so
+   * a SIM without a key takes the same one; a fresh key would never be in the person's backup.
+   */
+  private static boolean hasSimlessOnlineIdentity(Context context) {
+    return PreferenceManager.getDefaultSharedPreferences(context)
+                            .getInt(ONLINE_IDENTITY_PREF, NO_ONLINE_IDENTITY) == SIMLESS &&
+           IdentityKeyUtil.hasIdentityKey(context, SIMLESS);
+  }
+
+  /** Copies both halves of an identity. The public key goes last, so a half-made copy never counts. */
+  public static void copyIdentity(Context context, MasterSecret masterSecret, int from, int to) {
+    byte[] pqSeed = new SilencePqStore(context, masterSecret, from).loadOwnPqIdentitySeed();
+    try {
+      new SilencePqStore(context, masterSecret, to).storeOwnPqIdentitySeed(pqSeed);
+    } finally {
+      Arrays.fill(pqSeed, (byte) 0);
+    }
+    IdentityKeyUtil.save(context, IdentityKeyUtil.getIdentityPrivateKeyDjbPref(to),
+                         IdentityKeyUtil.retrieve(context, IdentityKeyUtil.getIdentityPrivateKeyDjbPref(from)));
+    IdentityKeyUtil.save(context, IdentityKeyUtil.getIdentityPublicKeyDjbPref(to),
+                         IdentityKeyUtil.retrieve(context, IdentityKeyUtil.getIdentityPublicKeyDjbPref(from)));
+  }
+
+  /** The other places (SIMs, or the SIM-less slot) that hold the same identity as this one. */
+  public static List<Integer> subscriptionsSharingIdentity(Context context, int subscriptionId) {
+    List<Integer> candidates = new LinkedList<>();
+    candidates.add(SIMLESS);
+    for (SubscriptionInfoCompat info : SubscriptionManagerCompat.from(context).getActiveSubscriptionInfoList()) {
+      if (!candidates.contains(info.getSubscriptionId())) candidates.add(info.getSubscriptionId());
+    }
+
+    String        ours    = IdentityKeyUtil.retrieve(context, IdentityKeyUtil.getIdentityPublicKeyDjbPref(subscriptionId));
+    List<Integer> sharing = new LinkedList<>();
+    for (int candidate : candidates) {
+      if (candidate != subscriptionId && ours != null &&
+          ours.equals(IdentityKeyUtil.retrieve(context, IdentityKeyUtil.getIdentityPublicKeyDjbPref(candidate))))
+      {
+        sharing.add(candidate);
+      }
+    }
+    return sharing;
   }
 
   public static int getSubscriptionIdFromAppSubscriptionId(Context context, int appSubscriptionId) {

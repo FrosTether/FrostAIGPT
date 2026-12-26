@@ -1,0 +1,18 @@
+name = "frosted-directory"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+
+[vars]
+# How codes are sent: "smsgate" (your own Android phone and SIM) or "twilio" (paid Twilio Verify).
+# Empty means registration is switched off.
+SMS_PROVIDER = "smsgate"
+# Country codes that may register, comma separated. "+1" means US and Canada only.
+ALLOWED_PREFIXES = "+1"
+# Hard ceiling on texts per day for the whole service, so abuse can't run up a bill.
+MAX_TEXTS_PER_DAY = "50"
+
+# Create it with: wrangler d1 create frosted-directory, then paste its id here.
+[[d1_databases]]
+binding = "DB"
+database_name = "frosted-directory"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"

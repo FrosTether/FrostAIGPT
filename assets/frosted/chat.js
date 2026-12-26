@@ -2,6 +2,7 @@ import { roomsPanel } from './rooms.js';
 import { socialsPanel } from './socials.js';
 import converse from './converse/converse.min.js';
 import { makeSoundKey, openSoundKey, wavToBase64 } from './fotr.js';
+import { directory, phonePanel } from './phone.js';
 const bridge = window.FrostedBackup;
 let api = null;
 const bare = jid => String(jid || '').split('/')[0].toLowerCase();
@@ -124,7 +125,7 @@ function openSignIn() {
   const file = el('input', { type: 'file', accept: 'audio/wav,audio/x-wav,.wav', className: 'fk-file' });
   const pass = field('Passphrase', 'password', 'current-password');
   const go = el('button', { className: 'fk-gold', textContent: 'Sign in' });
-  const c = card('Sign in with your sound key', 'Pick your Frosted sound key (.wav) and type its passphrase.',
+  const c = card('Sign in with your sound key', 'Pick your sound key (.wav) and type its passphrase.',
     file, pass, go);
   go.onclick = async () => {
     if (!file.files[0]) return c.status('Pick your sound key file first.', true);
@@ -190,7 +191,7 @@ function openSave() {
         }
       }
       const { wav, id } = await makeSoundKey({ jid, password: pw.value, passphrase: p1.value, existing });
-      if (!bridge) throw new Error('Saving files works in Frosted Messenger.');
+      if (!bridge) throw new Error('Saving files works in Frozen Messenger.');
       if (wav.byteLength > 4 * 1024 * 1024) throw new Error('Combined backup exceeds the supported size. Keep your existing backup.');
       bridge.saveBackup(wavToBase64(wav));
       localStorage.setItem('fotr_id:' + jid, id);
@@ -213,3 +214,9 @@ function openMenu() {
   show(card('fOTR backups', 'Backup files are private credentials, not chat messages. Phone identity is managed in the native tab. Chat backup fingerprints do not verify peers; check OMEMO devices separately.', ...rows));
 }
 window.frostedKeys={open:openMenu};
+window.frostedPhone=phonePanel({
+  ui:{el,field,card,show,close}, bridge,
+  account:()=>api && api.connection.connected() ? bare(api.user.jid()) : '',
+  openChat:jid=>api.chats.open(jid)
+});
+if (bridge && bridge.phoneSignUpReady && await directory.ready()) bridge.phoneSignUpReady();

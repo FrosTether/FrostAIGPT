@@ -1,4 +1,4 @@
-# Frosted SMS
+# Frozen Messenger (formerly Frosted SMS)
 
 Frosted SMS is a fork of [Silence](https://silence.im) 0.15.16 (GPL-3.0), taken from its last public
 GitHub copy (SilenceIM/Silence, Aug 2020). It stays under the GPL-3.0 (see LICENSE).

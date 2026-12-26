@@ -125,8 +125,8 @@
     <string name="ShareActivity_share_with">شارك مع</string>
     <!--WelcomeActivity-->
     <string name="WelcomeActivity_improve_your_privacy_talk_to_everyone">حسّنوا خصوصيتكم، تحدّثوا مع الجميع</string>
-    <string name="WelcomeActivity_encrypt_your_messages">شفّروا رسائلكم مع مستخدِمي سايلنس Silence في حين تستخدمون الرسائل النصية القصيرة والمتعددة الوسائط SMS/MMS مع الآخَرين.</string>
-    <string name="WelcomeActivity_silence_needs_access_to_your_contacts_phone_status_and_sms">يحتاج سايلنس Silence الوصول إلى مراسِليك وحالة هاتفك والرسائل النصية القصيرة ليكون بمقدورك التواصل مع الأصدقاء وإدارة مفاتيح التعمية الخاصة بك والدردشة.</string>
+    <string name="WelcomeActivity_encrypt_your_messages">شفّروا رسائلكم مع مستخدِمي سايلنس Frozen Messenger في حين تستخدمون الرسائل النصية القصيرة والمتعددة الوسائط SMS/MMS مع الآخَرين.</string>
+    <string name="WelcomeActivity_silence_needs_access_to_your_contacts_phone_status_and_sms">يحتاج سايلنس Frozen Messenger الوصول إلى مراسِليك وحالة هاتفك والرسائل النصية القصيرة ليكون بمقدورك التواصل مع الأصدقاء وإدارة مفاتيح التعمية الخاصة بك والدردشة.</string>
     <string name="WelcomeActivity_continue">واصل</string>
     <string name="WelcomeActivity_action_required">إجراء مطلوب!</string>
     <string name="WelcomeActivity_you_need_to_grant_some_permissions_to_silence">يجب عليكم منح بعض التصريحات لسايلنس.</string>
@@ -682,7 +682,7 @@
     <string name="conversation_popup__menu_expand_popup">توسيع</string>
     <string name="conversation__menu_unarchive_conversation">لا تقم بأرشفة المحادثة</string>
     <string name="conversation_list_batch_unarchive__menu_unarchive_selected">لا تقم بأرشفة المحادثات المختارة</string>
-    <string name="preferences_advanced__disable_silences_built_in_emoji_support">تعطيل الوجوه التعبيرية المدمجة في Silence</string>
+    <string name="preferences_advanced__disable_silences_built_in_emoji_support">تعطيل الوجوه التعبيرية المدمجة في Frozen Messenger</string>
     <string name="preferences__automatically_retrieve_mms_messages">جلب رسائل الوسائط المتعددة MMS تلقائيا</string>
     <string name="preferences__hide_unread_message_divider">إخفاء مُقسِّم الرسائل غير المقروءة</string>
     <string name="preferences__disable_emoji_drawer">تعطيل أداة اختيار الوجوه التعبيرية</string>

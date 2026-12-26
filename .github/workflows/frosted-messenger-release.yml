@@ -113,7 +113,7 @@ jobs:
           test "$ACTUAL" = "${EXPECTED_SIGNER,,}" || { echo "Wrong release signer; not publishing"; exit 1; }
           test "$(printf '%s\n' "$INFO" | grep -c 'certificate SHA-256 digest:')" -eq 1
           "$BT/aapt" dump badging "$DIR/Frosted-Messenger-internal.apk" | grep -F "package: name='tech.finux.frosted.sms'"
-          "$BT/aapt" dump badging "$DIR/Frosted-Messenger-internal.apk" | grep -F "application-label:'Frosted Messenger'"
+          "$BT/aapt" dump badging "$DIR/Frosted-Messenger-internal.apk" | grep -F "application-label:'Frozen Messenger'"
           VERSION=$("$BT/aapt" dump badging "$DIR/Frosted-Messenger-internal.apk" | sed -n "s/^package: .*versionCode='\([0-9]*\)'.*/\1/p")
           [[ "$VERSION" =~ ^[0-9]+$ ]]
           printf '%s\n' "$ACTUAL" > "$DIR/SIGNER_SHA256"
@@ -185,9 +185,9 @@ jobs:
             git rm -rf --ignore-unmatch . >/dev/null
           fi
           cp "$DIR/Frosted-Messenger.apk" "$DIR/SHA256SUMS" "$DIR/SIGNER_SHA256" "$DIR/VERSION_CODE" "$DIR/SOURCE_COMMIT" .
-          printf '# Frosted Messenger update feed\n\nUse this direct APK URL in Obtainium. Keep backups before updating. The app package and certificate must match.\n' > README.md
+          printf '# Frozen Messenger update feed\n\nUse this direct APK URL in Obtainium. Keep backups before updating. The app package and certificate must match.\n' > README.md
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add Frosted-Messenger.apk SHA256SUMS SIGNER_SHA256 VERSION_CODE SOURCE_COMMIT README.md
-          git commit -m "Frosted Messenger signed build $NEW"
+          git commit -m "Frozen Messenger signed build $NEW"
           git push origin "HEAD:refs/heads/$FEED"

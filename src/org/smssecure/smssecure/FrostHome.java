@@ -2,9 +2,11 @@ package org.smssecure.smssecure;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.database.Cursor;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
+import android.provider.ContactsContract.CommonDataKinds.Phone;
 import android.support.v7.app.AlertDialog;
 import android.text.InputType;
 import android.view.View;
@@ -21,7 +23,7 @@ import org.smssecure.smssecure.util.Base64;
 
 /** A shared shell, with no JavaScript access to SMS, keys, file paths or Android intents. */
 final class FrostHome {
-  private static final int OPEN=0x3E10, SAVE=0x3E11, CHAT_PICK=0x3E12, CHAT_SAVE=0x3E13;
+  private static final int OPEN=0x3E10, SAVE=0x3E11, CHAT_PICK=0x3E12, CHAT_SAVE=0x3E13, CHAT_CONTACT=0x3E14;
   private static final int MAX_CHAT_BACKUP=4*1024*1024;
   private static final int GOLD=0xffffcc1a;
   private static final String HOST="appassets.androidplatform.net";
@@ -33,6 +35,7 @@ final class FrostHome {
   private final LinearLayout root,bar,online;
   private final FrameLayout phone;
   private WebView web;
+  private View phoneButton;
   private byte[] pending, pendingChatBackup;
   private ValueCallback<Uri[]> pendingChatFile;
   private int selected;
@@ -75,6 +78,7 @@ final class FrostHome {
   void close(){closed=true; unlocked=false; pending=null; removeWeb();}
   private void removeWeb(){
     online.removeAllViews();
+    phoneButton=null;
     if(pendingChatFile!=null){pendingChatFile.onReceiveValue(null);pendingChatFile=null;}
     wipe(pendingChatBackup);pendingChatBackup=null;
     if(web!=null){web.stopLoading();web.destroy();web=null;}
@@ -98,21 +102,26 @@ final class FrostHome {
     ScrollView scroll=new ScrollView(a); LinearLayout box=column();
     scroll.addView(box); online.addView(scroll,-1,-1);
     if(index==0){
-      box.addView(label("Phone is optional. Chat and your Frost.me identity work without access to your SMS. To send and receive carrier texts, choose Frosted as the default SMS app first, then allow Phone permissions."));
-      action(box,a.defaultPhone()?"Grant Phone permissions":"Choose Frosted as default SMS app",v->a.optInPhone());
+      box.addView(label("Phone is optional. Chat and your Frost.me identity work without access to your SMS. To send and receive carrier texts, choose Frozen Messenger as the default SMS app first, then allow Phone permissions."));
+      action(box,a.defaultPhone()?"Grant Phone permissions":"Choose Frozen Messenger as default SMS app",v->a.optInPhone());
       action(box,"Continue to Chat without SMS",v->select(2));
+      if(Build.VERSION.SDK_INT>=33){
+        box.addView(label("If Android says the app was denied access to SMS: open the app settings below, tap the ⋮ menu, choose “Allow restricted settings”, then come back and try again. Android asks for this when an app wasn’t installed from a store."));
+        action(box,"Open app settings",v->a.openAppSettings());
+      }
       return;
     }
     if(!unlocked){
       box.addView(label("froZen Off the Record\n\nCreate your password-protected WAV or open your existing encrypted WAV. Legacy 25-word keys still work."));
       action(box,"Create Qoin.me / Frost.me WAV",v->keyFlow.startNamedSave());
       action(box,"Open private WAV (device or Drive)",v->pick());
+      action(box,"Restore identity from another phone’s WAV",v->keyFlow.startRestore());
       action(box,"Link a Frost.me key or save a backup",v->a.openFrostIdentity(sub));
       return;
     }
     if(localAlias!=null) box.addView(label(localAlias+".qoin.me  /  "+localAlias+".frost.me\nLocal aliases · registry not verified"));
     if(index==1){
-      box.addView(label("Meta · Messenger\n\nUse Facebook via Tor Browser or choose ordinary Messenger explicitly. A Tor connection does not make Meta chats Frosted-encrypted; the current onion login is unverified. An XMPP gateway can read relayed messages. Keep your Facebook password out of XMPP."));
+      box.addView(label("Meta · Messenger\n\nUse Facebook via Tor Browser or choose ordinary Messenger explicitly. A Tor connection does not make Meta chats encrypted by Frozen Messenger; the current onion login is unverified. An XMPP gateway can read relayed messages. Keep your Facebook password out of XMPP."));
       action(box,"Facebook via Tor Browser",v->openFacebookTor());
       action(box,"Open Messenger normally",v->{
         try{a.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://www.messenger.com/")));}
@@ -188,6 +197,11 @@ final class FrostHome {
       }
       return true;
     }
+    if(request==CHAT_CONTACT){
+      Uri picked=result==Activity.RESULT_OK&&data!=null?data.getData():null;
+      if(picked!=null&&"content".equals(picked.getScheme()))usePickedNumber(picked);
+      return true;
+    }
     if(request==CHAT_SAVE){
       byte[] bytes=pendingChatBackup;pendingChatBackup=null;
       Uri dest=result==Activity.RESULT_OK&&data!=null?data.getData():null;
@@ -231,10 +245,27 @@ final class FrostHome {
           }catch(Exception ignored){}
           finally{Arrays.fill(pass,'\0');}
           final boolean ok=match;
-          a.runOnUiThread(()->{busy=false;if(closed)return;if(!ok){note("WAV, passphrase or active SIM identity did not match.");return;}localAlias=alias[0];unlocked=true;select(selected);});
+          a.runOnUiThread(()->{busy=false;if(closed)return;if(!ok){note("That password didn’t open this WAV, or it holds a different identity. To move an identity from another phone, use Restore identity.");return;}localAlias=alias[0];unlocked=true;select(selected);});
         }).start();
       }).show();
     return true;
+  }
+  /** The system picker grants access to this one row, so no contacts permission is needed. */
+  private void usePickedNumber(Uri row){
+    final WebView target=web;
+    if(target==null)return;
+    new Thread(()->{
+      String number=null;
+      try(Cursor c=a.getContentResolver().query(row,new String[]{Phone.NORMALIZED_NUMBER,Phone.NUMBER},null,null,null)){
+        if(c!=null&&c.moveToFirst())number=c.isNull(0)?c.getString(1):c.getString(0);
+      }catch(Exception ignored){}
+      final String value=number;
+      a.runOnUiThread(()->{
+        if(closed||!unlocked||web!=target||!localChatPage(target.getUrl()))return;
+        if(value==null){note("Could not read that contact's number.");return;}
+        target.evaluateJavascript("window.frostedPhone && window.frostedPhone.picked("+JSONObject.quote(value)+")",null);
+      });
+    },"PickedNumber").start();
   }
   private WebResourceResponse resource(String url){
     Uri uri=Uri.parse(url);
@@ -259,6 +290,12 @@ final class FrostHome {
       action(online,"fOTR · Chat backup",v->{
         if(web!=null)web.evaluateJavascript("window.frostedKeys && window.frostedKeys.open()",null);
       });
+      action(online,"Phone number · Find people",v->{
+        if(web!=null)web.evaluateJavascript("window.frostedPhone && window.frostedPhone.open()",null);
+      });
+      // Hidden until the page hears from the phone directory that sign-up is switched on.
+      phoneButton=online.getChildAt(online.getChildCount()-1);
+      phoneButton.setVisibility(View.GONE);
     }
     web=new WebView(a);
     WebSettings settings=web.getSettings();
@@ -267,7 +304,9 @@ final class FrostHome {
     settings.setDomStorageEnabled(true);settings.setJavaScriptEnabled(true);
     settings.setGeolocationEnabled(false);
     settings.setMediaPlaybackRequiresUserGesture(true);
-    // The only bridge writes a user-selected backup through Android SAF.
+    // The only bridge writes a user-selected backup through Android SAF and
+    // opens the system contact picker, which returns one number the user taps.
+    // It also signs phone directory requests with a key that stays in Android's keystore.
     // It does not expose SMS, private keys, paths or account credentials.
     web.addJavascriptInterface(new ChatBackupBridge(web),"FrostedBackup");
     web.setWebChromeClient(new WebChromeClient(){
@@ -321,6 +360,26 @@ final class FrostHome {
   private final class ChatBackupBridge{
     private final WebView sender;
     ChatBackupBridge(WebView sender){this.sender=sender;}
+    @JavascriptInterface public void phoneSignUpReady(){
+      a.runOnUiThread(()->{if(!closed&&web==sender&&phoneButton!=null)phoneButton.setVisibility(View.VISIBLE);});
+    }
+    /** This phone's public key, or "" if it can't make one. */
+    @JavascriptInterface public String deviceKey(){
+      if(closed||!unlocked||web!=sender)return "";
+      try{return DeviceKey.publicKey();}catch(Exception e){return "";}
+    }
+    /** Signs phone directory requests only; DeviceKey adds a fixed prefix. */
+    @JavascriptInterface public String signRequest(String request){
+      if(closed||!unlocked||web!=sender||request==null||request.length()>4096)return "";
+      try{return DeviceKey.sign(request);}catch(Exception e){return "";}
+    }
+    @JavascriptInterface public void pickContact(){
+      a.runOnUiThread(()->{
+        if(closed||!unlocked||web!=sender||selected!=2||!localChatPage(sender.getUrl()))return;
+        try{a.startActivityForResult(new Intent(Intent.ACTION_PICK,Phone.CONTENT_URI),CHAT_CONTACT);}
+        catch(Exception e){note("No contacts app available.");}
+      });
+    }
     @JavascriptInterface public void saveBackup(String base64){
       if(base64==null||base64.length()>MAX_CHAT_BACKUP*4/3+4)return;
       byte[] decoded;
@@ -336,7 +395,7 @@ final class FrostHome {
         pendingChatBackup=decoded;
         try{a.startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
             .addCategory(Intent.CATEGORY_OPENABLE).setType("audio/wav")
-            .putExtra(Intent.EXTRA_TITLE,"Frosted-Messenger-Chat-Backup.wav"),CHAT_SAVE);}
+            .putExtra(Intent.EXTRA_TITLE,"Frozen-Messenger-Chat-Backup.wav"),CHAT_SAVE);}
         catch(Exception e){wipe(pendingChatBackup);pendingChatBackup=null;note("No save location available.");}
       });
     }

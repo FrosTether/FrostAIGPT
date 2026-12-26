@@ -28,7 +28,7 @@
   <string name="ApplicationPreferencesActivity_sms_enabled">SMS alımı etkinleştirildi</string>
   <string name="ApplicationPreferencesActivity_tap_to_change_your_default_sms_app">Öntanımlı SMS uygulamanızı değiştirmek için buraya dokunun</string>
   <string name="ApplicationPreferencesActivity_sms_disabled">SMS alımı devre dışı bırakıldı</string>
-  <string name="ApplicationPreferencesActivity_tap_to_make_silence_your_default_sms_app">Silence\'ı varsayılan SMS uygulamanız yapmak için buraya dokunun</string>
+  <string name="ApplicationPreferencesActivity_tap_to_make_silence_your_default_sms_app">Frozen Messenger\'ı varsayılan SMS uygulamanız yapmak için buraya dokunun</string>
   <string name="ApplicationPreferencesActivity_on">açık</string>
   <string name="ApplicationPreferencesActivity_On">Açık</string>
   <string name="ApplicationPreferencesActivity_off">kapalı</string>
@@ -70,11 +70,11 @@
   <string name="ConversationItem_group_action_left">%1$s gruptan ayrıldı.</string>
   <string name="ConversationItem_click_for_details">Ayrıntılar için dokunun</string>
   <string name="ConversationItem_unable_to_open_media">Bu medyayı açabilecek bir uygulama bulunamadı.</string>
-  <string name="ConversationItem_xmpp_address_update_silence">XMPP adresi. Bu özelliği etkinleştirmek için Silence\'ı güncelleyin.</string>
+  <string name="ConversationItem_xmpp_address_update_silence">XMPP adresi. Bu özelliği etkinleştirmek için Frozen Messenger\'ı güncelleyin.</string>
   <!--ConversationActivity-->
   <string name="ConversationActivity_initiate_secure_session_question">Güvenli oturum başlatılsın mı?</string>
   <string name="ConversationActivity_initiate_secure_session_with_s_question">%s ile güvenli oturum başlat?</string>
-  <string name="ConversationActivity_detected_silence_initiate_session_question">Silence kullanıcısından mesaj alındı, şifreli oturum başlat?</string>
+  <string name="ConversationActivity_detected_silence_initiate_session_question">Frozen Messenger kullanıcısından mesaj alındı, şifreli oturum başlat?</string>
   <string name="ConversationActivity_abort_secure_session_confirmation">Güvenli oturumu bitir?</string>
   <string name="ConversationActivity_are_you_sure_that_you_want_to_abort_this_secure_session_question">Bu güvenli oturumu sonlandırmak istediğinizden emin misiniz?</string>
   <string name="ConversationActivity_delete_thread_question">Sohbeti sil?</string>
@@ -201,7 +201,7 @@
   <!--ExportFragment-->
   <string name="ExportFragment_export">Dışa aktar</string>
   <string name="ExportFragment_export_plaintext_to_storage">Şifrelenmemiş metin yedeğini dışa aktar?</string>
-  <string name="ExportFragment_warning_this_will_export_the_contents_of_your_messages_to_storage_in_plaintext">Dikkat, bu seçenek Silence mesajlarınızı şifrelenmemiş metin dosyasına aktaracaktır.</string>
+  <string name="ExportFragment_warning_this_will_export_the_contents_of_your_messages_to_storage_in_plaintext">Dikkat, bu seçenek Frozen Messenger mesajlarınızı şifrelenmemiş metin dosyasına aktaracaktır.</string>
   <string name="ExportFragment_cancel">İptal</string>
   <string name="ExportFragment_exporting">Dışa aktarılıyor</string>
   <string name="ExportFragment_exporting_plaintext_to_storage">Şifrelenmemiş metin yedeği dışa aktarılıyor…</string>
@@ -226,13 +226,13 @@
   <!--ImportFragment-->
   <string name="ImportFragment_import_system_sms_database">Sistem SMS veritabanı içe aktarılsın mı?</string>
   <string name="ImportFragment_this_will_import_messages_from_the_system">Bu seçenek
-        sistemin varsayılan SMS veritabanındaki mesajları Silence\'a aktarır. Eğer sistem SMS veritabanını önceden içeri aktardıysanız,
+        sistemin varsayılan SMS veritabanındaki mesajları Frozen Messenger\'a aktarır. Eğer sistem SMS veritabanını önceden içeri aktardıysanız,
         tekrar içeri aktarmak mesajlarınızı çift gösterecektir.
     </string>
   <string name="ImportFragment_import">İçe aktar</string>
   <string name="ImportFragment_cancel">İptal</string>
   <string name="ImportFragment_restore_encrypted_backup">Şifrelenmiş yedeği yükle?</string>
-  <string name="ImportFragment_restoring_an_encrypted_backup_will_completely_replace_your_existing_keys">Şifrelenmiş yedeği yüklemek, şu anda bulunan tüm anahtarlarınızı, seçeneklerinizi ve mesajlarınızın üzerine yazılacaktır. Bu Silence yüklemenizdeki tüm veriler kaybolacak ve yedektekiler yüklenecektir. Silence içe aktarma tamamlandığında kapanacaktır.</string>
+  <string name="ImportFragment_restoring_an_encrypted_backup_will_completely_replace_your_existing_keys">Şifrelenmiş yedeği yüklemek, şu anda bulunan tüm anahtarlarınızı, seçeneklerinizi ve mesajlarınızın üzerine yazılacaktır. Bu Frozen Messenger yüklemenizdeki tüm veriler kaybolacak ve yedektekiler yüklenecektir. Frozen Messenger içe aktarma tamamlandığında kapanacaktır.</string>
   <string name="ImportFragment_import_plaintext_backup">Şifrelenmemiş metin yedeği içe aktarılsın mı?</string>
   <string name="ImportFragment_this_will_import_messages_from_a_plaintext_backup">Bu seçenek
         şifresiz bir yedekten mesajlarınızı içe aktarır. Eğer bu yedeği önceden içeri aktardıysanız,
@@ -248,7 +248,7 @@
   <!--KeyScanningActivity-->
   <string name="KeyScanningActivity_no_scanned_key_found_exclamation">Taralı anahtar bulunamadı!</string>
   <string name="KeyScanningActivity_install_barcode_Scanner">Barcode Scanner kurulsun mu?</string>
-  <string name="KeyScanningActivity_this_application_requires_barcode_scanner_would_you_like_to_install_it">Silence QR kodlar için Barcode Scanner gerektirir.</string>
+  <string name="KeyScanningActivity_this_application_requires_barcode_scanner_would_you_like_to_install_it">Frozen Messenger QR kodlar için Barcode Scanner gerektirir.</string>
   <!--MessageDetailsRecipient-->
   <string name="MessageDetailsRecipient_failed_to_send">Gönderilemedi</string>
   <string name="MessageDetailsRecipient_new_identity">Yeni kimlik</string>
@@ -259,8 +259,8 @@
   <!--NotificationMmsMessageRecord-->
   <string name="NotificationMmsMessageRecord_multimedia_message">Multimedya mesajı</string>
   <!--MessageRecord-->
-  <string name="MessageRecord_message_encrypted_with_a_legacy_protocol_version_that_is_no_longer_supported">Artık desteklenmeyen bir Silence sürümü ile şifrelenmiş mesaj alındı. Lütfen göndericiden Silence\'ın son sürümüne güncellemesini ve mesajı tekrar göndermesini isteyin.</string>
-  <string name="MessageRecord_the_exchange_message_you_got_came_from_a_version_of_silence_that_is_too_outdated">Takas mesajı sizinle iletişim kuramayacak kadar eski bir Silence sürümünden gelmiş. Güvenli oturumu başlatmak için kendiniz göndermeniz gerekiyor. Anahtar takası mesajını göndermek için dokunun.</string>
+  <string name="MessageRecord_message_encrypted_with_a_legacy_protocol_version_that_is_no_longer_supported">Artık desteklenmeyen bir Frozen Messenger sürümü ile şifrelenmiş mesaj alındı. Lütfen göndericiden Frozen Messenger\'ın son sürümüne güncellemesini ve mesajı tekrar göndermesini isteyin.</string>
+  <string name="MessageRecord_the_exchange_message_you_got_came_from_a_version_of_silence_that_is_too_outdated">Takas mesajı sizinle iletişim kuramayacak kadar eski bir Frozen Messenger sürümünden gelmiş. Güvenli oturumu başlatmak için kendiniz göndermeniz gerekiyor. Anahtar takası mesajını göndermek için dokunun.</string>
   <string name="MessageRecord_left_group">Gruptan ayrıldınız.</string>
   <string name="MessageRecord_updated_group">Grubu güncelle.</string>
   <string name="MessageRecord_key_exchange_message">Anahtar takas mesajı</string>
@@ -270,13 +270,13 @@
   <string name="PassphraseChangeActivity_enter_new_passphrase_exclamation">Şifre girilmedi!</string>
   <!--PassphrasePromptActivity-->
   <string name="PassphrasePromptActivity_enter_passphrase">Parola Girin</string>
-  <string name="PassphrasePromptActivity_watermark_content_description">Silence ikonu</string>
+  <string name="PassphrasePromptActivity_watermark_content_description">Frozen Messenger ikonu</string>
   <string name="PassphrasePromptActivity_invalid_passphrase_exclamation">Geçersiz Parola!</string>
   <!--ReceiveKeyActivity-->
   <string name="ReceiveKeyActivity_the_signature_on_this_key_exchange_is_different">Bu
         anahtar takasında alınan imza, 
         bu kişi için daha önce alınandan farklı. Bu, ya birisi iletişiminizi dinlemeye çalıştığının ya da
-        iletişim kurduğunuz kişi Silence\'ı yeniden kurmuş olduğu için yeni kimlik anahtarı aldığının göstergesidir. 
+        iletişim kurduğunuz kişi Frozen Messenger\'ı yeniden kurmuş olduğu için yeni kimlik anahtarı aldığının göstergesidir. 
     </string>
   <string name="ReceiveKeyActivity_the_signature_on_this_key_exchange_is_trusted_but">Bu anahtar takasındaki
         imza güvenilir, fakat \'anahtar takaslarını otomatik olarak tamamla\'
@@ -363,7 +363,7 @@
   <!--KeyCachingService-->
   <string name="KeyCachingService_silence_passphrase_cached">Açmak için dokunun.</string>
   <string name="KeyCachingService_silence_passphrase_cached_with_lock">Açmak için dokunun, kapatmak için kilide dokunun.</string>
-  <string name="KeyCachingService_passphrase_cached">Silence açık</string>
+  <string name="KeyCachingService_passphrase_cached">Frozen Messenger açık</string>
   <string name="KeyCachingService_lock">Parola ile kilitle</string>
   <!--MessageNotifier-->
   <string name="MessageNotifier_d_new_messages_in_d_conversations">%2$d sohbetten %1$d yeni mesaj</string>
@@ -380,10 +380,10 @@
   <string name="MessageNotifier_message_received">Mesaj %s tarafından geldi.</string>
   <string name="MessageNotifier_reply">Yanıtla</string>
   <!--QuickResponseService-->
-  <string name="QuickResponseService_quick_response_unavailable_when_Silence_is_locked">Silence kitliyken hızlı yanıt kullanılamaz!</string>
+  <string name="QuickResponseService_quick_response_unavailable_when_Silence_is_locked">Frozen Messenger kitliyken hızlı yanıt kullanılamaz!</string>
   <string name="QuickResponseService_problem_sending_message">Mesaj gönderilirken hata!</string>
   <!--SingleRecipientNotificationBuilder-->
-  <string name="SingleRecipientNotificationBuilder_silence">Silence</string>
+  <string name="SingleRecipientNotificationBuilder_silence">Frozen Messenger</string>
   <string name="SingleRecipientNotificationBuilder_new_message">Yeni mesaj</string>
   <!--SubscriptionInfoCompat-->
   <string name="SubscriptionInfoCompat_slot">Yuva %1$s</string>
@@ -451,7 +451,7 @@
   <string name="log_submit_activity__submitting">Gönderiliyor</string>
   <string name="log_submit_activity__posting_logs">Kayıtlar gist\'e gönderiliyor…</string>
   <!--database_migration_activity-->
-  <string name="database_migration_activity__would_you_like_to_import_your_existing_text_messages">Varolan mesajlarınızı Silence\'ın şifreli veritabanına aktarmak ister misiniz?</string>
+  <string name="database_migration_activity__would_you_like_to_import_your_existing_text_messages">Varolan mesajlarınızı Frozen Messenger\'ın şifreli veritabanına aktarmak ister misiniz?</string>
   <string name="database_migration_activity__the_default_system_database_will_not_be_modified">Öntanımlı sistem veritabanı hiçbir şekilde değiştirilmeyecektir.</string>
   <string name="database_migration_activity__skip">Atla</string>
   <string name="database_migration_activity__import">İçe aktar</string>
@@ -479,7 +479,7 @@
   <!--prompt_passphrase_activity-->
   <string name="prompt_passphrase_activity__unlock">Kilidi aç</string>
   <!--prompt_mms_activity-->
-  <string name="prompt_mms_activity__silence_requires_mms_settings_to_deliver_media_and_group_messages">Silence medya ve grup mesajlarını kablosuz operatörünüz üzerinden göndermek için MMS ayarlarına ihtiyaç duyar. Cihazınız bu ayarları sunmamakta, bu nadir de olsa kilitli cihazlar ve kısıtlayıcı yapılandırmalardan dolayıdır.</string>
+  <string name="prompt_mms_activity__silence_requires_mms_settings_to_deliver_media_and_group_messages">Frozen Messenger medya ve grup mesajlarını kablosuz operatörünüz üzerinden göndermek için MMS ayarlarına ihtiyaç duyar. Cihazınız bu ayarları sunmamakta, bu nadir de olsa kilitli cihazlar ve kısıtlayıcı yapılandırmalardan dolayıdır.</string>
   <string name="prompt_mms_activity__to_send_media_and_group_messages_tap_ok">Medya ve grup mesajları göndermek için, \'TAMAM\'a basın ve istenen ayarları tamamlayın. Operatörünüzün MMS ayarları genellikle \'operatörünüz APN\' şeklinde arama yapılarak bulunabilir. Bunu bir kere yapmanız gereklidir.</string>
   <!--recipient_preferences_activity-->
   <string name="recipient_preference_activity__blocked">ENGELLENDİ</string>
@@ -547,8 +547,8 @@
   <string name="preferences__sms_mms">SMS ve MMS</string>
   <string name="preferences__pref_all_sms_title">Tüm SMS\'leri al</string>
   <string name="preferences__pref_all_mms_title">Tüm MMS\'leri al</string>
-  <string name="preferences__use_silence_for_viewing_and_storing_all_incoming_text_messages">Gelen tüm mesajları okumak ve saklamak için Silence\'ı kullan</string>
-  <string name="preferences__use_silence_for_viewing_and_storing_all_incoming_multimedia_messages">Gelen tüm çokluortam mesajlarını okumak ve saklamak için Silence\'ı kullan</string>
+  <string name="preferences__use_silence_for_viewing_and_storing_all_incoming_text_messages">Gelen tüm mesajları okumak ve saklamak için Frozen Messenger\'ı kullan</string>
+  <string name="preferences__use_silence_for_viewing_and_storing_all_incoming_multimedia_messages">Gelen tüm çokluortam mesajlarını okumak ve saklamak için Frozen Messenger\'ı kullan</string>
   <string name="preferences__keyboard_settings">Klavye seçenekleri</string>
   <string name="preferences__disable_emoji_drawer">Emoji çekmecesini devre dışı bırak</string>
   <string name="preferences__enable_this_option_if_your_keyboard_supports_emojis">Kullandığınız klavyenin emoji desteği varsa bu seçeneği etkin hale getirin</string>
@@ -632,11 +632,11 @@
   <string name="preferences__default">Öntanımlı</string>
   <string name="preferences__language">Dil</string>
   <string name="preferences__make_default_sms_app">Öntanımlı SMS uygulaması olarak ayarla</string>
-  <string name="preferences__make_silence_the_default_sms_mms_app">Silence\'ı sistemdeki öntanımlı SMS/MMS uygulaması yap.</string>
+  <string name="preferences__make_silence_the_default_sms_mms_app">Frozen Messenger\'ı sistemdeki öntanımlı SMS/MMS uygulaması yap.</string>
   <string name="preferences__submit_debug_log">Hata ayıklama kaydı gönder</string>
   <string name="preferences__support_wifi_calling">\'Wi-Fi Araması\' uyumluluk modu</string>
   <string name="preferences__enable_if_your_device_supports_sms_mms_delivery_over_wifi">Eğer cihazınız SMS/MMS aktarımını Wi-Fi üzerinden yapıyorsa (\'Wi-Fi Araması\' etkin ise\") etkinleştirin.</string>
-  <string name="preferences__about">Silence hakkında</string>
+  <string name="preferences__about">Frozen Messenger hakkında</string>
   <string name="preferences__about_version">Sürüm %s</string>
   <string name="preferences__privacy_policy">Gizlilik ilkesi</string>
   <string name="preferences__incognito_keyboard">Gizli klavye</string>
@@ -653,7 +653,7 @@
   <string name="preferences__automatically_retrieve_mms_when_roaming">Dolaşımdayken MMSleri otomatik olarak al</string>
   <string name="preferences_chats__message_trimming">Mesaj kırpma</string>
   <string name="preferences_advanced__use_system_emoji">Sistem emojilerini kullan</string>
-  <string name="preferences_advanced__disable_silences_built_in_emoji_support">Silence\'ın emoji desteğini devre dışı bırak</string>
+  <string name="preferences_advanced__disable_silences_built_in_emoji_support">Frozen Messenger\'ın emoji desteğini devre dışı bırak</string>
   <!--****************************************-->
   <!--menus-->
   <!--****************************************-->
@@ -737,10 +737,10 @@
   <string name="text_secure_normal__menu_archived_conversations">Arşivlenen sohbetler</string>
   <!--reminder_header-->
   <string name="reminder_header_sms_default_title">Öntanımlı SMS uygulaması olarak kullanılsın mı?</string>
-  <string name="reminder_header_sms_default_text_mandatory">Silence mesajları almak için varsayılan SMS/MMS uygulaması olması gerekli.</string>
+  <string name="reminder_header_sms_default_text_mandatory">Frozen Messenger mesajları almak için varsayılan SMS/MMS uygulaması olması gerekli.</string>
   <string name="reminder_header_sms_default_button">AYARLA</string>
   <string name="reminder_header_sms_import_title">Sistem SMS içe aktarılsın mı?</string>
-  <string name="reminder_header_sms_import_text">Telefonunuzdaki SMS mesajlarınızı Silence\'ın şifreli veritabanına kopyalamak için dokunun.</string>
+  <string name="reminder_header_sms_import_text">Telefonunuzdaki SMS mesajlarınızı Frozen Messenger\'ın şifreli veritabanına kopyalamak için dokunun.</string>
   <string name="reminder_header_sms_import_button">İÇE AKTAR</string>
   <string name="reminder_header_rate_title">Uygulamayı değerlendir</string>
   <string name="reminder_header_rate_text">Uygulamayı sevdiyseniz lütfen değerlendirmek için zaman ayırarak bize yardım edin.</string>

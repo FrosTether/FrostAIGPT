@@ -35,6 +35,8 @@ jobs:
           node tools/frosted-messenger/backup-test.mjs "$RUNNER_TEMP/alias-test/native.wav"
           node tools/frosted-messenger/rooms-test.mjs
           node --input-type=module --check < assets/frosted/chat.js
+          node --input-type=module --check < assets/frosted/phone.js
+          node --test server/phone-directory/test.mjs
           mkdir -p "$RUNNER_TEMP/opus-test"
           javac -d "$RUNNER_TEMP/opus-test" src/org/smssecure/smssecure/crypto/FrostOpus.java tools/frostopus/RoundTrip.java
           java -cp "$RUNNER_TEMP/opus-test" RoundTrip "$RUNNER_TEMP/opus-test/fixture.opus"
@@ -48,7 +50,7 @@ jobs:
           APK="$(find build/outputs/apk/debug -name '*.apk' -print -quit)"
           test -n "$APK"
           "$ANDROID_HOME/build-tools/27.0.0/aapt" dump badging "$APK" | sed -n '1,6p'
-          "$ANDROID_HOME/build-tools/27.0.0/aapt" dump badging "$APK" | grep -F "application-label:'Frosted Messenger'"
+          "$ANDROID_HOME/build-tools/27.0.0/aapt" dump badging "$APK" | grep -F "application-label:'Frozen Messenger'"
           "$ANDROID_HOME/build-tools/27.0.0/apksigner" verify "$APK"
           mkdir -p "$RUNNER_TEMP/frosted-messenger"
           cp "$APK" "$RUNNER_TEMP/frosted-messenger/Frosted-Messenger-internal.apk"
