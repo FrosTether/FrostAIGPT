@@ -67,12 +67,10 @@ click(wait_for(is_text('Chat'),'Chat tab did not appear without SMS',handle=dism
 # The first screen is for texting. Identity files wait behind one button.
 wait_for(is_text('Text someone'),'Chat does not start with texting')
 if any('wav' in text(n) or 'sign-in' in text(n) or 'xmpp' in text(n) for n in nodes()):raise RuntimeError('Chat opens on a wallet or account screen')
-shot('chat-first')
 assert_sms_denied()
 # Phone must show the optional role step, not force a permission prompt.
 click(wait_for(is_text('Phone'),'Phone tab'))
 wait_for(is_text('Choose Frozen Messenger as default SMS app'),'Default role must precede SMS permissions')
-shot('phone-setup')
 assert_sms_denied()
 click(wait_for(is_text('Continue to Chat without SMS'),'Continue without carrier SMS'))
 wait_for(is_text('Text someone'),'Continue did not open Chat')
@@ -154,7 +152,6 @@ def encrypted_audio():
         click(wait_for(is_text('Open audio from Messenger'),'Open audio action missing'))
         click(wait_for(lambda n:text(n)==name+'.m4a' and 'documentsui' in n.get('package',''),'Recompressed audio not visible in picker',seconds=70))
     click(wait_for(is_text('Meta'),'Meta tab'))
-    shot('meta')
     click(wait_for(is_text('Share my audio address'),'Share address action missing'))
     share_and_pick('frosted-address')
     wait_for(lambda n:online_id.casefold() in text(n),'Address with our own fOTR ID not read from AAC',seconds=120)
@@ -176,7 +173,6 @@ def encrypted_audio():
 encrypted_audio()
 click(wait_for(is_text('Close'),'Message did not close'))
 click(wait_for(is_text('Chat'),'Chat tab'))
-shot('chat-unlocked')
 # Chat opens straight to local controls: no account, no server sign-in.
 wait_for(is_text('Share my FrostOpus key'),'FrostOpus public export missing')
 wait_for(is_text('Import FrostOpus key'),'FrostOpus import missing')
@@ -198,3 +194,19 @@ if phone_id!=online_id:raise RuntimeError('Phone made a different identity from 
 crash=adb('logcat','-d','-s','AndroidRuntime:E')
 if 'Process: '+P+',' in crash:raise RuntimeError('App crashed:\n'+crash[-3000:])
 print('Phone turned on with the SMS role and kept the backed-up identity.')
+# Screenshots are blocked unless the owner of the phone turns them on.
+def secure():
+    windows=re.split(r'\n  Window #',adb('shell','dumpsys','window','windows'))
+    return [' SECURE' in w.replace('=SECURE','= SECURE') for w in windows if P+'/' in w.split('\n')[0]]
+blocked=secure()
+if not blocked or not all(blocked):raise RuntimeError('Screenshots are not blocked by default: '+str(blocked))
+# Only this emulator's copy gets the setting off, to keep pictures of the design for review.
+adb('shell','am','force-stop',P)
+adb('shell','run-as '+P+" sh -c 'cd shared_prefs && sed -i -e /pref_screen_security/d -e s,\"</map>\",\"<boolean name=\\\"pref_screen_security\\\" value=\\\"false\\\" /></map>\", "+P+"_preferences.xml'")
+adb('shell','monkey','-p',P,'-c','android.intent.category.LAUNCHER','1')
+for tab,first in [('Chat','Text someone'),('Meta','Send encrypted audio')]:
+    click(wait_for(is_text(tab),tab+' tab after restart',handle=dismiss_known))
+    wait_for(is_text(first),tab+' screen after restart')
+    shot(tab.lower())
+click(wait_for(is_text('Phone'),'Phone tab'))
+shot('phone')
