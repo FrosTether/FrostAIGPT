@@ -185,7 +185,6 @@ final class FrostHome {
     if(localAlias!=null) box.addView(label(localAlias+".frostchain\n"+localAlias+".qoin.me  /  "+localAlias+".frost.me\n\n"
         +(address!=null?"Receive address\n"+address:"No receive address yet. “My .frostchain link” makes one.")));
     if(index==2)action(box,"Open chat",v->chat(null));
-    action(box,"My .frostchain link",v->frostchainLink());
     if(index==1){
       box.addView(label("Meta · Encrypted audio\n\nTurn a message into a sound file and send it in Messenger like any other audio. Facebook can hear it, but only the person you made it for can open it. Swap audio addresses first."));
       action(box,"Send encrypted audio",v->audio.compose());
@@ -204,6 +203,7 @@ final class FrostHome {
       action(box,"Find by username",v->prompt(false));
       action(box,"Export public Frost.me contact card",v->prompt(true));
     }
+    action(box,"My .frostchain link",v->frostchainLink());
     action(box,"Lock online tabs",v->{unlocked=false;localAlias=null;address=null;select(selected);});
   }
   /** Steps for turning carrier texts on, with the reason when Android is the one refusing. */

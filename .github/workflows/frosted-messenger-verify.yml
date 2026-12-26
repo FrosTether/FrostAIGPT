@@ -36,6 +36,7 @@ jobs:
           node tools/frosted-messenger/rooms-test.mjs
           node --input-type=module --check < assets/frosted/chat.js
           node --input-type=module --check < assets/frosted/phone.js
+          node --input-type=module --check < assets/frosted/home.js
           node --test server/phone-directory/test.mjs
           (cd server/frostchain-names && npm ci --ignore-scripts --no-audit --no-fund && npm run build)
           git diff --exit-code -- server/frostchain-names/dist
@@ -97,6 +98,14 @@ jobs:
           arch: x86_64
           disable-animations: true
           script: bash tools/frosted-messenger/android-smoke.sh && python3 tools/frosted-messenger/android-alias-ui.py
+      - name: Save screenshots of the emulator run
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: /tmp/frozen-shots/
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Save internal verified-build artifact
         uses: actions/upload-artifact@v4
         with:
