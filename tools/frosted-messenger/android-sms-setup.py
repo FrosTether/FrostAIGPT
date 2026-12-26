@@ -155,7 +155,7 @@ def second_phone():
     home=os.environ['ANDROID_HOME']
     tools=os.path.join(home,'cmdline-tools','latest','bin','avdmanager')
     subprocess.run([tools,'create','avd','--force','-n','second','-k','system-images;android-35;google_apis;x86_64','-d','pixel'],input='no\n',text=True,check=True)
-    subprocess.Popen([os.path.join(home,'emulator','emulator'),'-avd','second','-port','5556','-no-window','-gpu','swiftshader_indirect','-no-snapshot','-noaudio','-no-boot-anim'],
+    subprocess.Popen([os.path.join(home,'emulator','emulator'),'-avd','second','-port','5556','-feature','-ModemSimulator','-no-window','-gpu','swiftshader_indirect','-no-snapshot','-noaudio','-no-boot-anim'],
                      stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     use('5556')
     adb('wait-for-device')
@@ -193,6 +193,8 @@ def open_chat(other):
     adb('shell','am','start','-a','android.intent.action.SENDTO','-d','smsto:1555521'+other,'-p',P)
     wait_for(lambda n:n.get('resource-id','').endswith(':id/embedded_text_editor'),'Conversation did not open')
 def send(words):
+    if not phone_on():raise RuntimeError('SMS role lost before sending on '+os.environ['ANDROID_SERIAL'])
+    print('Sending on '+os.environ['ANDROID_SERIAL']+'; '+sim_state())
     click(wait_for(lambda n:n.get('resource-id','').endswith(':id/embedded_text_editor'),'Text box missing'))
     adb('shell','input','text',words)
     click(wait_for(lambda n:n.get('resource-id','').endswith(':id/send_button'),'Send button missing'))
@@ -212,6 +214,7 @@ open_chat('5556')
 wait_for(is_text('Not encrypted'),'New conversation does not say it is not encrypted')
 send('firsttext')
 use('5556');open_chat('5554')
+if not phone_on():raise RuntimeError('Receiving phone lost SMS role')
 arrives('firsttext','First text did not arrive')
 encrypted('second phone')
 use('5554');encrypted('first phone')
