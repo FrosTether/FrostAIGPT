@@ -45,7 +45,7 @@ final class FrostHome {
   private byte[] pending, pendingChatBackup;
   private ValueCallback<Uri[]> pendingChatFile;
   private int selected;
-  private boolean unlocked,closed,busy;
+  private boolean unlocked=true,closed,busy;
 
   FrostHome(ConversationListActivity activity, MasterSecret secret, int subscription) {
     a=activity; master=secret; sub=subscription;
@@ -78,8 +78,9 @@ final class FrostHome {
   private void note(String s){if(!closed)Toast.makeText(a,s,Toast.LENGTH_LONG).show();}
   /** Texts once SMS is on; Chat until then, so nobody lands on the SMS setup screen without asking for it. */
   private int homeTab(){return a.phoneReady()?0:2;}
-  /** Back returns to the home tab, then leaves the app. */
+  /** Back closes Identity and backup, returns to the home tab, then leaves the app. */
   boolean back(){
+    if(menu){select(selected);return true;}
     int home=homeTab();
     if(selected==home)return false;
     select(home);
@@ -128,43 +129,45 @@ final class FrostHome {
       phoneSetup(box);
       return;
     }
-    if(index==2) box.addView(label("Frozen Messenger · "+BuildConfig.VERSION_NAME));
-    if(!unlocked){
-      box.addView(label("Frozen Off the Record\n\nLocal SMS works without a WAV or online registration. Create or open a password-protected WAV only when you want Chat or Quantum. Legacy 25-word keys still work."));
-      action(box,"Use Phone without registration",v->select(0));
+    // Everything here works with the identity made on this phone. A WAV is only a backup, and opening one shows its name.
+    if(index==2&&settings){
+      box.addView(label("Identity and backup\n\nYour identity is already on this phone. You don’t need an account. Save a backup in case you lose the phone."));
       action(box,"Create Qoin.me / Frost.me WAV",v->keyFlow.startNamedSave());
       action(box,"Open private WAV (device or Drive)",v->pick());
       action(box,"Restore identity from another phone’s WAV",v->keyFlow.startRestore());
       action(box,"Link a Frost.me key or save a backup",v->a.openFrostIdentity(sub));
+      action(box,"Export public Frost.me contact card",v->prompt(true));
+      if(localAlias==null)action(box,"My .frostchain link",v->frostchainLink());
       return;
     }
     if(index==2){
-      action(box,"Open SMS / MMS conversations",v->select(0));
+      if(localAlias!=null)aliasCard(box);
+      box.addView(label("Text anyone. When they have Frozen Messenger too, your texts to each other become encrypted."));
+      action(box,"Text someone",v->select(0));
       action(box,"Share my FrostOpus key",v->audio.shareOpus());
       action(box,"Import FrostOpus key",v->audio.pickOpus());
+      action(box,"Remove a trusted contact",v->audio.removeContact());
+      action(box,"Identity and backup",v->showTab(2,true));
+      box.addView(label("Frozen Messenger · "+BuildConfig.VERSION_NAME));
+      return;
     }
-    if(localAlias!=null) box.addView(label(localAlias+".frostchain\n"+localAlias+".qoin.me  /  "+localAlias+".frost.me\n\n"
+    box.addView(label("Meta · Encrypted audio\n\nTurn a message into a sound file and send it in Messenger like any other audio. Facebook can hear it, but only the person you made it for can open it. Swap audio addresses first."));
+    action(box,"Send encrypted audio",v->audio.compose());
+    action(box,"Open audio from Messenger",v->audio.pick());
+    action(box,"Share my audio address",v->audio.shareAddress());
+    action(box,"Remove an audio contact",v->audio.removeContact());
+    box.addView(label("Meta · Messenger\n\nUse Facebook via Tor Browser or choose ordinary Messenger explicitly. Neither one encrypts what you type there; the current onion login is unverified."));
+    action(box,"Facebook via Tor Browser",v->openFacebookTor());
+    action(box,"Open Messenger normally",v->{
+      try{a.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://www.messenger.com/")));}
+      catch(Exception e){note("No browser or Messenger app found.");}
+    });
+  }
+  private void aliasCard(LinearLayout box){
+    box.addView(label(localAlias+".frostchain\n"+localAlias+".qoin.me  /  "+localAlias+".frost.me\n\n"
         +(address!=null?"Receive address\n"+address:"No receive address yet. “My .frostchain link” makes one.")));
     action(box,"My .frostchain link",v->frostchainLink());
-    if(index==1){
-      box.addView(label("Meta · Encrypted audio\n\nTurn a message into a sound file and send it in Messenger like any other audio. Facebook can hear it, but only the person you made it for can open it. Swap audio addresses first."));
-      action(box,"Send encrypted audio",v->audio.compose());
-      action(box,"Open audio from Messenger",v->audio.pick());
-      action(box,"Share my audio address",v->audio.shareAddress());
-      action(box,"Remove an audio contact",v->audio.removeContact());
-      box.addView(label("Meta · Messenger\n\nUse Facebook via Tor Browser or choose ordinary Messenger explicitly. Neither one encrypts what you type there; the current onion login is unverified."));
-      action(box,"Facebook via Tor Browser",v->openFacebookTor());
-      action(box,"Open Messenger normally",v->{
-        try{a.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://www.messenger.com/")));}
-        catch(Exception e){note("No browser or Messenger app found.");}
-      });
-
-    }else{
-      box.addView(label("IceSilence preview: exchange public keys here. Use Phone for carrier conversations. The new session protocol is not yet implemented."));
-      action(box,"Remove a trusted contact",v->{removeWeb();showTab(2,true);audio.removeContact();});
-      action(box,"Export public Frost.me contact card",v->prompt(true));
-    }
-    action(box,"Lock online tabs",v->{unlocked=false;localAlias=null;address=null;select(selected);});
+    action(box,"Hide my name",v->{localAlias=null;address=null;select(selected);});
   }
   /** Steps for turning carrier texts on, with the reason when Android is the one refusing. */
   private void phoneSetup(LinearLayout box){

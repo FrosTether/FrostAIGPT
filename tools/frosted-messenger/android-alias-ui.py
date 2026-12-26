@@ -16,13 +16,23 @@ def click(n):
     b=list(map(int,re.findall(r'\d+',n.get('bounds',''))))
     if len(b)!=4: raise RuntimeError('Missing bounds')
     adb('shell','input','tap',str((b[0]+b[2])//2),str((b[1]+b[3])//2))
+def scroll(ns,down):
+    """Our own screens can be taller than this small emulator."""
+    n=next((n for n in ns if n.get('package')==P and n.get('scrollable')=='true'),None)
+    if n is None:return
+    l,t,r,b=map(int,re.findall(r'\d+',n.get('bounds','')))
+    x,high,low=(l+r)//2,t+(b-t)//5,b-(b-t)//5
+    adb('shell','input','swipe',str(x),str(low if down else high),str(x),str(high if down else low),'400')
 def wait_for(predicate,desc,seconds=80,handle=None):
     end=time.monotonic()+seconds
+    tries=0
     while time.monotonic()<end:
         ns=nodes()
         result=next((n for n in ns if predicate(n)),None)
         if result is not None:return result
         if handle:handle(ns)
+        tries+=1
+        if tries%3==0:scroll(ns,tries//12%2==0)
         time.sleep(.5)
     print('Failed screen:',[(n.get('package'),n.get('resource-id'),n.get('text')) for n in nodes() if n.get('text') and n.get('password')!='true'])
     raise RuntimeError(desc)
@@ -49,22 +59,24 @@ assert_sms_denied()
 # Enter ordinary Welcome with no SMS, phone or contacts runtime permissions.
 click(wait_for(is_text('continue'),'Welcome Continue'))
 click(wait_for(is_text('Chat'),'Chat tab did not appear without SMS',handle=dismiss_known))
-wait_for(is_text('Create Qoin.me / Frost.me WAV'),'Named WAV action missing')
+# The first screen is for texting. Identity files wait behind one button.
+wait_for(is_text('Text someone'),'Chat does not start with texting')
+if any('wav' in text(n) or 'sign-in' in text(n) or 'xmpp' in text(n) for n in nodes()):raise RuntimeError('Chat opens on a wallet or account screen')
 assert_sms_denied()
 # Phone must show the optional role step, not force a permission prompt.
 click(wait_for(is_text('Phone'),'Phone tab'))
 wait_for(is_text('Choose Frozen Messenger as default SMS app'),'Default role must precede SMS permissions')
 assert_sms_denied()
 click(wait_for(is_text('Continue to Chat without SMS'),'Continue without carrier SMS'))
-wait_for(is_text('Create Qoin.me / Frost.me WAV'),'Continue did not open Chat')
+wait_for(is_text('Text someone'),'Continue did not open Chat')
 # Back must lead away from the SMS setup screen, never to it.
 click(wait_for(is_text('Phone'),'Phone tab'))
 wait_for(is_text('Choose Frozen Messenger as default SMS app'),'Phone setup did not reopen')
 adb('shell','input','keyevent','4')
-wait_for(is_text('Create Qoin.me / Frost.me WAV'),'Back from Phone did not return to Chat')
+wait_for(is_text('Text someone'),'Back from Phone did not return to Chat')
 click(wait_for(is_text('Meta'),'Meta tab'))
 adb('shell','input','keyevent','4')
-wait_for(is_text('Create Qoin.me / Frost.me WAV'),'Back from Meta did not return to Chat')
+wait_for(is_text('Text someone'),'Back from Meta did not return to Chat')
 def back_until(predicate,desc):
     for _ in range(4):
         if any(predicate(n) for n in nodes()): return
@@ -74,6 +86,10 @@ def back_until(predicate,desc):
 def shown_id():
     n=wait_for(lambda n:text(n).startswith('fotr id fr-') and n.get('package')==P,'Identity screen shows no fOTR ID')
     return text(n)
+click(wait_for(is_text('Identity and backup'),'Identity and backup missing'))
+wait_for(is_text('Create Qoin.me / Frost.me WAV'),'Named WAV action missing')
+adb('shell','input','keyevent','4')
+click(wait_for(is_text('Identity and backup'),'Back did not close Identity and backup'))
 click(wait_for(is_text('Link a Frost.me key or save a backup'),'Identity screen action missing'))
 online_id=shown_id()
 back_until(is_text('Create Qoin.me / Frost.me WAV'),'Did not return from the identity screen')
