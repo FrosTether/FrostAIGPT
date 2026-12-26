@@ -41,5 +41,29 @@ jobs:
           set -euo pipefail
           APK="$(find build/outputs/apk/debug -name '*.apk' -print -quit)"
           test -n "$APK"
-          "$ANDROID_HOME/build-tools/27.0.0/aapt" dump badging "$APK" | head -6
+          "$ANDROID_HOME/build-tools/27.0.0/aapt" dump badging "$APK" | sed -n '1,6p'
           "$ANDROID_HOME/build-tools/27.0.0/aapt" dump badging "$APK" | grep -F "application-label:'Frosted Messenger'"
+          "$ANDROID_HOME/build-tools/27.0.0/apksigner" verify "$APK"
+          mkdir -p "$RUNNER_TEMP/frosted-messenger"
+          cp "$APK" "$RUNNER_TEMP/frosted-messenger/Frosted-Messenger-internal.apk"
+          (cd "$RUNNER_TEMP/frosted-messenger" && sha256sum Frosted-Messenger-internal.apk > SHA256SUMS)
+      - name: Enable KVM for disposable emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Android fresh install and launch smoke check
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: bash tools/frosted-messenger/android-smoke.sh
+      - name: Save internal verified-build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Frosted-Messenger-internal
+          path: ${{ runner.temp }}/frosted-messenger/
+          if-no-files-found: error
+          retention-days: 7
