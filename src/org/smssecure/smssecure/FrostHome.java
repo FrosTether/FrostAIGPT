@@ -66,7 +66,7 @@ final class FrostHome {
       tab.setOnClickListener(v->select(index));
       bar.addView(tab,new LinearLayout.LayoutParams(0,-1,1));
     }
-    a.setContentView(root); select(2);
+    a.setContentView(root); select(0);
   }
   private int dp(int n){return Math.round(n*a.getResources().getDisplayMetrics().density);}
   private LinearLayout column(){ LinearLayout l=new LinearLayout(a); l.setOrientation(LinearLayout.VERTICAL); return l; }
@@ -76,10 +76,11 @@ final class FrostHome {
     t.setFocusable(true); box.addView(t,-1,-2);
   }
   private void note(String s){if(!closed)Toast.makeText(a,s,Toast.LENGTH_LONG).show();}
-  /** Back closes an open chat, then returns to the start tab, and never leads to SMS setup. */
+  /** Back closes an open chat, then returns to Phone. Phone without an unlocked WAV exits. */
   boolean back(){
-    if(selected!=2){select(2);return true;}
-    if(menu){select(2);return true;}
+    if(selected==0 && !unlocked)return false;
+    if(selected!=0){select(0);return true;}
+    if(menu){select(0);return true;}
     return false;
   }
   boolean phoneVisible(){return selected==0 && a.phoneReady();}
@@ -139,7 +140,8 @@ final class FrostHome {
     }
     if(index==2) box.addView(label("Frozen Messenger · "+BuildConfig.VERSION_NAME));
     if(!unlocked){
-      box.addView(label("Frozen Off the Record\n\nCreate your password-protected WAV or open your existing encrypted WAV. Legacy 25-word keys still work."));
+      box.addView(label("Frozen Off the Record\n\nChat is optional. Local SMS works without a WAV, an XMPP account, or the phone directory. Create or open a password-protected WAV only when you want Chat or Quantum. Legacy 25-word keys still work."));
+      action(box,"Use Phone without registration",v->select(0));
       action(box,"Create Qoin.me / Frost.me WAV",v->keyFlow.startNamedSave());
       action(box,"Open private WAV (device or Drive)",v->pick());
       action(box,"Restore identity from another phone’s WAV",v->keyFlow.startRestore());
