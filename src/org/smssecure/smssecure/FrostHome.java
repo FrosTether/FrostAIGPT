@@ -21,7 +21,8 @@ import org.smssecure.smssecure.util.Base64;
 
 /** A shared shell, with no JavaScript access to SMS, keys, file paths or Android intents. */
 final class FrostHome {
-  private static final int OPEN=0x3E10, SAVE=0x3E11;
+  private static final int OPEN=0x3E10, SAVE=0x3E11, CHAT_PICK=0x3E12, CHAT_SAVE=0x3E13;
+  private static final int MAX_CHAT_BACKUP=4*1024*1024;
   private static final int GOLD=0xffffcc1a;
   private static final String HOST="appassets.androidplatform.net";
   private final ConversationListActivity a;
@@ -30,7 +31,8 @@ final class FrostHome {
   private final LinearLayout root,bar,online;
   private final FrameLayout phone;
   private WebView web;
-  private byte[] pending;
+  private byte[] pending, pendingChatBackup;
+  private ValueCallback<Uri[]> pendingChatFile;
   private int selected;
   private boolean unlocked,closed,busy;
 
@@ -42,7 +44,7 @@ final class FrostHome {
     root.addView(bar,-1,dp(52));
     root.addView(phone,new LinearLayout.LayoutParams(-1,0,1));
     root.addView(online,new LinearLayout.LayoutParams(-1,0,1));
-    String[] names={"Phone","Meta","XMPP"};
+    String[] names={"Phone","Meta","Chat"};
     for(int i=0;i<names.length;i++){
       final int index=i;
       TextView tab=label(names[i]); tab.setGravity(17); tab.setPadding(0,0,0,0);
@@ -64,6 +66,8 @@ final class FrostHome {
   void close(){closed=true; unlocked=false; pending=null; removeWeb();}
   private void removeWeb(){
     online.removeAllViews();
+    if(pendingChatFile!=null){pendingChatFile.onReceiveValue(null);pendingChatFile=null;}
+    wipe(pendingChatBackup);pendingChatBackup=null;
     if(web!=null){web.stopLoading();web.destroy();web=null;}
   }
   private void select(int index){
@@ -81,14 +85,15 @@ final class FrostHome {
     ScrollView scroll=new ScrollView(a); LinearLayout box=column();
     scroll.addView(box); online.addView(scroll,-1,-1);
     if(!unlocked){
-      box.addView(label("froZen Off the Record\n\nChoose your linked Frost.me WAV and enter its 25 words. You can also use your encrypted Frosted SMS backup and passphrase."));
+      box.addView(label("froZen Off the Record\n\nChoose your linked Frost.me WAV and enter its 25 words. You can also use your encrypted Phone backup and passphrase."));
       action(box,"Choose private WAV",v->pick());
       action(box,"Link a Frost.me key or save a backup",v->a.openFrostIdentity(sub));
       return;
     }
     if(index==1){
-      box.addView(label("Meta · Messenger\n\nUse Messenger directly or open a contact on an XMPP gateway you already trust. The gateway can read relayed messages. Keep your Facebook password out of XMPP."));
-      action(box,"Open Messenger",v->{
+      box.addView(label("Meta · Messenger\n\nUse Facebook via Tor Browser or choose ordinary Messenger explicitly. A Tor connection does not make Meta chats Frosted-encrypted; the current onion login is unverified. An XMPP gateway can read relayed messages. Keep your Facebook password out of XMPP."));
+      action(box,"Facebook via Tor Browser",v->openFacebookTor());
+      action(box,"Open Messenger normally",v->{
         try{a.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://www.messenger.com/")));}
         catch(Exception e){note("No browser or Messenger app found.");}
       });
@@ -100,6 +105,17 @@ final class FrostHome {
       action(box,"Export public Frost.me contact card",v->prompt(true));
     }
     action(box,"Lock online tabs",v->{unlocked=false;select(selected);});
+  }
+  private void openFacebookTor(){
+    // Start at the official HTTPS domain inside Tor Browser; let its own
+    // authenticated onion discovery identify any onion service. Never fall
+    // back to a normal browser without a separate user action.
+    try{
+      a.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://www.facebook.com/"))
+          .setPackage("org.torproject.torbrowser").addCategory(Intent.CATEGORY_BROWSABLE));
+    }catch(android.content.ActivityNotFoundException e){
+      note("Tor Browser is not installed. Install it from the Tor Project, then try again.");
+    }
   }
   private void pick(){
     if(busy)return;
@@ -141,6 +157,28 @@ final class FrostHome {
   }
   private static void wipe(byte[] value){if(value!=null)Arrays.fill(value,(byte)0);}
   boolean result(int request,int result,Intent data){
+    if(request==CHAT_PICK){
+      ValueCallback<Uri[]> cb=pendingChatFile;pendingChatFile=null;
+      if(cb!=null){
+        Uri picked=result==Activity.RESULT_OK&&data!=null?data.getData():null;
+        cb.onReceiveValue(picked!=null&&"content".equals(picked.getScheme())?new Uri[]{picked}:null);
+      }
+      return true;
+    }
+    if(request==CHAT_SAVE){
+      byte[] bytes=pendingChatBackup;pendingChatBackup=null;
+      Uri dest=result==Activity.RESULT_OK&&data!=null?data.getData():null;
+      if(bytes==null||dest==null||!"content".equals(dest.getScheme())||closed||!unlocked){wipe(bytes);return true;}
+      new Thread(()->{
+        try(OutputStream out=a.getContentResolver().openOutputStream(dest,"wt")){
+          if(out==null)throw new IOException("No output stream");
+          out.write(bytes);out.flush();
+          a.runOnUiThread(()->note("Encrypted Chat backup saved."));
+        }catch(Exception e){a.runOnUiThread(()->note("Chat backup save failed."));}
+        finally{wipe(bytes);}
+      },"ChatBackup").start();
+      return true;
+    }
     if(request!=OPEN&&request!=SAVE)return false;
     byte[] file=pending;pending=null;
     if(result!=Activity.RESULT_OK||data==null||data.getData()==null)return true;
@@ -177,11 +215,13 @@ final class FrostHome {
   private WebResourceResponse resource(String url){
     Uri uri=Uri.parse(url);
     if(!HOST.equals(uri.getHost()))return "https".equals(uri.getScheme())?null:empty();
+    if(!"https".equals(uri.getScheme()))return empty();
     String path=uri.getPath();
     if(path==null||!path.matches("/[a-zA-Z0-9_./-]+")||path.contains(".."))return empty();
     String type=path.endsWith(".js")?"application/javascript":path.endsWith(".css")?"text/css":
         path.endsWith(".wasm")?"application/wasm":path.endsWith(".json")?"application/json":
-        path.endsWith(".html")?"text/html":path.endsWith(".ttf")?"font/ttf":"image/png";
+        path.endsWith(".html")?"text/html":path.endsWith(".ttf")?"font/ttf":
+        path.endsWith(".svg")?"image/svg+xml":"image/png";
     try{return new WebResourceResponse(type,null,a.getAssets().open("frosted"+path));}
     catch(IOException e){return empty();}
   }
@@ -191,16 +231,65 @@ final class FrostHome {
     if(Build.VERSION.SDK_INT<28){note("Online chat requires Android 9 or newer.");return;}
     removeWeb();
     if(gateway!=null && selected==1)online.addView(label("Gateway · Messages may be readable by the bridge."));
+    if(selected==2){
+      action(online,"fOTR · Chat backup",v->{
+        if(web!=null)web.evaluateJavascript("window.frostedKeys && window.frostedKeys.open()",null);
+      });
+    }
     web=new WebView(a);
     WebSettings settings=web.getSettings();
     settings.setAllowFileAccess(false); settings.setAllowContentAccess(false);
     settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
     settings.setDomStorageEnabled(true);settings.setJavaScriptEnabled(true);
+    settings.setGeolocationEnabled(false);
+    settings.setMediaPlaybackRequiresUserGesture(true);
+    // The only bridge writes a user-selected backup through Android SAF.
+    // It does not expose SMS, private keys, paths or account credentials.
+    web.addJavascriptInterface(new ChatBackupBridge(web),"FrostedBackup");
+    web.setWebChromeClient(new WebChromeClient(){
+      @Override public boolean onShowFileChooser(WebView view,ValueCallback<Uri[]> callback,FileChooserParams params){
+        if(view!=web||closed||!unlocked||selected!=2){callback.onReceiveValue(null);return true;}
+        if(pendingChatFile!=null)pendingChatFile.onReceiveValue(null);
+        pendingChatFile=callback;
+        try{a.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("audio/*"),CHAT_PICK);}
+        catch(Exception e){pendingChatFile=null;callback.onReceiveValue(null);note("No file picker available.");}
+        return true;
+      }
+    });
     web.setWebViewClient(new WebViewClient(){
       @Override public WebResourceResponse shouldInterceptRequest(WebView v,String url){return resource(url);}
       @Override public boolean shouldOverrideUrlLoading(WebView v,String url){return true;}
     });
     online.addView(web,new LinearLayout.LayoutParams(-1,0,1));
     web.loadUrl("https://"+HOST+"/index.html"+(gateway==null?"":"?gateway="+Uri.encode(gateway)));
+  }
+  private static boolean localChatPage(String url){
+    if(url==null)return false;
+    Uri u=Uri.parse(url);
+    return "https".equals(u.getScheme())&&HOST.equals(u.getHost())&&"/index.html".equals(u.getPath());
+  }
+  private final class ChatBackupBridge{
+    private final WebView sender;
+    ChatBackupBridge(WebView sender){this.sender=sender;}
+    @JavascriptInterface public void saveBackup(String base64){
+      if(base64==null||base64.length()>MAX_CHAT_BACKUP*4/3+4)return;
+      byte[] decoded;
+      try{decoded=android.util.Base64.decode(base64,android.util.Base64.DEFAULT);}
+      catch(IllegalArgumentException invalid){return;}
+      if(decoded.length<44||decoded.length>MAX_CHAT_BACKUP||decoded[0]!='R'||decoded[1]!='I'||
+          decoded[2]!='F'||decoded[3]!='F'||decoded[8]!='W'||decoded[9]!='A'||decoded[10]!='V'||decoded[11]!='E'){
+        wipe(decoded);return;
+      }
+      a.runOnUiThread(()->{
+        if(closed||!unlocked||web!=sender||selected!=2||pendingChatBackup!=null||
+            !localChatPage(sender.getUrl())){wipe(decoded);return;}
+        pendingChatBackup=decoded;
+        try{a.startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE).setType("audio/wav")
+            .putExtra(Intent.EXTRA_TITLE,"Frosted-Messenger-Chat-Backup.wav"),CHAT_SAVE);}
+        catch(Exception e){wipe(pendingChatBackup);pendingChatBackup=null;note("No save location available.");}
+      });
+    }
   }
 }

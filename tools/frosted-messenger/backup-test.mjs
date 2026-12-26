@@ -1,0 +1,14 @@
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+const source=await readFile('assets/frosted/fotr.js','utf8');
+const {makeSoundKey,openSoundKey}=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
+const passphrase='disposable-build-fixture-only';
+const first=await makeSoundKey({jid:'fixture@example.invalid',password:'not-a-real-password',passphrase,existing:null});
+const reopened=await openSoundKey(first.wav,passphrase);
+assert.equal(reopened.jid,'fixture@example.invalid');
+assert.equal(reopened.password,'not-a-real-password');
+assert.equal(reopened.id,first.id);
+await assert.rejects(()=>openSoundKey(first.wav,'wrong-fixture'));
+const next=await makeSoundKey({jid:reopened.jid,password:reopened.password,passphrase,existing:reopened});
+assert.equal((await openSoundKey(next.wav,passphrase)).id,reopened.id);
+console.log('Chat backup create, recovery, wrong passphrase rejection, and identity preservation passed.');

@@ -14,6 +14,7 @@ import org.smssecure.smssecure.providers.SingleUseBlobProvider;
 import org.smssecure.smssecure.recipients.Recipients;
 import org.smssecure.smssecure.sms.MessageSender;
 import org.whispersystems.libsignal.SignalProtocolAddress;
+import org.whispersystems.libsignal.StaleKeyExchangeException;
 import java.io.*;
 import java.nio.ByteBuffer;
 import java.security.MessageDigest;
@@ -131,7 +132,14 @@ public final class OpusExchange {
           code(in.prior).equals(p.getString("pending"+id,"")));
     }
     inline.input=in.blob;
-    KeyExchangeMessage response=builder.process(in.msg);
+    final KeyExchangeMessage response;
+    try {
+      response=builder.process(in.msg);
+    } catch (StaleKeyExchangeException stale) {
+      // The library's stale exchange is not an Exception on this version.
+      // Reject it before accepting or recording a new exchange.
+      throw new IOException("Stale FrostOpus exchange");
+    }
     require(SilencePqStore.isQuantumResistant(c,sub,number));
     require(p.edit().putLong("seen"+code(in.digest),in.created).remove("pending"+id).remove("until"+id).commit());
     if(in.msg.isInitiate()){

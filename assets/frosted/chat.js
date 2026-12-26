@@ -1,7 +1,14 @@
 import converse from './converse/converse.min.js';
+import { makeSoundKey, openSoundKey, wavToBase64 } from './fotr.js';
+const bridge = window.FrostedBackup;
+let api = null;
+const bare = jid => String(jid || '').split('/')[0].toLowerCase();
+const idFor = jid => localStorage.getItem('fotr_id:' + bare(jid)) || '';
+const tellApp = () => {};
 const status = document.getElementById('status');
 const gateway = new URLSearchParams(location.search).get('gateway');
 const client = window.converse || converse;
+client.plugins.add('frosted-backup', {initialize() { api = this._converse.api; }});
 if (gateway) {
   client.plugins.add('frozen-gateway', {
     initialize() {
@@ -20,9 +27,144 @@ try {
     i18n:'en', omemo_default:true, allow_registration:true, discover_connection_methods:true,
     show_connection_url_input:true, show_client_info:false, allow_url_history_change:false,
     allow_non_roster_messaging:true, persistent_store:'IndexedDB', play_sounds:false,
-    auto_reconnect:true, loglevel:'warn', whitelisted_plugins:gateway ? ['frozen-gateway'] : []
+    auto_reconnect:true, loglevel:'warn', whitelisted_plugins:gateway ? ['frozen-gateway','frosted-backup'] : ['frosted-backup']
   });
   status.hidden=true;
 } catch {
   status.textContent = 'Unable to start XMPP. Check your Android System WebView version.';
 }
+
+// ---- fOTR sound key panel ----
+
+const panel = document.createElement('div');
+panel.className = 'fk-backdrop';
+panel.hidden = true;
+document.body.appendChild(panel);
+
+function el(tag, props = {}, ...kids) {
+  const e = document.createElement(tag);
+  Object.assign(e, props);
+  kids.forEach((k) => e.append(k));
+  return e;
+}
+
+function field(label, type, autocomplete) {
+  const input = el('input', { type, autocomplete, className: 'fk-input', placeholder: label });
+  input.setAttribute('aria-label', label);
+  return input;
+}
+
+function show(card) {
+  panel.replaceChildren(card);
+  panel.hidden = false;
+}
+
+function close() {
+  panel.hidden = true;
+  panel.replaceChildren();
+}
+panel.addEventListener('click', (e) => { if (e.target === panel) close(); });
+
+function card(title, text, ...rows) {
+  const status = el('p', { className: 'fk-status' });
+  const c = el('div', { className: 'fk-card' },
+    el('div', { className: 'fk-mark', textContent: 'fOTR' }),
+    el('h2', { textContent: title }),
+    el('p', { className: 'fk-text', textContent: text }),
+    ...rows, status,
+    el('button', { className: 'fk-link', textContent: 'Close', onclick: close }));
+  c.status = (msg, bad) => { status.textContent = msg; status.classList.toggle('fk-bad', !!bad); };
+  return c;
+}
+
+function openSignIn() {
+  const file = el('input', { type: 'file', accept: 'audio/wav,audio/x-wav,.wav', className: 'fk-file' });
+  const pass = field('Passphrase', 'password', 'current-password');
+  const go = el('button', { className: 'fk-gold', textContent: 'Sign in' });
+  const c = card('Sign in with your sound key', 'Pick your Frosted sound key (.wav) and type its passphrase.',
+    file, pass, go);
+  go.onclick = async () => {
+    if (!file.files[0]) return c.status('Pick your sound key file first.', true);
+    if (file.files[0].size > 4 * 1024 * 1024) return c.status('Backup is too large.', true);
+    if (!pass.value) return c.status('Type the passphrase.', true);
+    go.disabled = true;
+    c.status('Opening your sound key…');
+    try {
+      const key = await openSoundKey(await file.files[0].arrayBuffer(), pass.value);
+      if (!api) throw new Error('Chat is still loading.');
+      if (!key.jid) {
+        throw new Error('This sound key only has your Frosted SMS key so far. Sign in with your chat account, ' +
+          'then use Save sound key and pick this file to add your account to it.');
+      }
+      localStorage.setItem('fotr_id:' + bare(key.jid), key.id);
+      if (api.connection.connected()) await api.user.logout();
+      c.status('Signing in as ' + key.jid + '…');
+      await api.user.login(key.jid, key.password);
+      pass.value = '';
+      close();
+    } catch (e) {
+      c.status(e.message || String(e), true);
+      go.disabled = false;
+    }
+  };
+  show(c);
+}
+
+function openSave() {
+  if (!api || !api.connection.connected()) return;
+  const jid = bare(api.user.jid());
+  const pw = field('Your account password', 'password', 'current-password');
+  const p1 = field('New passphrase (8+ characters)', 'password', 'new-password');
+  const p2 = field('Passphrase again', 'password', 'new-password');
+  const existingLabel = el('div', { className: 'fk-note', textContent:
+    'Optional: pick your Frosted SMS sound key to put both in one file. Then use that file\u2019s passphrase above.' });
+  const existingFile = el('input', { type: 'file', accept: 'audio/wav,audio/x-wav,.wav', className: 'fk-file' });
+  const go = el('button', { className: 'fk-gold', textContent: 'Make sound key' });
+  const c = card('Save your fOTR sound key',
+    'This seals ' + jid + ' and your fOTR identity into a sound file, locked with your passphrase. ' +
+    'A compatible Phone backup can be included in the same file. ' +
+    'Keep it somewhere safe: anyone with the file and passphrase can sign in as you.',
+    pw, p1, p2, existingLabel, existingFile, go);
+  go.onclick = async () => {
+    const live = api.connection.get();
+    if (!pw.value) return c.status('Type your account password.', true);
+    if (live && typeof live.pass === 'string' && live.pass && live.pass !== pw.value) {
+      return c.status('That isn\u2019t the password you signed in with.', true);
+    }
+    if (p1.value.length < 8) return c.status('Use a passphrase of at least 8 characters.', true);
+    if (p1.value !== p2.value) return c.status('The two passphrases don\u2019t match.', true);
+    go.disabled = true;
+    c.status('Making your sound key…');
+    try {
+      let existing = null;
+      if (existingFile.files[0]) {
+        if (existingFile.files[0].size > 4 * 1024 * 1024) throw new Error('Backup is too large.');
+        try {
+          existing = await openSoundKey(await existingFile.files[0].arrayBuffer(), p1.value);
+        } catch (e) {
+          throw new Error('Couldn\u2019t open that sound key with this passphrase. Use the passphrase it was made with.');
+        }
+      }
+      const { wav, id } = await makeSoundKey({ jid, password: pw.value, passphrase: p1.value, existing });
+      if (!bridge) throw new Error('Saving files works in Frosted Messenger.');
+      bridge.saveBackup(wavToBase64(wav));
+      localStorage.setItem('fotr_id:' + jid, id);
+      tellApp();
+      pw.value = p1.value = p2.value = '';
+      c.status('Choose where to save it. Chat backup fingerprint: ' + id + '.');
+    } catch (e) {
+      c.status(e.message || String(e), true);
+      go.disabled = false;
+    }
+  };
+  show(c);
+}
+
+
+function openMenu() {
+  const signedIn = api && api.connection.connected();
+  const rows = [el('button', {className:'fk-gold',textContent:'Restore Chat account from WAV',onclick:openSignIn})];
+  if (signedIn) rows.push(el('button',{className:'fk-outline',textContent:'Save encrypted Chat backup',onclick:openSave}));
+  show(card('fOTR backups', 'Backup files are private credentials, not chat messages. Phone identity is managed in the native tab. Chat backup fingerprints do not verify peers; check OMEMO devices separately.', ...rows));
+}
+window.frostedKeys={open:openMenu};
