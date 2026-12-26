@@ -114,24 +114,25 @@ function openSave() {
   if (!api || !api.connection.connected()) return;
   const jid = bare(api.user.jid());
   const pw = field('Your account password', 'password', 'current-password');
-  const p1 = field('New passphrase (8+ characters)', 'password', 'new-password');
+  const p1 = field('New passphrase (15+ characters)', 'password', 'new-password');
   const p2 = field('Passphrase again', 'password', 'new-password');
   const existingLabel = el('div', { className: 'fk-note', textContent:
-    'Optional: pick your Phone sound key to put both in one file. Then use that file\u2019s passphrase above.' });
+    'Optional: pick your Phone sound key to put both in one file. Enter the old backup password below if it differs.' });
+  const oldPass = field('Old backup password (if different)', 'password', 'current-password');
   const existingFile = el('input', { type: 'file', accept: 'audio/wav,audio/x-wav,.wav', className: 'fk-file' });
   const go = el('button', { className: 'fk-gold', textContent: 'Make sound key' });
   const c = card('Save your fOTR sound key',
     'This seals ' + jid + ' and your fOTR identity into a sound file, locked with your passphrase. ' +
     'A compatible Phone backup can be included in the same file. ' +
     'Keep it somewhere safe: anyone with the file and passphrase can sign in as you.',
-    pw, p1, p2, existingLabel, existingFile, go);
+    pw, p1, p2, existingLabel, existingFile, oldPass, go);
   go.onclick = async () => {
     const live = api.connection.get();
     if (!pw.value) return c.status('Type your account password.', true);
     if (live && typeof live.pass === 'string' && live.pass && live.pass !== pw.value) {
       return c.status('That isn\u2019t the password you signed in with.', true);
     }
-    if (p1.value.length < 8) return c.status('Use a passphrase of at least 8 characters.', true);
+    if (Array.from(p1.value).length < 15) return c.status('Use a passphrase of at least 15 characters.', true);
     if (p1.value !== p2.value) return c.status('The two passphrases don\u2019t match.', true);
     go.disabled = true;
     c.status('Making your sound key…');
@@ -140,9 +141,9 @@ function openSave() {
       if (existingFile.files[0]) {
         if (existingFile.files[0].size > 4 * 1024 * 1024) throw new Error('Backup is too large.');
         try {
-          existing = await openSoundKey(await existingFile.files[0].arrayBuffer(), p1.value);
+          existing = await openSoundKey(await existingFile.files[0].arrayBuffer(), oldPass.value || p1.value);
         } catch (e) {
-          throw new Error('Couldn\u2019t open that sound key with this passphrase. Use the passphrase it was made with.');
+          throw new Error('Couldn\u2019t open that sound key with this passphrase. Use the old backup password it was made with.');
         }
       }
       const { wav, id } = await makeSoundKey({ jid, password: pw.value, passphrase: p1.value, existing });
@@ -151,7 +152,7 @@ function openSave() {
       bridge.saveBackup(wavToBase64(wav));
       localStorage.setItem('fotr_id:' + jid, id);
       tellApp();
-      pw.value = p1.value = p2.value = '';
+      pw.value = p1.value = p2.value = oldPass.value = '';
       c.status('Choose where to save it. Chat backup fingerprint: ' + id + '.');
     } catch (e) {
       c.status(e.message || String(e), true);

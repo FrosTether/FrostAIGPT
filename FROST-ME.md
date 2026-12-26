@@ -1,5 +1,10 @@
 # Frost.me · developer preview
 
+## Named password-protected Messenger WAV
+
+In Chat or Meta before unlocking, choose **Create Qoin.me / Frost.me WAV**. Enter a lowercase label and a unique password of at least 15 characters (prefer a random password of 20 or more). This exports your existing native messaging identity using the shared FOTR1 WAV format. The encrypted payload includes the proposed label; the two display aliases are not registered, and no wallet spending keys or funds are generated. Choose local storage or a cloud document provider such as Google Drive in the Android file picker, if available. The app reopens the saved file to check bytes; this does not prove cloud synchronization. Keep a separate offline copy; never share your password or upload an unencrypted key. Recover on a new device using the existing restore flow; then open the WAV with the password to display its local aliases. Chat backup merging preserves the alias and allows a distinct old password. Existing SINE4 25-word files remain importable; they are a different format. Only a valid wallet-authorized registry binding can establish ownership of a Qoin.me name.
+
+
 Frost.me.wav is a private messaging key, generated locally with a fresh random seed. The standalone generator is in tools/frost-me. It has no network dependencies. Keep the 25 words offline and separate. Do not use real wallets or send your private WAV to a contact or node.
 
 1. In the signed key tool generate a test key, record the words, save the WAV and verify it.

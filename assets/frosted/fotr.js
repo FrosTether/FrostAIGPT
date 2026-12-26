@@ -98,6 +98,7 @@ export async function keyIdCode(spkiBytes) {
  * apps: pass `existing` (an opened sound key) to keep its Frosted SMS key and its fOTR identity.
  */
 export async function makeSoundKey({ jid, password, passphrase, existing }) {
+  if (typeof passphrase !== 'string' || Array.from(passphrase).length < 15) throw new Error('Use at least 15 characters for new backups.');
   let fotr = existing?.fotr ?? null;
   if (fotr !== null) await validateIdentity(fotr);
   if (!fotr) {
@@ -110,6 +111,10 @@ export async function makeSoundKey({ jid, password, passphrase, existing }) {
   }
   const data = { v: 2, app: 'Frosted', jid, password, fotr, made: new Date().toISOString() };
   if (existing && existing.sms) data.sms = existing.sms;
+  if (existing?.qoinAlias != null) {
+    if (!validAlias(existing.qoinAlias)) throw new Error('Invalid Qoin.me alias in backup.');
+    data.qoinAlias = existing.qoinAlias;
+  }
   const payload = new TextEncoder().encode(JSON.stringify(data));
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const nonce = crypto.getRandomValues(new Uint8Array(12));
@@ -142,6 +147,11 @@ export async function openSoundKey(wavBuffer, passphrase) {
   return readSealed(plain);
 }
 
+function validAlias(label) {
+  return typeof label === 'string' && !label.startsWith('xn--') &&
+    /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/.test(label) && !/[\r\n]/.test(label);
+}
+
 async function readSealed(plain) {
   const data = JSON.parse(new TextDecoder().decode(plain));
   if (!data || typeof data !== 'object') throw new Error('This isn\u2019t a Frosted fOTR sound key.');
@@ -149,7 +159,8 @@ async function readSealed(plain) {
   const id = data.fotr ? await keyIdCode(unb64(data.fotr.spki)) : '';
   // Frosted SMS keeps its key under "sms" (or "identity" in its first version).
   const sms = data.sms || (data.app === 'Frosted SMS' && data.identity ? { identity: data.identity } : null);
-  return { jid: data.jid || '', password: data.password, id, fotr: data.fotr || null, sms };
+  if (data.qoinAlias != null && !validAlias(data.qoinAlias)) throw new Error('Invalid Qoin.me alias in backup.');
+  return { jid: data.jid || '', password: data.password, id, fotr: data.fotr || null, sms, qoinAlias: data.qoinAlias || null };
 }
 
 export function wavToBase64(buf) {

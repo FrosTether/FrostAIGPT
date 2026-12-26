@@ -18,3 +18,15 @@ const broken=combined.wav.slice(0,combined.wav.byteLength-768);
 await assert.rejects(()=>openSoundKey(broken,passphrase));
 console.log('Combined Phone/Chat backup preserves legacy fields and rejects truncation.');
 console.log('Chat backup create, recovery, wrong passphrase rejection, and identity preservation passed.');
+await assert.rejects(()=>makeSoundKey({jid:reopened.jid,password:reopened.password,passphrase:'12345678901234',existing:reopened}));
+const nativePath=process.argv[2];
+if(nativePath){
+  const wav=await readFile(nativePath);
+  const native=await openSoundKey(wav.buffer.slice(wav.byteOffset,wav.byteOffset+wav.byteLength),'disposable-fixture-password');
+  assert.equal(native.qoinAlias,'frost-core');
+  const merged=await makeSoundKey({jid:reopened.jid,password:reopened.password,passphrase:'new-fixture-password',existing:native});
+  const recovered=await openSoundKey(merged.wav,'new-fixture-password');
+  assert.equal(recovered.qoinAlias,native.qoinAlias);
+  assert.deepEqual(recovered.sms,native.sms);
+  console.log('Native WAV opens in Chat; changing password preserves alias and Phone keys.');
+}

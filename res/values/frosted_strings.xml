@@ -4,14 +4,14 @@
     <string name="FotrKey_menu_restore">Restore from fOTR sound key</string>
     <string name="FotrKey_id">fOTR ID %s</string>
     <string name="FotrKey_save_title">Save your fOTR sound key</string>
-    <string name="FotrKey_save_message">This saves your identity key as a sound file, locked with a passphrase. The same file also works in the Chat tab. Anyone with the file and the passphrase could pretend to be you, so keep both safe.</string>
-    <string name="FotrKey_new_passphrase">New passphrase (8+ characters)</string>
+    <string name="FotrKey_save_message">This saves your identity key as a sound file, locked with a unique passphrase. Choose device storage or a cloud document provider such as Google Drive. The same file also works in the Chat tab. Anyone with the file and the passphrase could pretend to be you, so keep both safe.</string>
+    <string name="FotrKey_new_passphrase">New passphrase (15+ characters)</string>
     <string name="FotrKey_passphrase_again">Passphrase again</string>
     <string name="FotrKey_passphrase">Passphrase</string>
     <string name="FotrKey_make">Make sound key</string>
     <string name="FotrKey_open">Open</string>
     <string name="FotrKey_working">Working on your fOTR sound key…</string>
-    <string name="FotrKey_passphrase_too_short">Use a passphrase of at least 8 characters.</string>
+    <string name="FotrKey_passphrase_too_short">Use a passphrase of at least 15 characters.</string>
     <string name="FotrKey_passphrases_differ">The two passphrases don\'t match.</string>
     <string name="FotrKey_saved">fOTR sound key saved</string>
     <string name="FotrKey_failed">Something went wrong with the sound key.</string>
@@ -29,7 +29,7 @@
     <string name="FotrKey_add_title">Add Frosted Messenger to this sound key?</string>
     <string name="FotrKey_add_message">This sound key has your Frosted chat account but no Frosted Messenger key yet. Add your Frosted Messenger key, so one file and one passphrase work in Phone and Chat. You\'ll save it as a new file.</string>
     <string name="FotrKey_add">Add</string>
-    <string name="FotrKey_menu_sine4">Link Frost.me WAV</string>
+    <string name="FotrKey_menu_sine4">Link legacy 25-word Frost.me WAV</string>
     <string name="FotrKey_sine4_title">Your Frost.me key</string>
     <string name="FotrKey_sine4_message">Enter the 25 words for your signed Frost.me WAV. Compare the displayed fOTR ID in Phone and Chat. Legacy Qoin.me imports still work. Back up your current identity before replacing it.</string>
     <string name="FotrKey_sine4_phrase">25-word phrase</string>

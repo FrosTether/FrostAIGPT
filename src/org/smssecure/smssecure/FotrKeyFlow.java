@@ -16,6 +16,7 @@ import org.smssecure.smssecure.crypto.FrostedPqIdentity;
 import org.smssecure.smssecure.crypto.storage.SilencePqStore;
 import org.smssecure.smssecure.crypto.Sine4;
 import org.smssecure.smssecure.crypto.FotrSoundKey;
+import org.smssecure.smssecure.crypto.FotrAliasPolicy;
 import org.smssecure.smssecure.crypto.IdentityKeyUtil;
 import org.smssecure.smssecure.crypto.MasterCipher;
 import org.smssecure.smssecure.crypto.MasterSecret;
@@ -64,40 +65,67 @@ final class FotrKeyFlow {
 
   // ---- Save ----
 
-  void startSave() {
+  void startSave() { startSave(false); }
+  void startNamedSave() { startSave(true); }
+
+  private void startSave(boolean named) {
+    if (!IdentityKeyUtil.hasIdentityKey(activity, subscriptionId)) {
+      toast(R.string.FotrKey_failed); return;
+    }
+    final EditText label = new EditText(activity);
+    label.setSingleLine(true);
+    label.setHint("Name (without .qoin.me)");
+    label.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
     final EditText p1 = passwordField(R.string.FotrKey_new_passphrase);
     final EditText p2 = passwordField(R.string.FotrKey_passphrase_again);
-    LinearLayout box = column(p1, p2);
-    new AlertDialog.Builder(activity)
-        .setTitle(R.string.FotrKey_save_title)
-        .setMessage(R.string.FotrKey_save_message)
+    LinearLayout box = named ? column(label, p1, p2) : column(p1, p2);
+    AlertDialog dialog = new AlertDialog.Builder(activity)
+        .setTitle(named ? "Create Qoin.me / Frost.me WAV" : activity.getString(R.string.FotrKey_save_title))
+        .setMessage(named ? "Choose one local name for both aliases. Your existing messaging keys stay unchanged. This does not register the name or create a spending wallet. Save the encrypted WAV to this device or your Drive provider. Use a unique, preferably randomly generated password; losing it and the original device can make recovery impossible." : activity.getString(R.string.FotrKey_save_message))
         .setView(box)
         .setNegativeButton(android.R.string.cancel, null)
-        .setPositiveButton(R.string.FotrKey_make, (d, w) -> {
-          final char[] a = p1.getText().toString().toCharArray();
-          final char[] b = p2.getText().toString().toCharArray();
-          if (a.length < 8) { toast(R.string.FotrKey_passphrase_too_short); return; }
-          if (!java.util.Arrays.equals(a, b)) { toast(R.string.FotrKey_passphrases_differ); return; }
-          final ProgressDialog progress = ProgressDialog.show(activity, null, activity.getString(R.string.FotrKey_working), true);
-          new Thread(() -> {
-            try {
-              IdentityKeyPair pair = IdentityKeyUtil.getIdentityKeyPair(activity, masterSecret, subscriptionId);
-              JSONObject json = new JSONObject();
-              json.put("v", 2);
-              json.put("app", SHARED_APP);
-              json.put("sms", smsSection(pair));
-              json.put("made", System.currentTimeMillis());
-              final byte[] wav = FotrSoundKey.seal(json.toString().getBytes("UTF-8"), a);
-              activity.runOnUiThread(() -> { progress.dismiss(); askWhereToSave(wav, "Frosted-key.wav"); });
-            } catch (Exception e) {
-              activity.runOnUiThread(() -> { progress.dismiss(); toast(R.string.FotrKey_failed); });
-            } finally {
-              java.util.Arrays.fill(a, '\0');
-              java.util.Arrays.fill(b, '\0');
-            }
-          }).start();
-        })
-        .show();
+        .setPositiveButton(R.string.FotrKey_make, null)
+        .create();
+    dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+      final String name = named ? label.getText().toString().trim() : null;
+      if (named && !FotrAliasPolicy.validLabel(name)) {
+        label.setError("Use 1–32 lowercase letters, digits or internal hyphens."); return;
+      }
+      final char[] a = new char[p1.length()], b = new char[p2.length()];
+      p1.getText().getChars(0, a.length, a, 0);
+      p2.getText().getChars(0, b.length, b, 0);
+      if (!FotrAliasPolicy.newPassphrase(a) || !java.util.Arrays.equals(a,b)) {
+        p1.setError(activity.getString(!FotrAliasPolicy.newPassphrase(a) ? R.string.FotrKey_passphrase_too_short : R.string.FotrKey_passphrases_differ));
+        java.util.Arrays.fill(a, '\0'); java.util.Arrays.fill(b, '\0'); return;
+      }
+      p1.getText().clear(); p2.getText().clear(); dialog.dismiss();
+      java.util.Arrays.fill(b, '\0');
+      final ProgressDialog progress = ProgressDialog.show(activity, null, activity.getString(R.string.FotrKey_working), true);
+      new Thread(() -> {
+        byte[] payload = null, check = null;
+        try {
+          IdentityKeyPair pair = IdentityKeyUtil.getIdentityKeyPair(activity, masterSecret, subscriptionId);
+          JSONObject json = new JSONObject();
+          json.put("v", 2);
+          json.put("app", SHARED_APP);
+          json.put("sms", smsSection(pair));
+          if (named) json.put("qoinAlias", name);
+          json.put("made", System.currentTimeMillis());
+          payload = json.toString().getBytes("UTF-8");
+          final byte[] wav = FotrSoundKey.seal(payload, a);
+          check = FotrSoundKey.open(wav, a);
+          if (!java.security.MessageDigest.isEqual(payload, check)) throw new java.io.IOException("Backup verification failed");
+          activity.runOnUiThread(() -> { progress.dismiss(); askWhereToSave(wav, named ? name+".frost.me.wav" : "Frosted-key.wav"); });
+        } catch (Exception e) {
+          activity.runOnUiThread(() -> { progress.dismiss(); toast(R.string.FotrKey_failed); });
+        } finally {
+          java.util.Arrays.fill(a, '\0');
+          if (payload != null) java.util.Arrays.fill(payload, (byte)0);
+          if (check != null) java.util.Arrays.fill(check, (byte)0);
+        }
+      }, "FrostedBackup").start();
+    }));
+    dialog.show();
   }
 
   private JSONObject smsSection(IdentityKeyPair pair) throws org.json.JSONException {
@@ -131,7 +159,8 @@ final class FotrKeyFlow {
         .addCategory(Intent.CATEGORY_OPENABLE)
         .setType("audio/wav")
         .putExtra(Intent.EXTRA_TITLE, name);
-    activity.startActivityForResult(i, REQUEST_SAVE);
+    try { activity.startActivityForResult(i, REQUEST_SAVE); }
+    catch (Exception e) { pendingWav = null; toast(R.string.FotrKey_failed); }
   }
 
   /** The Frosted SMS identity in a sound key: the shared format, or the older Frosted SMS-only one. */
@@ -163,12 +192,22 @@ final class FotrKeyFlow {
       byte[] wav = pendingWav;
       pendingWav = null;
       if (wav == null) return true;
-      try (OutputStream out = activity.getContentResolver().openOutputStream(uri)) {
-        out.write(wav);
-        toast(R.string.FotrKey_saved);
-      } catch (Exception e) {
-        toast(R.string.FotrKey_failed);
-      }
+      if (!"content".equals(uri.getScheme())) return true;
+      new Thread(() -> {
+        try {
+          try (OutputStream out = activity.getContentResolver().openOutputStream(uri,"wt")) {
+            if (out == null) throw new java.io.IOException("No output stream");
+            out.write(wav); out.flush();
+          }
+          try (InputStream in = activity.getContentResolver().openInputStream(uri)) {
+            if (in == null || !java.security.MessageDigest.isEqual(wav, readAll(in)))
+              throw new java.io.IOException("Saved backup did not match");
+          }
+          activity.runOnUiThread(() -> toast(R.string.FotrKey_saved));
+        } catch (Exception e) {
+          activity.runOnUiThread(() -> toast(R.string.FotrKey_failed));
+        }
+      }, "FrostedBackupSave").start();
     } else if (requestCode == REQUEST_SINE4) {
       try (InputStream in = activity.getContentResolver().openInputStream(uri)) {
         askPhraseAndUseSine4(readAll(in));
@@ -339,6 +378,7 @@ final class FotrKeyFlow {
     EditText e = new EditText(activity);
     e.setHint(hint);
     e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+    if (android.os.Build.VERSION.SDK_INT >= 26) e.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_NO);
     return e;
   }
 
@@ -366,7 +406,7 @@ final class FotrKeyFlow {
     Toast.makeText(activity, res, Toast.LENGTH_LONG).show();
   }
   // Read-only check. Never restore or replace a device identity during unlock.
-  static boolean matchesLocal(Activity activity, MasterSecret master, int sub, InputStream input, char[] pass)
+  static boolean matchesLocal(Activity activity, MasterSecret master, int sub, InputStream input, char[] pass, String[] alias)
       throws Exception {
     byte[] plain=null, saved=null, here=null, pq=null, localPq=null;
     try {
@@ -398,7 +438,10 @@ final class FotrKeyFlow {
       pq=smsPqSeed(data);
       if (pq==null) return false;
       localPq=new SilencePqStore(activity,master,sub).loadOwnPqIdentitySeed();
-      return java.security.MessageDigest.isEqual(pq,localPq);
+      boolean matches = java.security.MessageDigest.isEqual(pq,localPq);
+      String savedName = data.optString("qoinAlias", "");
+      if (matches && alias != null && alias.length > 0 && FotrAliasPolicy.validLabel(savedName)) alias[0] = savedName;
+      return matches;
     } finally {
       for(byte[] part:new byte[][]{plain,saved,here,pq,localPq})
         if(part!=null)java.util.Arrays.fill(part,(byte)0);

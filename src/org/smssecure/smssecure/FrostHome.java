@@ -28,6 +28,8 @@ final class FrostHome {
   private final ConversationListActivity a;
   private final MasterSecret master;
   private final int sub;
+  private final FotrKeyFlow keyFlow;
+  private String localAlias;
   private final LinearLayout root,bar,online;
   private final FrameLayout phone;
   private WebView web;
@@ -38,6 +40,7 @@ final class FrostHome {
 
   FrostHome(ConversationListActivity activity, MasterSecret secret, int subscription) {
     a=activity; master=secret; sub=subscription;
+    keyFlow=new FotrKeyFlow(a,master,sub);
     root=column(); bar=column(); bar.setOrientation(LinearLayout.HORIZONTAL);
     phone=new FrameLayout(a); phone.setId(R.id.frozen_phone);
     online=column(); online.setBackgroundColor(0xff0a0a0a);
@@ -85,11 +88,13 @@ final class FrostHome {
     ScrollView scroll=new ScrollView(a); LinearLayout box=column();
     scroll.addView(box); online.addView(scroll,-1,-1);
     if(!unlocked){
-      box.addView(label("froZen Off the Record\n\nChoose your linked Frost.me WAV and enter its 25 words. You can also use your encrypted Phone backup and passphrase."));
-      action(box,"Choose private WAV",v->pick());
+      box.addView(label("froZen Off the Record\n\nCreate your password-protected WAV or open your existing encrypted WAV. Legacy 25-word keys still work."));
+      action(box,"Create Qoin.me / Frost.me WAV",v->keyFlow.startNamedSave());
+      action(box,"Open private WAV (device or Drive)",v->pick());
       action(box,"Link a Frost.me key or save a backup",v->a.openFrostIdentity(sub));
       return;
     }
+    if(localAlias!=null) box.addView(label(localAlias+".qoin.me  /  "+localAlias+".frost.me\nLocal aliases · registry not verified"));
     if(index==1){
       box.addView(label("Meta · Messenger\n\nUse Facebook via Tor Browser or choose ordinary Messenger explicitly. A Tor connection does not make Meta chats Frosted-encrypted; the current onion login is unverified. An XMPP gateway can read relayed messages. Keep your Facebook password out of XMPP."));
       action(box,"Facebook via Tor Browser",v->openFacebookTor());
@@ -104,7 +109,7 @@ final class FrostHome {
       action(box,"Find by username",v->prompt(false));
       action(box,"Export public Frost.me contact card",v->prompt(true));
     }
-    action(box,"Lock online tabs",v->{unlocked=false;select(selected);});
+    action(box,"Lock online tabs",v->{unlocked=false;localAlias=null;select(selected);});
   }
   private void openFacebookTor(){
     // Start at the official HTTPS domain inside Tor Browser; let its own
@@ -125,6 +130,7 @@ final class FrostHome {
   private void prompt(boolean card){
     EditText field=new EditText(a);field.setSingleLine(true);
     field.setHint(card?"yourname.frost.me":"user@provider.example");
+    if(card && localAlias!=null) field.setText(localAlias+".frost.me");
     new AlertDialog.Builder(a).setTitle(card?"Public identity name":(selected==1?"Gateway contact JID":"Full XMPP username"))
       .setMessage(card?"This public card contains a self-asserted name and public keys only. It contains no phone number. A name alone does not prove ownership.":(selected==1?"Use a gateway configured with your XMPP provider.":"Enter their full address, including the server."))
       .setView(field).setNegativeButton(android.R.string.cancel,null)
@@ -157,6 +163,7 @@ final class FrostHome {
   }
   private static void wipe(byte[] value){if(value!=null)Arrays.fill(value,(byte)0);}
   boolean result(int request,int result,Intent data){
+    if(keyFlow.onActivityResult(request,result,data))return true;
     if(request==CHAT_PICK){
       ValueCallback<Uri[]> cb=pendingChatFile;pendingChatFile=null;
       if(cb!=null){
@@ -196,18 +203,19 @@ final class FrostHome {
     EditText field=new EditText(a);
     field.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
     if(Build.VERSION.SDK_INT>=26)field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
-    new AlertDialog.Builder(a).setTitle("25 words or backup passphrase").setView(field)
+    new AlertDialog.Builder(a).setTitle("Backup password (or legacy 25 words)").setView(field)
       .setNegativeButton(android.R.string.cancel,null).setPositiveButton("Unlock",(d,w)->{
         char[] pass=new char[field.length()];field.getText().getChars(0,pass.length,pass,0);field.getText().clear();
         busy=true;
         new Thread(()->{
           boolean match=false;
+          String[] alias=new String[1];
           try(InputStream in=a.getContentResolver().openInputStream(uri)){
-            match=FotrKeyFlow.matchesLocal(a,master,sub,in,pass);
+            match=FotrKeyFlow.matchesLocal(a,master,sub,in,pass,alias);
           }catch(Exception ignored){}
           finally{Arrays.fill(pass,'\0');}
           final boolean ok=match;
-          a.runOnUiThread(()->{busy=false;if(closed)return;if(!ok){note("WAV, passphrase or active SIM identity did not match.");return;}unlocked=true;select(selected);});
+          a.runOnUiThread(()->{busy=false;if(closed)return;if(!ok){note("WAV, passphrase or active SIM identity did not match.");return;}localAlias=alias[0];unlocked=true;select(selected);});
         }).start();
       }).show();
     return true;
