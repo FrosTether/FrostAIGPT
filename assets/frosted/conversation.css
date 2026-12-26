@@ -89,3 +89,4 @@ body.frosted .conversejs converse-muc form.chat-message-form.chat-message-form.c
 .conversejs .reaction-picker .reaction-item { min-width: 46px; height: 46px; font-size: 25px; border: 0; background: none; border-radius: 50%; transition: transform .16s var(--ease); }
 .conversejs .reaction-picker .reaction-item:active { transform: scale(1.35); }
 .conversejs .reaction-picker .dropdown-menu { position: fixed !important; inset: auto 12px 146px 12px !important; transform: none !important; }
+.conversejs .chat-message-form textarea.chat-textarea, .conversejs .chat-message-form textarea.chat-textarea:focus { border: 0 !important; background: none !important; box-shadow: none !important; }

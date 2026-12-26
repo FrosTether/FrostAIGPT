@@ -124,7 +124,7 @@ export function homeScreen({ ui, getClient, rooms, socials, phone, backup, copy,
   }
 
   function describe(contact, starred) {
-    const jid = contact.get('jid'), chat = state().chatboxes.get(jid), last = chat?.messages?.last();
+    const jid = contact.get('jid'), chat = state().chatboxes.get(jid), last = chat?.messages?.filter(m => m.get('body') || m.get('plaintext')).at(-1);
     const text = last && (last.get('plaintext') || last.get('body') || last.get('message'));
     return {
       jid, contact, chat, name: contact.getDisplayName(), online: online(contact), starred: starred.has(jid),

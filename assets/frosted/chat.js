@@ -14,7 +14,7 @@ const panel = document.createElement('div');
 panel.className = 'fk-backdrop';
 panel.hidden = true;
 document.body.appendChild(panel);
-const wavSignIn = el('button', { className: 'fk-outline fz-wav', textContent: 'Sign in with my chat WAV', onclick: openSignIn });
+const wavSignIn = el('button', { className: 'fk-outline fz-wav', textContent: 'Sign in with my sound key', onclick: openSignIn });
 document.body.append(el('div', { className: 'fz-word fz-signword', textContent: 'Frozen' }), wavSignIn);
 // Rooms are not end-to-end encrypted, so their cards don't carry the fOTR mark.
 const plainCard = (...args) => { const c = card(...args); c.querySelector('.fk-mark').remove(); return c; };

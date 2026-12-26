@@ -153,10 +153,10 @@ encrypted_audio()
 click(wait_for(is_text('Close'),'Message did not close'))
 click(wait_for(is_text('Chat'),'Chat tab'))
 # The bundled XMPP client must reach its sign-in form inside the app's own WebView.
-click(wait_for(is_text('Open XMPP chat'),'XMPP action missing'))
+click(wait_for(is_text('Open chat'),'XMPP action missing'))
 wait_for(lambda n:text(n).startswith('xmpp address') or text(n)=='log in','XMPP sign-in form did not load',seconds=90)
 print('Bundled XMPP client loaded its sign-in form.')
-back_until(is_text('Open XMPP chat'),'Back from an open chat did not return to the Chat menu')
+back_until(is_text('Open chat'),'Back from an open chat did not return to the Chat menu')
 # Turning Phone on must keep the identity that the saved WAV holds, not make a new one.
 adb('shell','cmd','role','add-role-holder','android.app.role.SMS',P)
 for perm in ['READ_PHONE_STATE','RECEIVE_SMS','RECEIVE_MMS','READ_SMS','SEND_SMS','READ_CONTACTS','WRITE_CONTACTS']:
