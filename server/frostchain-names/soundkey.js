@@ -103,6 +103,14 @@ async function openTape(samples, password) {
   return JSON.parse(new TextDecoder().decode(plain));
 }
 
+/** A spend file's bytes, still locked, and the same file made from them again. */
+export function tapeOf(samples) {
+  const [tape] = demodulate(samples, TAPE_MAGIC, TAPE);
+  if (!tape) throw new Error('This isn’t a whole spend file.');
+  return tape;
+}
+export const tapeWav = (tape) => bytesToWav(concat(tape, new Uint8Array(SLOT)));
+
 // libsignal's IdentityKeyPair: field 1 is the public key (0x05 first), field 2 the private key.
 const packIdentity = (pub, priv) => concat([0x0a, 33, 5], pub, [0x12, 32], priv);
 // The browser works out the public half when it is given a private key in its PKCS#8 wrapping.

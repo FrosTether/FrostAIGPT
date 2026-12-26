@@ -1,10 +1,10 @@
 // Frostchain names: one name, taken with a fOTR sound key, that works as name.frostchain, name.qoin.me and
 // name.frost.me. This is a first-come registry run by one server. It is not the Frostchain ledger, and it
-// says so to anyone who asks. No key that can spend and no sound file is ever sent here: those are opened on the
-// person's device. The one secret it keeps is the password of each person's Google Drive backup (see backup.js).
+// says so to anyone who asks. Nothing secret is sent here in a form this server can read: files are opened on the
+// person's device, and backups arrive locked (see backup.js).
 import { renderSVG } from 'uqr';
 import { CURVE_KEY_BYTES, SIGNATURE_BYTES, SIGNING_KEY_BYTES, decodeAddress, fotrId, hex, identityHash, statement, validName } from './address.js';
-import { backup, backupInfo } from './backup.js';
+import { MOST_BACKUP, backup } from './backup.js';
 import { isWowneroAddress } from './wownero.js';
 
 const MINUTE = 60_000, DAY = 24 * 60 * MINUTE;
@@ -64,10 +64,10 @@ const publicUrl = (env, name) => `${env.PUBLIC_ORIGIN}/${name}`;
 const byName = (env, name) => env.DB.prepare('SELECT * FROM names WHERE name = ?1').bind(name).first();
 const byIdentity = (env, id) => env.DB.prepare('SELECT * FROM names WHERE identity_hash = ?1').bind(id).first();
 
-async function bodyOf(request, env) {
+async function bodyOf(request, env, most = MAX_BODY) {
   if (typeof env.PEPPER !== 'string' || env.PEPPER.length < 32) throw new Refusal(503, 'not_ready');
   const text = await request.text();
-  if (text.length > MAX_BODY) throw new Refusal(413, 'too_large');
+  if (text.length > most) throw new Refusal(413, 'too_large');
   try { return JSON.parse(text) ?? {}; } catch { throw new Refusal(400, 'bad_request'); }
 }
 
@@ -165,7 +165,7 @@ const missingPage = (env, name, error) => {
 };
 
 const HEADERS = {
-  'content-security-policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self' https://www.googleapis.com; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  'content-security-policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
   'referrer-policy': 'no-referrer', 'x-content-type-options': 'nosniff', 'strict-transport-security': 'max-age=31536000',
 };
 const TYPES = { js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8' };
@@ -181,15 +181,8 @@ export const site = (files) => ({
     const isApi = url.pathname.startsWith('/api/');
     try {
       if (url.pathname === '/api/names' && request.method === 'POST') return json(await submit(request, env));
-      const step = /^\/api\/backup\/([a-z]+)$/.exec(url.pathname);
-      if (step && request.method === 'POST') {
-        // Other sites' pages can't read this one, unlike the public names.
-        const { status, body } = await backup(step[1], await bodyOf(request, env), request, env, { Refusal, limit, visitor });
-        return send(JSON.stringify(body), status, 'application/json');
-      }
+      if (url.pathname === '/api/backup' && request.method === 'POST') return json(await backup(await bodyOf(request, env, MOST_BACKUP), request, env, { Refusal, limit, visitor }));
       if (!['GET', 'HEAD'].includes(request.method)) throw new Refusal(405, 'method_not_allowed');
-      if (url.pathname === '/api/backup') return json(backupInfo(env));
-      if (url.pathname === '/_/google') return html(shell('Signed in', '<h1>Go back to the page you came from</h1><p>You can close this one.</p>', '<script type="module" src="/_/google.js"></script>'));
       if (isApi) {
         const m = /^\/api\/names\/([^/]+)$/.exec(url.pathname);
         if (!m) throw new Refusal(404, 'no_such_route');

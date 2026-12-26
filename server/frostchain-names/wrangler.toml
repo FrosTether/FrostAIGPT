@@ -15,7 +15,6 @@ MAX_NAMES_PER_DAY = "500"
 
 # Create it with: wrangler d1 create frostchain-names, then paste its id here.
 # PEPPER is a secret of 32 or more random characters: wrangler secret put PEPPER
-# The Google Drive backup needs three more: GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET and BACKUP_SECRET. See FROSTCHAIN-NAMES.md.
 [[d1_databases]]
 binding = "DB"
 database_name = "frostchain-names"

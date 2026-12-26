@@ -1,4 +1,4 @@
--- One name per identity and one identity per name. `names` holds public information only: no key that can
+-- One name per identity and one identity per name. It holds public information only: no key that can
 -- sign or spend, no password, no sound file, and no visitor address in the clear.
 CREATE TABLE IF NOT EXISTS names (
   name          TEXT PRIMARY KEY,
@@ -17,10 +17,10 @@ CREATE TABLE IF NOT EXISTS limits (
   count   INTEGER NOT NULL,
   expires INTEGER NOT NULL
 );
+-- Encrypted backups. Only the person's passkey can open them.
 CREATE TABLE IF NOT EXISTS backups (
-  id     TEXT PRIMARY KEY,
-  owner  TEXT NOT NULL, -- an HMAC of the Google account's number, keyed by the BACKUP_SECRET secret
-  sealed TEXT NOT NULL, -- the zip's password, sealed with BACKUP_SECRET. The zip is in the person's Drive, never here.
-  made   INTEGER NOT NULL
+  owner TEXT PRIMARY KEY, -- SHA-256 of a secret that the passkey makes
+  zip   TEXT NOT NULL,
+  lock  TEXT NOT NULL,    -- the zip's password, sealed by the passkey
+  made  INTEGER NOT NULL
 );
-CREATE INDEX IF NOT EXISTS backups_owner ON backups (owner);
