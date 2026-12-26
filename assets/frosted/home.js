@@ -301,9 +301,11 @@ export function homeScreen({ ui, getClient, rooms, socials, phone, backup, copy,
       close();
       await api().modal.show('converse-profile-modal', { model: profile });
       // The dialog opens on its status page, which this sheet already covers.
-const dialog = document.querySelector('converse-profile-modal');
-      await dialog?.updateComplete;
-      dialog?.querySelector('#profile-tab')?.click();
+      for (let frame = 0; frame < 60; frame++) {
+        const tab = document.querySelector('converse-profile-modal #profile-tab');
+        if (tab) return tab.click();
+        await new Promise(requestAnimationFrame);
+      }
     };
     const share = button('fk-gold', '', async () => {
       const done = await copy(inviteText(address));
