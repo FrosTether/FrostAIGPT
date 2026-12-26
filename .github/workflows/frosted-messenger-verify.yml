@@ -77,6 +77,7 @@ jobs:
           chmod +x gradlew
           ./gradlew --no-daemon assembleDebug
       - name: Verify APK metadata
+        id: apk
         run: |
           set -euo pipefail
           APK="$(find build/outputs/apk/debug -name '*.apk' -print -quit)"
@@ -106,6 +107,8 @@ jobs:
           disable-animations: true
           script: bash tools/frosted-messenger/android-smoke.sh && python3 tools/frosted-messenger/android-alias-ui.py
       - name: Turn on SMS by tapping, on Android 15
+        # Also runs when the check above fails, so one run shows both results. The job still fails.
+        if: ${{ !cancelled() && steps.apk.outcome == 'success' }}
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35

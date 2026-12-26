@@ -42,13 +42,24 @@ def first_launch_prompt(ns):
         if (text(n)=='ok' and n.get('package')=='android') or (launcher_froze and rid=='android:id/aerr_wait') or (asks_notifications and rid.endswith(':id/permission_allow_button')):
             click(n);return
 def find(predicate):return next((n for n in nodes() if predicate(n)),None)
+def scroll(ns,down):
+    """Our setup screen can be taller than this small emulator."""
+    if not any(text(n)=='continue to chat without sms' or text(n).startswith('encrypted texts') or text(n)=='open app settings' for n in ns):return
+    n=next((n for n in ns if n.get('package')==P and n.get('scrollable')=='true'),None)
+    if n is None:return
+    l,t,r,b=map(int,re.findall(r'\d+',n.get('bounds','')))
+    x,high,low=(l+r)//2,t+(b-t)//5,b-(b-t)//5
+    adb('shell','input','swipe',str(x),str(low if down else high),str(x),str(high if down else low),'400')
 def wait_for(predicate,desc,seconds=45):
     end=time.monotonic()+seconds
+    tries=0
     while time.monotonic()<end:
         ns=nodes()
         n=next((x for x in ns if predicate(x)),None)
         if n is not None:return n
         first_launch_prompt(ns)
+        tries+=1
+        if tries%4==0:scroll(ns,tries//12%2==0)
         time.sleep(.5)
     screen('failed: '+desc)
     print(adb('logcat','-d','-s','FrozenSms','AndroidRuntime:E')[-4000:])
@@ -116,8 +127,7 @@ if ask_for_role():
 else:
     dismiss=find(is_text('OK','Close','Cancel','Got it'))
     if dismiss is not None:click(dismiss)
-    if find(is_text('Open app settings')) is None:adb('shell','input','keyevent','4');time.sleep(1.5)
-    click(wait_for(is_text('Open app settings'),'App settings button missing'))
+    click(wait_for(is_text('Open app settings'),'App settings button missing or off screen'))
     screen('Android app settings')
     click(wait_for(lambda n:n.get('content-desc','').casefold()=='more options','No menu in app settings'))
     click(wait_for(is_text('Allow restricted settings'),'Allow restricted settings missing'))
@@ -127,6 +137,17 @@ else:
 conversation()
 check_crash()
 print('Browser install: the steps shown in the app turned SMS on.')
+
+print('=== SMS app chosen, but a permission turned off in Android settings')
+adb('shell','pm','revoke',P,'android.permission.READ_CONTACTS')
+adb('shell','pm','revoke',P,'android.permission.WRITE_CONTACTS')
+adb('shell','monkey','-p',P,'-c','android.intent.category.LAUNCHER','1')
+click(wait_for(is_text('phone'),'Phone tab'))
+wait_for(lambda n:text(n).endswith('android still has to allow: contacts.'),'Setup screen does not name the missing permission')
+wait_for(is_text('Grant Phone permissions'),'Grant button missing')
+wait_for(is_text('Open app settings'),'App settings button missing or off screen')
+check_crash()
+print('Missing permission: the setup screen names it.')
 
 print('=== Two phones text each other')
 def use(port):os.environ['ANDROID_SERIAL']='emulator-'+port
@@ -145,7 +166,26 @@ def second_phone():
     else:raise RuntimeError('Second phone did not start')
     for scale in ('window_animation_scale','transition_animation_scale','animator_duration_scale'):adb('shell','settings','put','global',scale,'0')
     time.sleep(10)
+def sim_state():
+    return 'SIM '+adb('shell','getprop','gsm.sim.state').strip()+', network '+adb('shell','getprop','gsm.operator.alpha').strip()
+def wait_for_sim():
+    end=time.monotonic()+150
+    while 'LOADED' not in sim_state():
+        if time.monotonic()>end:raise RuntimeError('The emulator itself has no SIM: '+sim_state())
+        time.sleep(2)
+    print(sim_state())
+def explain():
+    """Both phones' side of a text that did not arrive."""
+    for port in ('5554','5556'):
+        use(port)
+        screen(port+' · '+sim_state())
+        print(adb('logcat','-d','-s','SmsListener','SmsReceiveJob','SmsSendJob','SmsSentJob','SmsDecryptJob','AutoEncrypt','FrostedKeyRelay','SmsDeliveryListener')[-5000:])
+        print('\n'.join(l for l in adb('logcat','-b','radio','-d').splitlines() if 'SMS' in l.upper())[-3000:])
+def arrives(words,desc):
+    try:return wait_for(says(words,P),desc,90)
+    except RuntimeError:explain();raise
 def turn_on_sms():
+    wait_for_sim()
     start(STORE)
     if not ask_for_role():raise RuntimeError('Android refused the SMS role')
     wait_for(lambda n:n.get('content-desc','').casefold()=='more options' and n.get('package')==P,'Conversations did not open',90)
@@ -172,11 +212,11 @@ open_chat('5556')
 wait_for(is_text('Not encrypted'),'New conversation does not say it is not encrypted')
 send('firsttext')
 use('5556');open_chat('5554')
-wait_for(says('firsttext',P),'First text did not arrive',90)
+arrives('firsttext','First text did not arrive')
 encrypted('second phone')
 use('5554');encrypted('first phone')
 send('secrettext')
-use('5556');wait_for(says('secrettext',P),'Encrypted text did not arrive or open',90)
+use('5556');arrives('secrettext','Encrypted text did not arrive or open')
 send('secretreply')
 use('5554');wait_for(says('secretreply',P),'Encrypted reply did not arrive or open',90)
 screen('first phone at the end')

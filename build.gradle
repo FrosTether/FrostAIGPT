@@ -125,7 +125,7 @@ android {
         // Frozen Messenger keeps the Frosted SMS app id, so it updates existing installs.
         applicationId "tech.finux.frosted.sms"
         versionCode 232
-        versionName "0.15.26-frozen-messenger"
+        versionName "0.15.26"
 
         minSdkVersion 19
         targetSdkVersion 26
