@@ -1,3 +1,4 @@
+import { homeScreen } from './home.js';
 import { discover, serverOf } from './signin.js';
 import { direct } from './direct.js';
 import { roomsPanel } from './rooms.js';
@@ -8,39 +9,42 @@ import { wavSamples } from './demodulate.js';
 import { toOpus } from './opus.js';
 import { directory, phonePanel } from './phone.js';
 const bridge = window.FrostedBackup;
-let api = null;
+let api = null, converseApp = null, phoneReady = false;
 const bare = jid => String(jid || '').split('/')[0].toLowerCase();
 const idFor = jid => localStorage.getItem('fotr_id:' + bare(jid)) || '';
 const tellApp = () => {};
 const status = document.getElementById('status');
+const panel = document.createElement('div');
+panel.className = 'fk-backdrop';
+panel.hidden = true;
+document.body.appendChild(panel);
+const wavSignIn = el('button', { className: 'fk-outline fz-wav', textContent: 'Sign in with my sound key', onclick: openSignIn });
+document.body.append(el('div', { className: 'fz-word fz-signword', textContent: 'Frozen' }), wavSignIn);
 // Rooms are not end-to-end encrypted, so their cards don't carry the fOTR mark.
 const plainCard = (...args) => { const c = card(...args); c.querySelector('.fk-mark').remove(); return c; };
 const ui = { el, field, card: plainCard, show, close };
 const rooms = roomsPanel({ ui, getApi: () => api, copy: copyText });
 const socials = socialsPanel({ ui, getApi: () => api, getEnv: () => client.env });
-window.frostedRooms = rooms;
-window.frostedSocials = { open: socials.openMine };
 const gateway = new URLSearchParams(location.search).get('gateway');
+const home = homeScreen({
+  ui: { ...ui, isOpen: () => !panel.hidden }, getClient: () => converseApp, rooms, socials, copy: copyText, startInChat: !!gateway,
+  phone: { ready: () => phoneReady, open: () => numbers.open() },
+  backup: { open: openMenu }
+});
+// The app's Back button asks here first.
+window.frostedBack = () => home.back();
 const client = window.converse || converse;
-client.plugins.add('frosted-backup', {initialize() { api = this._converse.api;
+client.plugins.add('frosted-backup', {initialize() {
+  converseApp = this._converse;
+  api = converseApp.api;
   if (!gateway) window.frozenDirect = direct(api, bridge, attrs => client.env.$msg(attrs));
+  api.listen.on('connected', async () => {
+    document.body.classList.remove('fz-signin');
+    await Promise.all([api.waitUntil('rosterContactsFetched'), api.waitUntil('chatBoxesFetched')]);
+    home.start();
+  });
+  api.listen.on('logout', () => { home.stop(); document.body.classList.add('fz-signin'); });
 }});
-window.newConversation = async () => {
-  if (!api?.connection.connected()) {
-    accountLogin();
-    return;
-  }
-  const input = field('friend@provider.example', 'text', 'off');
-  const go = el('button', {className:'fk-gold',textContent:'Open conversation'});
-  const c = plainCard('New chat', 'Enter an XMPP address. Check the lock and verify devices before sharing private messages.',input,go);
-  go.onclick = async () => {
-    const peer = input.value.trim().toLowerCase();
-    if (!/^[a-z0-9._+=-]{1,128}@[a-z0-9.-]{1,190}$/.test(peer)) return c.status('Enter an address including the server.',true);
-    try { await api.chats.open(peer); close(); }
-    catch { c.status('Could not open this conversation.',true); }
-  };
-  show(c); input.focus();
-};
 client.plugins.add('frosted-rooms', {
   initialize() {
     const api = this._converse.api;
@@ -82,20 +86,16 @@ try {
     assets_path:'./converse/', view_mode:'fullscreen', theme:'frosted', dark_theme:'frosted',
     i18n:'en', omemo_default:true, allow_registration:false, discover_connection_methods:true,
     show_client_info:false, allow_url_history_change:false,
-    allow_non_roster_messaging:true, persistent_store:'IndexedDB', play_sounds:false,
+    allow_non_roster_messaging:true, persistent_store:'IndexedDB', play_sounds:false, popular_emojis:[':thumbsup:',':heart:',':joy:',':fire:',':skull:'],
     auto_reconnect:true, loglevel:'warn', whitelisted_plugins:gateway ? ['frozen-gateway','frosted-backup','frosted-rooms'] : ['frosted-backup','frosted-rooms']
   });
   status.hidden=true;
+  if (!api.connection.connected()) document.body.classList.add('fz-signin');
 } catch {
   status.textContent = 'Unable to start XMPP. Check your Android System WebView version.';
 }
 
 // ---- fOTR sound key panel ----
-
-const panel = document.createElement('div');
-panel.className = 'fk-backdrop';
-panel.hidden = true;
-document.body.appendChild(panel);
 
 function el(tag, props = {}, ...kids) {
   const e = document.createElement(tag);
@@ -304,11 +304,11 @@ function openMenu() {
   if (signedIn) rows.push(el('button',{className:'fk-outline',textContent:'Save encrypted Chat backup',onclick:openSave}));
   show(card('fOTR backups', 'Backup files are private credentials, not chat messages. Phone identity is managed in the native tab. Chat backup fingerprints do not verify peers; check OMEMO devices separately.', ...rows));
 }
-window.frostedKeys={open:openMenu};
-window.frostedPhone=phonePanel({
+const numbers=phonePanel({
   ui:{el,field,card,show,close}, bridge,
   account:()=>api && api.connection.connected() ? bare(api.user.jid()) : '',
   openChat:jid=>api.chats.open(jid)
 });
 if (!gateway && api && !api.connection.connected()) accountLogin();
-if (bridge && bridge.phoneSignUpReady && await directory.ready()) bridge.phoneSignUpReady();
+// Number sign-up stays out of sight until the directory says it is switched on.
+if (bridge) phoneReady = await directory.ready();

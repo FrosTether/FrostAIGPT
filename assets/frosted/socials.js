@@ -53,6 +53,33 @@ export function readSocials(description) {
   return { links, other: other.join('\n').trim() };
 }
 
+// A person's spot: things of theirs to look at, each a title and a web address.
+const SPOT = 'Spot - ';
+export const MAX_SPOT = 12;
+
+/** Checks one thing for a spot. Returns null if the title or address can't be used. */
+export function spotItem(title, address) {
+  const name = String(title).replace(/\s+/g, ' ').trim().slice(0, 60);
+  const url = socialUrl('Website', address);
+  return name && url ? { title: name, url } : null;
+}
+
+/** Splits the free text of a profile into spot items and the person's own words. */
+export function readSpot(text) {
+  const items = [], other = [];
+  for (const line of String(text || '').split('\n')) {
+    const match = line.startsWith(SPOT) && line.slice(SPOT.length).match(/^(.+): (https:\/\/\S+)$/);
+    const item = match ? spotItem(match[1], match[2]) : null;
+    if (item && items.length < MAX_SPOT) items.push(item);
+    else if (!item) other.push(line);
+  }
+  return { items, other: other.join('\n').trim() };
+}
+
+export function writeSpot(items, other) {
+  return [other, ...items.map(i => SPOT + i.title + ': ' + i.url)].filter(Boolean).join('\n');
+}
+
 export function writeSocials(links, other) {
   return [other, ...links.map(l => l.label + ': ' + l.url)].filter(Boolean).join('\n');
 }
@@ -181,5 +208,71 @@ export function socialsPanel({ ui, getApi, getEnv }) {
     c.status(failed ? 'Some profiles couldn’t be loaded.' : list.childElementCount ? '' : 'No socials added yet.', !!failed);
   }
 
-  return { openMine, openFor, keepOnProfileSave };
+  /** Someone's social links and the things on their spot. */
+  async function profileOf(jid) {
+    const { links, other } = readSocials(description(await fetchProfile(jid)));
+    return { links, items: readSpot(other).items };
+  }
+  const spotLink = item => el('a', { className: 'fk-row fz-thing', href: item.url, target: '_blank', rel: 'noopener noreferrer' },
+    el('b', { textContent: item.title }), el('span', { textContent: new URL(item.url).hostname }));
+
+  /** Everyone's spots: mine first, then each friend who has put something up. */
+  async function openSpots(friends) {
+    if (!getApi()?.connection.connected()) return;
+    const mine = el('div', { className: 'fk-list' }), theirs = el('div', { className: 'fk-list' });
+    const name = field('What is it? (My song, my page…)', 'text', 'off'), address = field('Link to it', 'url', 'off');
+    name.maxLength = 60;
+    address.autocapitalize = 'none';
+    const add = el('button', { className: 'fk-gold', textContent: 'Put it up' });
+    const form = el('div', { className: 'fk-list', hidden: true }, name, address, add);
+    const open = el('button', { className: 'fk-outline', textContent: 'Add to my spot', onclick: () => { form.hidden = false; open.hidden = true; name.focus(); } });
+    const c = card('Spots', 'Put up your own stuff: a video, a song, pictures, a game or your page. People who know your chat address or share a room with you can see it.',
+      el('h3', { textContent: 'My spot' }), mine, open, form, el('h3', { textContent: 'Friends' }), theirs);
+    c.status('Loading…');
+    show(c);
+    async function save(change, done) {
+      add.disabled = true;
+      mine.querySelectorAll('button').forEach(b => { b.disabled = true; });
+      try {
+        // Read again first, so a link added elsewhere meanwhile is kept.
+        const now = readSocials(description(await fetchProfile())), spot = readSpot(now.other);
+        const items = change(spot.items);
+        await saveOwn(now.links, writeSpot(items, spot.other));
+        name.value = address.value = '';
+        c.status(done);
+        draw(items);
+      } catch (error) {
+        c.status(error.friendly || 'Not saved. Try again in a moment.', true);
+        mine.querySelectorAll('button').forEach(b => { b.disabled = false; });
+      }
+      add.disabled = false;
+    }
+    function draw(items) {
+      mine.replaceChildren(...items.map(item => {
+        const remove = el('button', { className: 'fk-link', textContent: 'Remove', onclick: () => save(list => list.filter(i => i.url !== item.url || i.title !== item.title), 'Taken down.') });
+        remove.setAttribute('aria-label', 'Remove ' + item.title);
+        return el('div', { className: 'fk-pair' }, spotLink(item), remove);
+      }));
+    }
+    add.onclick = () => {
+      const item = spotItem(name.value, address.value);
+      if (!item) return c.status(name.value.trim() ? 'That link doesn’t look right.' : 'Give it a name first.', true);
+      save(items => {
+        if (items.length >= MAX_SPOT) throw Object.assign(new Error(), { friendly: 'Your spot holds up to ' + MAX_SPOT + ' things.' });
+        return [...items, item];
+      }, 'It’s up on your spot.');
+    };
+    try { draw((await profileOf()).items); } catch (error) { c.status(error.message, true); return; }
+    let failed = 0;
+    await Promise.all(friends.slice(0, 60).map(async ({ name, jid }) => {
+      try {
+        const { items } = await profileOf(jid);
+        if (items.length) theirs.append(el('div', { className: 'fk-person' }, el('h3', { textContent: name }), ...items.map(spotLink)));
+      } catch { failed++; }
+    }));
+    if (!theirs.childElementCount) theirs.append(el('p', { className: 'fk-text', textContent: 'Nothing here yet. Friends’ spots show up as they fill them.' }));
+    c.status(failed ? 'Some spots couldn’t be loaded.' : '', !!failed);
+  }
+
+  return { openMine, openFor, openSpots, profileOf, spotLink, anchor, keepOnProfileSave };
 }

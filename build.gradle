@@ -76,6 +76,9 @@ dependencies {
     // Frosted SMS: ML-KEM-768 for the post-quantum (hybrid) key exchange
     compile 'org.bouncycastle:bcprov-jdk15to18:1.80'
 
+    // Live connection to the relay; 3.12 is the line that still supports Android 4.4
+    compile 'com.squareup.okhttp3:okhttp:3.12.13'
+
     compile 'com.annimon:stream:1.2.1'
 
     compile 'com.fasterxml.jackson.core:jackson-annotations:2.8.7'
