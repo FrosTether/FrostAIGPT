@@ -4,14 +4,15 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.Charset;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.zip.CRC32;
 
 /**
  * Carries bytes as sound that still decodes after a chat app has recompressed it.
  *
  * Unlike FrostOpus and fOTR WAVs, which need the exact original file, this puts the data in the
- * sound itself: 48 tones between 0.59 and 3.89 kHz, DQPSK between neighbouring symbols, and
- * Reed-Solomon (255,127) across the whole recording. The tones are spaced apart on purpose:
+ * sound itself: 60 tones between 0.8 and 4.9 kHz, DQPSK between neighbouring symbols, and
+ * Reed-Solomon (255,159) across the whole recording. The tones are spaced apart on purpose:
  * packed closer they sound like noise, which AAC and Opus throw away and replace with their own. It offers no secrecy; see FrostAudio.
  *
  *   sound   = silence | rising chirp | reference symbol | header symbols | data symbols | silence
@@ -37,9 +38,9 @@ public final class FrostAudioModem {
   public static final int MAX_PAYLOAD = 32 * 1024;
 
   private static final int FFT = 2048, PREFIX = 256, SYMBOL = FFT + PREFIX;
-  private static final int FIRST_BIN = 25, SPACING = 3, CARRIERS = 48, SYMBOL_BITS = CARRIERS * 2;
+  private static final int FIRST_BIN = 33, SPACING = 3, CARRIERS = 60, SYMBOL_BITS = CARRIERS * 2;
   private static final int CHIRP = 5760, GAP = 960, EDGE = 4800;
-  private static final int CODE = 255, PARITY = 128, DATA = CODE - PARITY;
+  private static final int CODE = 255, PARITY = 96, DATA = CODE - PARITY;
   private static final int HEADER = 8, HEADER_CODE = 48;
   private static final int HEADER_SYMBOLS = (HEADER_CODE * 8 + SYMBOL_BITS - 1) / SYMBOL_BITS;
   private static final int SEARCH = 1 << 19;       // the chirp must start in the first ~10 seconds
@@ -161,18 +162,17 @@ public final class FrostAudioModem {
     int first = findChirp(x) + CHIRP + GAP;
 
     Reader reader = new Reader(x, first);
-    byte[] header = ReedSolomon.decode(readBytes(reader.bits(HEADER_SYMBOLS), HEADER_CODE), HEADER_CODE - HEADER);
+    byte[] header = repair(reader.bytes(HEADER_SYMBOLS, HEADER_CODE), 0, 1, HEADER_CODE, HEADER_CODE - HEADER);
     if (header == null || header[0] != 'F' || header[1] != 'A') throw new UnreadableException("No Frosted audio found.");
     if (header[2] != 1) throw new UnreadableException("This audio was made by a newer app.");
     int length = ByteBuffer.wrap(header).getInt(4);
     if (length < 1 || length > MAX_PAYLOAD) throw new UnreadableException("No Frosted audio found.");
 
     int blocks = blocks(length);
-    byte[] mixed = readBytes(reader.bits(dataSymbols(length)), blocks * CODE);
-    byte[] plain = new byte[blocks * DATA], code = new byte[CODE];
+    Heard mixed = reader.bytes(dataSymbols(length), blocks * CODE);
+    byte[] plain = new byte[blocks * DATA];
     for (int b = 0; b < blocks; b++) {
-      for (int i = 0; i < CODE; i++) code[i] = mixed[i * blocks + b];
-      byte[] data = ReedSolomon.decode(code, PARITY);
+      byte[] data = repair(mixed, b, blocks, CODE, PARITY);
       if (data == null) throw new UnreadableException("The audio was damaged too much on the way.");
       System.arraycopy(data, 0, plain, b * DATA, DATA);
     }
@@ -182,6 +182,38 @@ public final class FrostAudioModem {
       throw new UnreadableException("The audio was damaged too much on the way.");
     }
     return new Frame(header[3] & 255, payload);
+  }
+
+  /** Bytes as heard, and how clearly each one was heard. */
+  private static final class Heard {
+    final byte[]  bytes;
+    final float[] clarity;
+    Heard(byte[] bytes, float[] clarity) { this.bytes = bytes; this.clarity = clarity; }
+  }
+
+  /**
+   * Repairs one interleaved code word. A byte known to be doubtful costs half as much parity as
+   * an unknown error, so when plain decoding fails we give up on the least clear bytes and retry.
+   */
+  private static byte[] repair(Heard heard, int from, int step, int length, int parity) {
+    byte[] code = new byte[length];
+    final float[] clarity = new float[length];
+    Integer[] order = new Integer[length];
+    for (int i = 0; i < length; i++) {
+      code[i]    = heard.bytes[from + i * step];
+      clarity[i] = heard.clarity[from + i * step];
+      order[i]   = i;
+    }
+    Arrays.sort(order, new Comparator<Integer>() {
+      @Override public int compare(Integer a, Integer b) { return Float.compare(clarity[a], clarity[b]); }
+    });
+    for (int eighths = 0; eighths <= 7; eighths++) {
+      int[] doubtful = new int[parity * eighths / 8];
+      for (int i = 0; i < doubtful.length; i++) doubtful[i] = order[i];
+      byte[] data = ReedSolomon.decode(code, parity, doubtful);
+      if (data != null) return data;
+    }
+    return null;
   }
 
   private static final class Reader {
@@ -204,10 +236,12 @@ public final class FrostAudioModem {
       at += SYMBOL;
     }
 
-    byte[] bits(int symbols) throws UnreadableException {
+    Heard bytes(int symbols, int length) throws UnreadableException {
       // Refuse early, so a false header cannot make us allocate much.
       if (at + (long) (symbols - 1) * SYMBOL + FFT > x.length) throw new UnreadableException("The audio was cut short.");
-      byte[] out = new byte[symbols * SYMBOL_BITS];
+      byte[] out = new byte[length];
+      float[] clarity = new float[length];
+      Arrays.fill(clarity, Float.MAX_VALUE);
       int n = 0;
       for (int c = 0; c < CARRIERS; c++) { lastRe[c] = re[FIRST_BIN + SPACING * c]; lastIm[c] = im[FIRST_BIN + SPACING * c]; }
       for (int s = 0; s < symbols; s++) {
@@ -216,13 +250,18 @@ public final class FrostAudioModem {
           double r = re[FIRST_BIN + SPACING * c], i = im[FIRST_BIN + SPACING * c];
           double dr = r * lastRe[c] + i * lastIm[c], di = i * lastRe[c] - r * lastIm[c];
           int turn = Math.abs(dr) >= Math.abs(di) ? (dr >= 0 ? 0 : 2) : (di >= 0 ? 1 : 3);
-          out[n++] = (byte) (turn >> 1);
-          out[n++] = (byte) ((turn >> 1) ^ (turn & 1));
+          // Each byte is four turns, on neighbouring tones that tend to suffer together.
+          if (n < length * 4) {
+            out[n >> 2] |= (turn ^ (turn >> 1)) << (6 - 2 * (n & 3));
+            double power = r * r + i * i + lastRe[c] * lastRe[c] + lastIm[c] * lastIm[c];
+            clarity[n >> 2] = Math.min(clarity[n >> 2], (float) (Math.abs(Math.abs(dr) - Math.abs(di)) / (power + 1e-9)));
+          }
+          n++;
           lastRe[c] = r;
           lastIm[c] = i;
         }
       }
-      return out;
+      return new Heard(out, clarity);
     }
   }
 
@@ -248,7 +287,7 @@ public final class FrostAudioModem {
 
   private static double[] chirp() {
     double[] out = new double[CHIRP];
-    double length = CHIRP / (double) RATE, from = 600, to = 3900;
+    double length = CHIRP / (double) RATE, from = 800, to = 5400;
     for (int i = 0; i < CHIRP; i++) {
       double t = i / (double) RATE, fade = Math.min(1, Math.min(i, CHIRP - 1 - i) / 240.0);
       out[i] = fade * Math.sin(2 * Math.PI * (from * t + (to - from) * t * t / (2 * length)));
@@ -296,12 +335,6 @@ public final class FrostAudioModem {
 
   private static void writeBits(byte[] bits, int at, byte[] data) {
     for (int i = 0; i < data.length * 8; i++) bits[at + i] = (byte) (data[i >> 3] >> (7 - (i & 7)) & 1);
-  }
-
-  private static byte[] readBytes(byte[] bits, int length) {
-    byte[] out = new byte[length];
-    for (int i = 0; i < length * 8; i++) out[i >> 3] |= bits[i] << (7 - (i & 7));
-    return out;
   }
 
   private static byte[] wav(short[] pcm) {
@@ -380,28 +413,38 @@ public final class FrostAudioModem {
       return out;
     }
 
-    /** Returns the data bytes, or null when there are more errors than the parity can repair. */
-    static byte[] decode(byte[] received, int parity) {
+    /**
+     * Returns the data bytes, or null when there is more damage than the parity can repair:
+     * twice the unknown errors plus the doubtful positions must not exceed it.
+     */
+    static byte[] decode(byte[] received, int parity, int[] doubtful) {
       int n = received.length;
       int[] code = new int[n];
       for (int i = 0; i < n; i++) code[i] = received[i] & 255;
       int[] syndromes = syndromes(code, parity);
       if (!zero(syndromes)) {
         // Berlekamp-Massey: sigma[i] is the coefficient of x^i of the error locator.
-        int[] sigma = new int[parity + 1], prev = new int[parity + 1];
-        sigma[0] = prev[0] = 1;
-        int errors = 0, shift = 1, last = 1;
-        for (int k = 0; k < parity; k++) {
+        // It starts out covering the doubtful positions and grows to include the unknown ones.
+        int known = doubtful.length;
+        int[] sigma = new int[parity + 1];
+        sigma[0] = 1;
+        for (int d : doubtful) {
+          int x = EXP[(n - 1 - d) % 255];
+          for (int i = parity; i > 0; i--) sigma[i] ^= mul(x, sigma[i - 1]);
+        }
+        int[] prev = sigma.clone();
+        int errors = known, shift = 1, last = 1;
+        for (int k = known; k < parity; k++) {
           int d = syndromes[k];
           for (int i = 1; i <= errors; i++) d ^= mul(sigma[i], syndromes[k - i]);
           if (d == 0) { shift++; continue; }
           int[] saved = sigma.clone();
           int factor = mul(d, inverse(last));
           for (int i = shift; i <= parity; i++) sigma[i] ^= mul(factor, prev[i - shift]);
-          if (2 * errors <= k) { errors = k + 1 - errors; prev = saved; last = d; shift = 1; }
+          if (2 * errors <= k + known) { errors = k + 1 + known - errors; prev = saved; last = d; shift = 1; }
           else shift++;
         }
-        if (errors > parity / 2) return null;
+        if (2 * errors > parity + known) return null;
 
         int[] omega = new int[parity];
         for (int i = 0; i < parity; i++) {

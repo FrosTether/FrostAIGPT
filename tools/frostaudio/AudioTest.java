@@ -2,8 +2,9 @@ import org.smssecure.smssecure.crypto.FrostAudio;
 import org.smssecure.smssecure.crypto.FrostAudioModem;
 import java.nio.file.*;
 import java.util.*;
+import java.util.concurrent.*;
 
-/** Usage: AudioTest WORKDIR. Needs ffmpeg on the PATH to recompress the audio like a chat app would. */
+/** Usage, from the repository root: AudioTest WORKDIR. Needs ffmpeg on the PATH to recompress the audio like a chat app would. */
 public class AudioTest {
   static final Random RANDOM = new Random(57);
   static Path dir;
@@ -20,7 +21,8 @@ public class AudioTest {
   }
 
   static byte[] recompress(byte[] wav, String ext, String... codec) throws Exception {
-    Path in = dir.resolve("in.wav"), mid = dir.resolve("mid." + ext), out = dir.resolve("out.wav");
+    Path work = Files.createTempDirectory(dir, "codec");
+    Path in = work.resolve("in.wav"), mid = work.resolve("mid." + ext), out = work.resolve("out.wav");
     Files.write(in, wav);
     List<String> args = new ArrayList<>(Arrays.asList("-i", in.toString()));
     args.addAll(Arrays.asList(codec));
@@ -67,6 +69,14 @@ public class AudioTest {
       rejects(IllegalArgumentException.class, "changed address byte " + i, () -> FrostAudio.Address.parse(bad));
     }
 
+    // Recorded by the published version 227. People keep old audio, so this must always open.
+    // If the sound layout has to change, raise the header version and keep reading version 1.
+    byte[] saved = new byte[1200];
+    new Random(227).nextBytes(saved);
+    Path old = dir.resolve("old.wav");
+    ffmpeg("-i", "tools/frostaudio/made-by-227.m4a", "-c:a", "pcm_s16le", old.toString());
+    check(Arrays.equals(saved, FrostAudioModem.fromWav(Files.readAllBytes(old)).payload), "audio made by version 227");
+
     byte[] text = "meet at 8 \u2744 only you can hear this".getBytes("UTF-8");
     byte[] packet = FrostAudio.seal(aliceSeed, alice, received, FrostAudio.KIND_TEXT, 1234567890123L, text);
     check(!Arrays.equals(packet, FrostAudio.seal(aliceSeed, alice, received, FrostAudio.KIND_TEXT, 1234567890123L, text)), "fresh keys");
@@ -92,23 +102,36 @@ public class AudioTest {
         {"ogg", "-c:a", "libopus", "-b:a", "64k"}, {"ogg", "-c:a", "libopus", "-b:a", "32k"},
         {"ogg", "-c:a", "libopus", "-b:a", "24k"}, {"ogg", "-c:a", "libopus", "-b:a", "16k", "-application", "voip"}};
     int[] required = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0};
+    ExecutorService pool = Executors.newFixedThreadPool(Math.min(4, Runtime.getRuntime().availableProcessors()));
+    List<Future<String>> results = new ArrayList<>();
     for (int c = 0; c < codecs.length; c++) {
-      String name = String.join(" ", codecs[c]);
+      String[] codec = codecs[c];
+      boolean must = required[c] == 1;
       for (byte[] p : new byte[][] {packet, voice}) {
-        String result = "opened";
-        try {
-          byte[] wav = recompress(FrostAudioModem.toWav(FrostAudio.TYPE_MESSAGE, p), codecs[c][0], Arrays.copyOfRange(codecs[c], 1, codecs[c].length));
-          check(FrostAudio.open(bobSeed, bob, Arrays.asList(alice), FrostAudioModem.fromWav(wav).payload).sender == alice, "sender");
-        } catch (FrostAudioModem.UnreadableException e) {
-          result = "unreadable: " + e.getMessage();
-          check(required[c] == 0, name + " " + result);
-        }
-        System.out.printf("%-60s %5.0f s  %s%n", name, FrostAudioModem.seconds(p.length), result);
+        results.add(pool.submit(() -> {
+          String name = String.join(" ", codec), result = "opened";
+          try {
+            byte[] wav = recompress(FrostAudioModem.toWav(FrostAudio.TYPE_MESSAGE, p), codec[0], Arrays.copyOfRange(codec, 1, codec.length));
+            check(FrostAudio.open(bobSeed, bob, Arrays.asList(alice), FrostAudioModem.fromWav(wav).payload).sender == alice, "sender");
+          } catch (FrostAudioModem.UnreadableException e) {
+            result = "unreadable: " + e.getMessage();
+            check(!must, name + " " + result);
+          }
+          return String.format("%-60s %5.0f s  %s", name, FrostAudioModem.seconds(p.length), result);
+        }));
       }
     }
+    pool.shutdown();
+    for (Future<String> result : results) System.out.println(result.get());
 
     byte[] wav = FrostAudioModem.toWav(FrostAudio.TYPE_MESSAGE, packet);
     check(Arrays.equals(FrostAudioModem.fromWav(wav).payload, packet), "untouched wav");
+    // More than a quarter of the sound is lost here. That is past what Reed-Solomon can repair
+    // blindly, so this only opens because the reader knows which bytes it heard badly.
+    byte[] gaps = wav.clone();
+    int symbol = 2 * 2304, data = 44 + 2 * (4800 + 5760 + 960) + 5 * symbol;
+    for (int at = data + 4 * symbol; at + 8 * symbol < gaps.length; at += 32 * symbol) Arrays.fill(gaps, at, at + 8 * symbol, (byte) 0);
+    check(Arrays.equals(FrostAudioModem.fromWav(gaps).payload, packet), "gaps");
     rejects(FrostAudioModem.UnreadableException.class, "cut short", () -> FrostAudioModem.fromWav(Arrays.copyOf(wav, wav.length / 2)));
     rejects(FrostAudioModem.UnreadableException.class, "silence", () -> FrostAudioModem.demodulate(new short[200000], 1, 48000));
     short[] noise = new short[400000];
