@@ -78,6 +78,9 @@ public class PassphraseCreateActivity extends PassphraseActivity {
       if (Build.VERSION.SDK_INT >= 22) {
         List<SubscriptionInfoCompat> activeSubscriptions = subscriptionManagerCompat.updateActiveSubscriptionInfoList();
         DualSimUtil.generateKeysIfDoNotExist(PassphraseCreateActivity.this, masterSecret, activeSubscriptions, false);
+        if (activeSubscriptions.isEmpty() && !IdentityKeyUtil.hasIdentityKey(PassphraseCreateActivity.this, -1)) {
+          IdentityKeyUtil.generateIdentityKeys(PassphraseCreateActivity.this, masterSecret, -1, false);
+        }
       } else {
         IdentityKeyUtil.generateIdentityKeys(PassphraseCreateActivity.this, masterSecret, -1, false);
         subscriptionManagerCompat.updateActiveSubscriptionInfoList();

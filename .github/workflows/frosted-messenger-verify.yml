@@ -67,7 +67,7 @@ jobs:
           target: google_apis
           arch: x86_64
           disable-animations: true
-          script: bash tools/frosted-messenger/android-smoke.sh
+          script: bash tools/frosted-messenger/android-smoke.sh && python3 tools/frosted-messenger/android-alias-ui.py
       - name: Save internal verified-build artifact
         uses: actions/upload-artifact@v4
         with:

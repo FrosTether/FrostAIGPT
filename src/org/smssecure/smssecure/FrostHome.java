@@ -54,7 +54,7 @@ final class FrostHome {
       tab.setOnClickListener(v->select(index));
       bar.addView(tab,new LinearLayout.LayoutParams(0,-1,1));
     }
-    a.setContentView(root); select(0);
+    a.setContentView(root); select(a.phoneReady() ? 0 : 2);
   }
   private int dp(int n){return Math.round(n*a.getResources().getDisplayMetrics().density);}
   private LinearLayout column(){ LinearLayout l=new LinearLayout(a); l.setOrientation(LinearLayout.VERTICAL); return l; }
@@ -65,7 +65,13 @@ final class FrostHome {
   }
   private void note(String s){if(!closed)Toast.makeText(a,s,Toast.LENGTH_LONG).show();}
   boolean back(){if(selected==0)return false; select(0); return true;}
-  boolean phoneVisible(){return selected==0;}
+  boolean phoneVisible(){return selected==0 && a.phoneReady();}
+  void refreshPhone(){
+    if(closed)return;
+    boolean now=a.phoneReady();
+    if(!now) a.disablePhoneFragment();
+    if(selected==0) select(0);
+  }
   void close(){closed=true; unlocked=false; pending=null; removeWeb();}
   private void removeWeb(){
     online.removeAllViews();
@@ -76,17 +82,27 @@ final class FrostHome {
   private void select(int index){
     if(closed)return;
     selected=index; removeWeb();
-    phone.setVisibility(index==0?View.VISIBLE:View.GONE);
-    online.setVisibility(index==0?View.GONE:View.VISIBLE);
+    boolean phoneReady=a.phoneReady();
+    boolean showPhone=index==0 && phoneReady;
+    phone.setVisibility(showPhone?View.VISIBLE:View.GONE);
+    online.setVisibility(showPhone?View.GONE:View.VISIBLE);
+    if(showPhone) a.ensurePhoneFragment();
+    else if(!phoneReady) a.disablePhoneFragment();
     for(int i=0;i<3;i++){
       TextView t=(TextView)bar.getChildAt(i);
       t.setSelected(i==index); t.setBackgroundColor(i==index?GOLD:0xff141414);
       t.setTextColor(i==index?Color.BLACK:0xffeee6d3);
     }
     a.invalidateOptionsMenu();
-    if(index==0)return;
+    if(showPhone)return;
     ScrollView scroll=new ScrollView(a); LinearLayout box=column();
     scroll.addView(box); online.addView(scroll,-1,-1);
+    if(index==0){
+      box.addView(label("Phone is optional. Chat and your Frost.me identity work without access to your SMS. To send and receive carrier texts, choose Frosted as the default SMS app first, then allow Phone permissions."));
+      action(box,a.defaultPhone()?"Grant Phone permissions":"Choose Frosted as default SMS app",v->a.optInPhone());
+      action(box,"Continue to Chat without SMS",v->select(2));
+      return;
+    }
     if(!unlocked){
       box.addView(label("froZen Off the Record\n\nCreate your password-protected WAV or open your existing encrypted WAV. Legacy 25-word keys still work."));
       action(box,"Create Qoin.me / Frost.me WAV",v->keyFlow.startNamedSave());

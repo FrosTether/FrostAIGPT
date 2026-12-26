@@ -58,6 +58,13 @@ public class ConversationListActivity extends PassphraseRequiredActionBarActivit
   private ContentObserver observer;
   private MasterSecret masterSecret;
   private FrostHome home;
+  private static final int PHONE_ROLE = 0x4610, PHONE_PERMS = 0x4611;
+  private static final String[] PHONE_REQUIRED = {
+      android.Manifest.permission.READ_PHONE_STATE,
+      android.Manifest.permission.RECEIVE_SMS, android.Manifest.permission.RECEIVE_MMS,
+      android.Manifest.permission.READ_SMS, android.Manifest.permission.SEND_SMS,
+      android.Manifest.permission.READ_CONTACTS, android.Manifest.permission.WRITE_CONTACTS
+  };
 
   private List<SubscriptionInfoCompat> activeSubscriptions;
 
@@ -74,11 +81,16 @@ public class ConversationListActivity extends PassphraseRequiredActionBarActivit
 
     getSupportActionBar().setDisplayOptions(ActionBar.DISPLAY_SHOW_HOME | ActionBar.DISPLAY_SHOW_TITLE);
     getSupportActionBar().setTitle(R.string.app_name);
-    int sub=activeSubscriptions.isEmpty() ? -1 : activeSubscriptions.get(0).getSubscriptionId();
+    // Preserve the selected online identity even when Phone is enabled later.
+    android.content.SharedPreferences prefs = android.preference.PreferenceManager.getDefaultSharedPreferences(this);
+    int sub = prefs.getInt("frosted_online_identity_sub", activeSubscriptions.isEmpty() ? -1 : activeSubscriptions.get(0).getSubscriptionId());
+    if (!prefs.contains("frosted_online_identity_sub") && !org.smssecure.smssecure.crypto.IdentityKeyUtil.hasIdentityKey(this, sub)) {
+      org.smssecure.smssecure.crypto.IdentityKeyUtil.generateIdentityKeys(this, masterSecret, sub, false);
+    }
+    prefs.edit().putInt("frosted_online_identity_sub", sub).apply();
+    android.support.v4.app.Fragment restored = getSupportFragmentManager().findFragmentById(R.id.frozen_phone);
+    if (restored != null) getSupportFragmentManager().beginTransaction().remove(restored).commitNow();
     home=new FrostHome(this,masterSecret,sub);
-    fragment = initFragment(R.id.frozen_phone, new ConversationListFragment(), masterSecret, dynamicLanguage.getCurrentLocale());
-
-    initializeContactUpdatesReceiver();
     org.smssecure.smssecure.database.FrostExpiry.resume(this);
   }
 
@@ -87,7 +99,7 @@ public class ConversationListActivity extends PassphraseRequiredActionBarActivit
     super.onResume();
     dynamicTheme.onResume(this);
     dynamicLanguage.onResume(this);
-    maybePromptFotrSoundKey();
+    if (home != null) home.refreshPhone();
   }
 
   @Override
@@ -101,7 +113,7 @@ public class ConversationListActivity extends PassphraseRequiredActionBarActivit
   public boolean onPrepareOptionsMenu(Menu menu) {
     MenuInflater inflater = this.getMenuInflater();
     menu.clear();
-    if(home==null || !home.phoneVisible()) return false;
+    if(home==null || !home.phoneVisible() || fragment==null || !phoneReady()) return false;
 
     inflater.inflate(R.menu.text_secure_normal, menu);
 
@@ -285,7 +297,7 @@ public class ConversationListActivity extends PassphraseRequiredActionBarActivit
         ConversationListActivity.this.runOnUiThread(new Runnable() {
           @Override
           public void run() {
-            fragment.getListAdapter().notifyDataSetChanged();
+            if (fragment != null && fragment.getView() != null && fragment.getListAdapter() != null) fragment.getListAdapter().notifyDataSetChanged();
           }
         });
       }
@@ -295,6 +307,54 @@ public class ConversationListActivity extends PassphraseRequiredActionBarActivit
                                                  true, observer);
   }
 
+  boolean defaultPhone() {
+    return org.smssecure.smssecure.util.Util.isDefaultSmsProvider(this);
+  }
+
+  boolean phoneReady() {
+    return defaultPhone() && org.smssecure.smssecure.permissions.Permissions.hasAll(this, PHONE_REQUIRED);
+  }
+
+  void optInPhone() {
+    if (!defaultPhone()) {
+      try {
+        startActivityForResult(org.smssecure.smssecure.util.DefaultSmsApp.requestIntent(this), PHONE_ROLE);
+      } catch (Exception unavailable) {
+        android.widget.Toast.makeText(this, "Choose Frosted Messenger in Android’s default SMS settings, if available.", android.widget.Toast.LENGTH_LONG).show();
+      }
+      return; // Never request sensitive permissions before Android confirms the role.
+    }
+    if (!phoneReady()) {
+      android.support.v4.app.ActivityCompat.requestPermissions(this, PHONE_REQUIRED, PHONE_PERMS);
+    } else if (home != null) {
+      home.refreshPhone();
+    }
+  }
+
+  void ensurePhoneFragment() {
+    if (!phoneReady() || fragment != null) return;
+    activeSubscriptions = SubscriptionManagerCompat.from(this).updateActiveSubscriptionInfoList();
+    org.smssecure.smssecure.util.dualsim.DualSimUtil.generateKeysIfDoNotExist(this, masterSecret, activeSubscriptions, false);
+    fragment = initFragment(R.id.frozen_phone, new ConversationListFragment(), masterSecret, dynamicLanguage.getCurrentLocale());
+    if (observer == null) initializeContactUpdatesReceiver();
+  }
+
+  void disablePhoneFragment() {
+    if (observer != null) {
+      getContentResolver().unregisterContentObserver(observer);
+      observer = null;
+    }
+    if (fragment != null) {
+      getSupportFragmentManager().beginTransaction().remove(fragment).commitNowAllowingStateLoss();
+      fragment = null;
+    }
+  }
+
+  @Override public void onRequestPermissionsResult(int request, @NonNull String[] permissions, @NonNull int[] results) {
+    super.onRequestPermissionsResult(request, permissions, results);
+    if (request == PHONE_PERMS && home != null) home.refreshPhone();
+  }
+
   void openFrostIdentity(int sub) { handleMyIdentity(sub); }
 
   @Override public void onBackPressed() {
@@ -302,6 +362,11 @@ public class ConversationListActivity extends PassphraseRequiredActionBarActivit
   }
 
   @Override protected void onActivityResult(int request, int result, Intent data) {
+    if (request == PHONE_ROLE) {
+      // The user may decline; show the Phone setup screen either way.
+      if (home != null) home.refreshPhone();
+      return;
+    }
     if (home==null || !home.result(request,result,data)) super.onActivityResult(request,result,data);
   }
 }

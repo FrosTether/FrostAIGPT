@@ -93,6 +93,13 @@ public class SubscriptionManagerCompat {
   public @NonNull List<SubscriptionInfoCompat> updateActiveSubscriptionInfoList() {
     compatList = new LinkedList<>();
 
+    // On API 23+ online-only users may never grant phone or SMS permissions.
+    if (Build.VERSION.SDK_INT >= 23 && !org.smssecure.smssecure.permissions.Permissions.hasAll(
+        context, android.Manifest.permission.READ_PHONE_STATE)) {
+      updateDisplayNameList(null);
+      return compatList;
+    }
+    try {
     if (Build.VERSION.SDK_INT < 22) {
       TelephonyManager telephonyManager = ServiceUtil.getTelephonyManager(context);
       compatList.add(new SubscriptionInfoCompat(context,
@@ -127,6 +134,11 @@ public class SubscriptionManagerCompat {
     }
 
     return compatList;
+    } catch (SecurityException denied) {
+      compatList.clear();
+      updateDisplayNameList(null);
+      return compatList;
+    }
   }
 
   public static Optional<Integer> getDefaultMessagingSubscriptionId() {

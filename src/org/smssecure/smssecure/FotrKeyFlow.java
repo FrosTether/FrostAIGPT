@@ -81,7 +81,7 @@ final class FotrKeyFlow {
     LinearLayout box = named ? column(label, p1, p2) : column(p1, p2);
     AlertDialog dialog = new AlertDialog.Builder(activity)
         .setTitle(named ? "Create Qoin.me / Frost.me WAV" : activity.getString(R.string.FotrKey_save_title))
-        .setMessage(named ? "Choose one local name for both aliases. Your existing messaging keys stay unchanged. This does not register the name or create a spending wallet. Save the encrypted WAV to this device or your Drive provider. Use a unique, preferably randomly generated password; losing it and the original device can make recovery impossible." : activity.getString(R.string.FotrKey_save_message))
+        .setMessage(named ? "One local name for both aliases. Your messaging keys stay unchanged; this does not register a name or create a wallet. Use a unique password and save the encrypted WAV somewhere safe." : activity.getString(R.string.FotrKey_save_message))
         .setView(box)
         .setNegativeButton(android.R.string.cancel, null)
         .setPositiveButton(R.string.FotrKey_make, null)

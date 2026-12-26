@@ -50,37 +50,14 @@ public class WelcomeActivity extends BaseActionBarActivity {
   }
 
   private void onContinueClicked() {
-    Permissions.with(this)
-        .request(Manifest.permission.WRITE_CONTACTS,
-                 Manifest.permission.READ_CONTACTS,
-                 Manifest.permission.READ_PHONE_STATE,
-                 Manifest.permission.RECEIVE_SMS,
-                 Manifest.permission.RECEIVE_MMS,
-                 Manifest.permission.READ_SMS,
-                 Manifest.permission.SEND_SMS)
-        .ifNecessary()
-        .withRationaleDialog(getString(R.string.WelcomeActivity_silence_needs_access_to_your_contacts_phone_status_and_sms),
-          R.drawable.ic_contacts_white_48dp, R.drawable.ic_phone_white_48dp)
-        .onAnyResult(() -> {
-          SilencePreferences.setFirstRun(context);
-          SilencePreferences.setPermissionsAsked(context);
-
-          goToNextIntent();
-        })
-        .execute();
+    // Identity and online Chat do not need carrier permissions.
+    // Phone requests the default-SMS role and then its own permissions.
+    SilencePreferences.setFirstRun(context);
+    goToNextIntent();
   }
 
   private void onContinueMissingPermsClicked() {
-    Permissions.with(this)
-               .request(Manifest.permission.READ_PHONE_STATE,
-                        Manifest.permission.RECEIVE_SMS,
-                        Manifest.permission.RECEIVE_MMS)
-               .ifNecessary()
-               .withPermanentDenialDialog(getString(R.string.WelcomeActivity_silence_requires_the_phone_and_sms_permissions_in_order_to_work_but_it_has_been_permanently_denied))
-               .onSomeGranted((permissions) -> {
-                 goToNextIntent();
-               })
-               .execute();
+    goToNextIntent();
   }
 
   private void goToNextIntent() {
@@ -123,7 +100,7 @@ public class WelcomeActivity extends BaseActionBarActivity {
   public static void checkForPermissions(Context context, Intent intent) {
     if (intent == null) return;
 
-    if (!Util.hasMandatoryPermissions(context) && !SilencePreferences.isFirstRun(context))
+    if (Util.isDefaultSmsProvider(context) && !Util.hasMandatoryPermissions(context) && !SilencePreferences.isFirstRun(context))
     {
       displayPermissionsNotification(context);
     }
