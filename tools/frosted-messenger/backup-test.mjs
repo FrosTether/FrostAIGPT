@@ -30,5 +30,7 @@ if(nativePath){
   assert.match(native.frostchain.address,/^fr/);
   assert.match(native.frostchain.wownero,/^Wo/);
   assert.deepEqual(recovered.frostchain,native.frostchain);
+  assert.equal(native.wallet.note,'fixture');
+  assert.deepEqual(recovered.wallet,native.wallet);
   console.log('Native WAV opens in Chat; changing password preserves alias and Phone keys.');
 }

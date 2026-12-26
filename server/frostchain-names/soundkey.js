@@ -1,7 +1,8 @@
 // The two sound files behind a name, made and opened on the person's own device:
-//   the Frost file   their messaging identity and their two receive addresses, Qoin and Wownero. The main file.
-//   the spend file   the keys that can spend from those addresses. The Frost file never contains them.
-// Each is sound plus a password, no 25 words. The Frost file is a fOTR sound key, which Frozen Messenger's
+//   the wallet file  their messaging identity, two receive addresses, Qoin and Wownero, and wallet.js's part.
+//                    The main file, name.wallet.opus. Files from before the wallet part are "Frost files".
+//   the spend file   the keys that can spend from those addresses. The wallet file never contains them.
+// Each is sound plus a password, no 25 words. The wallet file is a fOTR sound key, which Frozen Messenger's
 // Restore identity reads. The spend file is a tape (see sealTape). They are linked through the Qoin address,
 // which is made from both: its first half is the lock of the spend key, its second half the hash of the
 // messaging identity.
@@ -10,6 +11,7 @@ import { ed25519, ml_dsa87, sha3_256 } from './noble.js';
 import { bytesToWav } from '../../assets/frosted/fotr.js';
 import { concat, decodeAddress, encodeAddress, fotrId, hex, identityHash, statement, unhex } from './address.js';
 import { demodulate, wavSamples } from '../../assets/frosted/demodulate.js';
+import { MOST_BYTES, newWallet, readWallet } from './wallet.js';
 import { littleEndian, scalar, viewKey, wowneroAddress } from './wownero.js';
 
 const enc = new TextEncoder();
@@ -136,7 +138,7 @@ export function wowneroKeys(spendKey) {
 /** What the page needs from an opened Frost file. `address` is '' for files made before addresses existed. */
 export async function person(data) {
   const sms = data?.sms;
-  if (!sms?.identity || !sms?.mldsa87) throw new Error('This file has no messaging identity in it. If it is your spend file, choose the Frost file instead.');
+  if (!sms?.identity || !sms?.mldsa87) throw new Error('This file has no messaging identity in it. If it is your spend file, choose the wallet file instead.');
   const seed = fromBase64(sms.mldsa87), curveKey = await curveKeyOf(fromBase64(sms.identity));
   if (seed.length !== 32) throw new Error(DAMAGED);
   const { publicKey, secretKey } = ml_dsa87.keygen(seed), hash = await identityHash(curveKey, publicKey);
@@ -144,7 +146,7 @@ export async function person(data) {
   if (address && hex((await decodeAddress(address))?.identityHash ?? []) !== hex(hash)) throw new Error('The address in this file belongs to a different identity.');
   const wownero = data.frostchain?.wownero || '';
   return {
-    data, hash, address, wownero, fotrId: fotrId(hash), name: data.qoinAlias || '',
+    data, hash, address, wownero, wallet: readWallet(data), fotrId: fotrId(hash), name: data.qoinAlias || '',
     request(action, name, time = Date.now()) {
       return { action, name, address, ...(wownero && { wownero }), time, curveKey: toBase64(curveKey), signingKey: toBase64(publicKey),
         signature: toBase64(ml_dsa87.sign(statement(action, name, address, wownero, time), secretKey)) };
@@ -157,6 +159,13 @@ export const openFrost = async (samples, password) => person(await open(samples,
 /** A clean copy of an opened Frost file, for turning a re-encoded download back into one the app can read. */
 export const saveAgain = (existing, password) => seal(existing.data, password);
 
+/** An opened file with its wallet part replaced or changed. It isn't saved until someone calls saveAgain. */
+export async function withWallet(existing, change) {
+  const data = { ...existing.data, wallet: { ...existing.wallet, ...change } };
+  if (enc.encode(JSON.stringify(data)).length > MOST_BYTES) throw new Error('This wallet file is full. Shorten the note or remove a contact.');
+  return person(data);
+}
+
 /**
  * Makes the pair. `existing` is an opened Frost file to keep: its identity and everything else in it stay,
  * and it gains new addresses. The spend keys are new randomness, never worked out from the identity.
@@ -165,10 +174,11 @@ export async function makePair({ name, password, spendPassword, existing }) {
   if (password === spendPassword) throw new Error('Use a different password for the spend file.');
   const data = existing ? { ...existing.data } : { v: 2, app: 'Frosted', sms: await newIdentity() };
   const { hash } = existing ?? await person(data);
-  const wowSpend = scalar(random(64)), wownero = wowneroKeys(wowSpend).address; // 64 bytes, so reducing leaves no bias
+  const wowSpend = scalar(random(64)), { address: wownero, view } = wowneroKeys(wowSpend), made = Date.now(); // 64 bytes, so reducing leaves no bias
   const spendSeed = random(32), address = await encodeAddress(qoinLock(spendSeed), hash);
-  Object.assign(data, { qoinAlias: name, frostchain: { v: 1, address, wownero }, made: Date.now() });
-  const spend = { v: 1, app: 'Frostchain spend', address, mldsa87: toBase64(spendSeed), wownero, wowneroSpend: hex(wowSpend), made: Date.now() };
+  Object.assign(data, { qoinAlias: name, frostchain: { v: 1, address, wownero }, made });
+  data.wallet = { ...newWallet(view, made), ...(existing?.wallet && { contacts: existing.wallet.contacts, note: existing.wallet.note }) };
+  const spend = { v: 1, app: 'Frostchain spend', address, mldsa87: toBase64(spendSeed), wownero, wowneroSpend: hex(wowSpend), made };
   spendSeed.fill(0); wowSpend.fill(0);
   return { frostWav: await seal(data, password), spendWav: await sealTape(spend, spendPassword), person: await person(data) };
 }

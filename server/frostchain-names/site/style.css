@@ -11,9 +11,10 @@ h2{font-size:21px;margin:32px 0 8px}
 a{color:var(--go)}
 .notice{background:var(--ice);padding:12px 16px;border-radius:10px}
 label{display:block;font-weight:600;margin:18px 0 6px}
-input[type=text],input[type=password],input[type=file]{width:100%;font:inherit;color:inherit;background:var(--field);border:1px solid var(--line);border-radius:10px;padding:12px;min-height:48px}
+input[type=text],input[type=password],input[type=file],textarea{width:100%;font:inherit;color:inherit;background:var(--field);border:1px solid var(--line);border-radius:10px;padding:12px;min-height:48px}
 .name{display:flex;align-items:center;gap:8px}.name span{color:var(--soft);flex:none}
 fieldset{border:0;padding:0;margin:24px 0 0}legend{font-weight:600;padding:0}
+#contacts{list-style:none;padding:0;margin:0}#contacts li{display:flex;gap:12px;align-items:center;border-bottom:1px solid var(--line);padding:8px 0}#contacts span{flex:1;overflow-wrap:anywhere;font-size:15px}#contacts button{margin:0;flex:none}
 .choice{display:flex;gap:10px;align-items:center;font-weight:400;margin:0;min-height:44px}.choice input{width:20px;height:20px;flex:none}
 button,.button{display:inline-block;font:inherit;font-weight:600;min-height:48px;padding:11px 20px;border-radius:10px;border:1px solid var(--go);background:var(--go);color:var(--on-go);cursor:pointer;text-decoration:none;margin:12px 8px 0 0}
 button.quiet{background:none;color:var(--go)}button:disabled{opacity:.45;cursor:default}

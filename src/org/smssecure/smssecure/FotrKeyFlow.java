@@ -114,14 +114,18 @@ final class FotrKeyFlow {
           json.put("sms", smsSection(pair));
           if (named) json.put("qoinAlias", name);
           JSONObject receive = receiveAddresses(activity, masterSecret, subscriptionId);
-          if (receive != null) json.put("frostchain", receive);
+          if (receive != null) {
+            json.put("frostchain", receive);
+            JSONObject wallet = walletPart(activity, masterSecret, subscriptionId, receive);
+            if (wallet != null) json.put("wallet", wallet);
+          }
           json.put("made", System.currentTimeMillis());
           payload = json.toString().getBytes("UTF-8");
           final byte[] wav = FotrSoundKey.seal(payload, a);
           check = FotrSoundKey.open(wav, a);
           if (!java.security.MessageDigest.isEqual(payload, check)) throw new java.io.IOException("Backup verification failed");
           final byte[] file = FotrSound.toFile(activity, wav);
-          activity.runOnUiThread(() -> { progress.dismiss(); askWhereToSave(file, named ? name+".frost" : "Frozen-Messenger-key"); });
+          activity.runOnUiThread(() -> { progress.dismiss(); askWhereToSave(file, named ? name+".wallet" : "Frozen-Messenger-key"); });
         } catch (Exception e) {
           activity.runOnUiThread(() -> { progress.dismiss(); toast(R.string.FotrKey_failed); });
         } finally {
@@ -242,7 +246,7 @@ final class FotrKeyFlow {
           new Thread(() -> {
             try {
               final JSONObject json = new JSONObject(new String(FotrSound.open(activity, wav, p), "UTF-8"));
-              rememberAddress(activity, subscriptionId, json);
+              rememberAddress(activity, masterSecret, subscriptionId, json);
               String identity = smsIdentity(json);
               if (identity == null && SHARED_APP.equals(json.optString("app"))) {
                 // A Frosted chat sound key with no Frosted SMS key yet: offer to add ours to it.
@@ -421,12 +425,27 @@ final class FotrKeyFlow {
   // is checked against this phone's identity each time, so a pair left over from an earlier identity is never used.
   private static String addressKey(int sub) { return "frostchain_address_" + sub; }
 
-  private static void rememberAddress(Activity activity, int sub, JSONObject data) {
-    JSONObject part = data.optJSONObject("frostchain");
+  // The wallet part is private: it shows what was received. It is kept encrypted, tied to its address, and only
+  // carried. It holds no spend key.
+  private static String walletKey(int sub) { return "frostchain_wallet_" + sub; }
+
+  private static void rememberAddress(Activity activity, MasterSecret master, int sub, JSONObject data) {
+    JSONObject part = data.optJSONObject("frostchain"), wallet = data.optJSONObject("wallet");
     String address = part == null ? "" : part.optString("address");
-    if (address.length() == 97) {
-      PreferenceManager.getDefaultSharedPreferences(activity).edit().putString(addressKey(sub), part.toString()).apply();
-    }
+    if (address.length() != 97) return;
+    android.content.SharedPreferences.Editor edit = PreferenceManager.getDefaultSharedPreferences(activity).edit();
+    edit.putString(addressKey(sub), part.toString()).remove(walletKey(sub));
+    if (wallet != null) edit.putString(walletKey(sub), new MasterCipher(master).encryptBody(address + wallet));
+    edit.apply();
+  }
+
+  private static JSONObject walletPart(Activity activity, MasterSecret master, int sub, JSONObject receive) {
+    String saved = PreferenceManager.getDefaultSharedPreferences(activity).getString(walletKey(sub), null);
+    if (saved == null) return null;
+    try {
+      String text = new MasterCipher(master).decryptBody(saved), address = receive.optString("address");
+      return text.startsWith(address) ? new JSONObject(text.substring(address.length())) : null;
+    } catch (Exception e) { return null; }
   }
 
   /** This identity's "frostchain" part, with "address" (Qoin) and maybe "wownero", or null when it has none yet. */
@@ -483,7 +502,7 @@ final class FotrKeyFlow {
       boolean matches = java.security.MessageDigest.isEqual(pq,localPq);
       String savedName = data.optString("qoinAlias", "");
       if (matches && alias != null && alias.length > 0 && FotrAliasPolicy.validLabel(savedName)) alias[0] = savedName;
-      if (matches) rememberAddress(activity, sub, data);
+      if (matches) rememberAddress(activity, master, sub, data);
       return matches;
     } finally {
       for(byte[] part:new byte[][]{plain,saved,here,pq,localPq})

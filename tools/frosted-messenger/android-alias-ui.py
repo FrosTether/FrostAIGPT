@@ -97,8 +97,8 @@ click(save)
 end=time.monotonic()+70
 path=''
 while time.monotonic()<end:
-    paths=adb('shell','find /sdcard/Download /sdcard/Documents -name ci-alias.frost.opus 2>/dev/null || true').strip().splitlines()
-    path=next((x for x in paths if x.startswith('/sdcard/') and x.endswith('ci-alias.frost.opus')),'')
+    paths=adb('shell','find /sdcard/Download /sdcard/Documents -name ci-alias.wallet.opus 2>/dev/null || true').strip().splitlines()
+    path=next((x for x in paths if x.startswith('/sdcard/') and x.endswith('ci-alias.wallet.opus')),'')
     if path and adb('shell','stat','-c','%s',path).strip().isdigit() and int(adb('shell','stat','-c','%s',path).strip())>44:break
     time.sleep(1)
 if not path:raise RuntimeError('Expected named encrypted Opus file not created in local storage.')
@@ -112,7 +112,7 @@ subprocess.run(['ffmpeg','-v','error','-y','-i','/tmp/frosted-alias-ci.opus','-a
 subprocess.run(['node','tools/frosted-messenger/open-frost.mjs','/tmp/frosted-alias-ci.f32','fixturepassword2026','ci-alias'],check=True)
 # Open through app's real Android Documents UI. The most recently saved file should be visible.
 click(wait_for(is_text('Open private Opus file (device or Drive)'),'Unlock action missing'))
-click(wait_for(lambda n:text(n)=='ci-alias.frost.opus' and 'documentsui' in n.get('package',''),'Saved document not visible in picker',seconds=70))
+click(wait_for(lambda n:text(n)=='ci-alias.wallet.opus' and 'documentsui' in n.get('package',''),'Saved document not visible in picker',seconds=70))
 fs=fields()
 if len(fs)!=1:raise RuntimeError('Expected one password field')
 type_text(fs[0],'fixturepassword2026')

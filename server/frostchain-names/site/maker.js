@@ -1,7 +1,8 @@
 import { validName } from '../address.js';
 import { wavSamples } from '../../../assets/frosted/demodulate.js';
 import { toOpus } from '../../../assets/frosted/opus.js';
-import { longEnough, makePair, openFrost, openSpend, saveAgain, suggestPassword } from '../soundkey.js';
+import { longEnough, makePair, openFrost, openSpend, saveAgain, suggestPassword, withWallet } from '../soundkey.js';
+import { contactProblem, newWallet, startHeight, wowneroJson } from '../wallet.js';
 
 const $ = (id) => document.getElementById(id);
 let me = null, password = '', files = null, saved = new Set(), busy = false;
@@ -81,7 +82,47 @@ function showPerson(name) {
   $('address').textContent = me.address;
   $('fotr').textContent = me.fotrId;
   $('claim').disabled = !!files && saved.size < 2;
+  showWallet();
 }
+
+function showWallet() {
+  $('wallet').hidden = !me.wallet;
+  if (!me.wallet) return;
+  $('made').textContent = new Date(me.wallet.made).toLocaleDateString(undefined, { dateStyle: 'long' });
+  $('note').value = me.wallet.note;
+  $('contacts').replaceChildren(...me.wallet.contacts.map((contact) => {
+    const row = document.createElement('li'), text = document.createElement('span'), name = document.createElement('b'), remove = document.createElement('button');
+    name.textContent = contact.name;
+    text.append(name, ' ', contact.address);
+    Object.assign(remove, { type: 'button', className: 'quiet', textContent: 'Remove', ariaLabel: 'Remove ' + contact.name });
+    remove.onclick = () => change({ contacts: me.wallet.contacts.filter((c) => c !== contact) });
+    row.append(text, remove);
+    return row;
+  }));
+}
+/** Changes the open wallet on the page. The person still has to save the file. */
+const change = (part) => run('walletStatus', 'Changing…', async () => {
+  me = await withWallet(me, { note: $('note').value, ...part });
+  showWallet();
+  return 'Changed. Save the wallet file to keep it. The copy you had before still has the old version.';
+});
+$('addContact').onclick = async () => {
+  const name = $('contactName').value.trim(), address = $('contactAddress').value.trim();
+  const why = await contactProblem(name, address);
+  if (why) return say('walletStatus', why, true);
+  await change({ contacts: [...me.wallet.contacts, { name, address }] });
+  if (!$('walletStatus').classList.contains('bad')) $('contactName').value = $('contactAddress').value = '';
+};
+const saveWallet = (where) => run(where, 'Making the file…', async () => {
+  if (me.wallet && $('note').value !== me.wallet.note) me = await withWallet(me, { note: $('note').value });
+  save(await frostFile(await saveAgain(me, password), me.address), (me.name || files?.name || 'my') + '.wallet');
+  if (files) { saved.add('frost'); $('claim').disabled = saved.size < 2; }
+  return 'Saved. Keep this copy in place of the one you had.';
+});
+$('saveWallet').onclick = () => saveWallet('walletStatus');
+const saveSetup = (name, text) => download(text, name + '.json', 'application/json');
+$('watchOnly').onclick = () => saveSetup((me.name || 'my') + '-watch-only', wowneroJson(me.name, me));
+$('fullWallet').onclick = () => saveSetup((me.name || 'my') + '-full-wallet', wowneroJson(me.name, me, wallet.spend));
 
 // A real .opus where the browser can write one, but only after `check` has read the key back out of it.
 async function asOpus(wav, check) {
@@ -96,11 +137,9 @@ const frostFile = (wav, address) => asOpus(wav, async (samples) => (await openFr
 async function make(name, existing) {
   const spendPassword = $('spend').value;
   const pair = await makePair({ name, password, spendPassword, existing });
-  const frost = await frostFile(pair.frostWav, pair.person.address);
   const spend = await asOpus(pair.spendWav, async (samples) => (await openSpend(samples, spendPassword, pair.person)).belongs);
   me = pair.person; saved = new Set();
-  files = { frost, spend, name, frostWav: pair.frostWav };
-  $('saveWav').hidden = frost.ext === 'wav'; hideKeys();
+  files = { spend, name }; hideKeys();
   $('files').hidden = false; $('again').hidden = true; $('release').hidden = true;
   showPerson(name);
   return 'Both files are ready. Check that you have written down both passwords, save the files, then take the name.';
@@ -124,7 +163,7 @@ $('form').addEventListener('submit', (event) => {
     const owned = ok && fotrId === me.fotrId;
     if (me.name) $('name').value = me.name;
     showPerson(me.name);
-    $('again').hidden = false; $('release').hidden = !owned;
+    $('again').hidden = !!me.wallet; $('release').hidden = !owned;
     if (owned) finish(`${location.origin}/${me.name}`);
     return owned ? 'Opened. This name is already yours.' : 'Opened. Take the name when you’re ready.';
   });
@@ -144,10 +183,10 @@ async function freeName() {
 
 const keep = (which) => { saved.add(which); $('claim').disabled = saved.size < 2; };
 const save = (file, name) => download(file.bytes, `${name}.${file.ext}`, file.type);
-$('saveFrost').onclick = () => { save(files.frost, files.name + '.frost'); keep('frost'); };
-$('saveWav').onclick = () => download(files.frostWav, files.name + '.frost.wav', 'audio/wav');
+$('saveFrost').onclick = () => saveWallet('status');
+$('saveWav').onclick = () => run('status', 'Making the file…', async () => { download(await saveAgain(me, password), files.name + '.wallet.wav', 'audio/wav'); return 'Saved.'; });
 $('saveSpend').onclick = () => { save(files.spend, files.name + '.spend'); keep('spend'); };
-$('again').onclick = () => run('status', 'Making a clean copy…', async () => { save(await frostFile(await saveAgain(me, password), me.address), (me.name || 'my') + '.frost'); return 'Saved. This copy opens in the app.'; });
+$('again').onclick = () => saveWallet('status');
 
 function finish(url) {
   $('done').hidden = false; $('link').href = url; $('link').textContent = url.replace('https://', '');
@@ -176,20 +215,27 @@ $('share').onclick = async () => {
 };
 let wallet = null;
 function hideKeys() {
-  wallet = null; $('wallet').hidden = $('keys').hidden = true;
-  for (const id of ['walletAddress', 'walletSpend', 'walletView']) $(id).textContent = '';
+  wallet = null; $('spendKeys').hidden = $('keys').hidden = true;
+  for (const id of ['walletAddress', 'walletSpend', 'walletView', 'walletHeight']) $(id).textContent = '';
 }
 $('check').onclick = () => run('checked', 'Opening…', async () => {
   hideKeys();
-  if (!me?.address) throw new Error('Open your Frost file first.');
+  if (!me?.address) throw new Error('Open your wallet file first.');
   const { belongs, wownero, made } = await openSpend(await samplesOf($('spendfile').files[0]), $('spendpass').value, me);
   if (!belongs) throw new Error('This spend file is for different addresses.');
-  if (wownero) { wallet = { ...wownero, made }; $('wallet').hidden = false; }
+  if (wownero) {
+    wallet = { ...wownero, made }; $('spendKeys').hidden = false;
+    if (!me.wallet) { // a file from before the wallet part, which the spend file can complete
+      me = await withWallet(me, newWallet(wownero.view, made)); showWallet();
+      return 'They belong together. Your wallet file was missing its wallet part, so I added it. Save the wallet file again to keep it.';
+    }
+  }
   return 'They belong together. This file can spend what those addresses receive.';
 });
 $('reveal').onclick = () => {
   $('walletAddress').textContent = wallet.address; $('walletSpend').textContent = wallet.spend; $('walletView').textContent = wallet.view;
   $('walletDate').textContent = new Date(wallet.made - 86_400_000).toISOString().slice(0, 10); // a day early, for time zones
+  $('walletHeight').textContent = startHeight(wallet.made);
   $('keys').hidden = false;
 };
 

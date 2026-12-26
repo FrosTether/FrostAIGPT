@@ -117,7 +117,8 @@ export async function makeSoundKey({ jid, password, passphrase, existing }) {
     if (!validAlias(existing.qoinAlias)) throw new Error('Invalid Qoin.me alias in backup.');
     data.qoinAlias = existing.qoinAlias;
   }
-  if (existing?.frostchain) data.frostchain = existing.frostchain; // the public receive address
+  if (existing?.frostchain) data.frostchain = existing.frostchain; // the public receive addresses
+  if (existing?.wallet) data.wallet = existing.wallet; // carried, never read here
   const payload = new TextEncoder().encode(JSON.stringify(data));
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const nonce = crypto.getRandomValues(new Uint8Array(12));
@@ -177,7 +178,7 @@ async function readSealed(plain) {
   const sms = data.sms || (data.app === 'Frosted SMS' && data.identity ? { identity: data.identity } : null);
   if (data.qoinAlias != null && !validAlias(data.qoinAlias)) throw new Error('Invalid Qoin.me alias in backup.');
   return { jid: data.jid || '', password: data.password, id, fotr: data.fotr || null, sms, qoinAlias: data.qoinAlias || null,
-    frostchain: validReceive(data.frostchain) ? data.frostchain : null };
+    frostchain: validReceive(data.frostchain) ? data.frostchain : null, wallet: data.wallet || null };
 }
 
 export function wavToBase64(buf) {

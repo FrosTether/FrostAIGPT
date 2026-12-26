@@ -9,8 +9,9 @@ import test, { beforeEach } from 'node:test';
 import { decodeAddress, encodeAddress, fotrId, hex, unhex, validName } from './address.js';
 import { wavSamples } from '../../assets/frosted/demodulate.js';
 import { openSoundKey } from '../../assets/frosted/fotr.js';
-import { makePair, openFrost, openSpend, qoinLock, suggestPassword, wowneroKeys, person as personOf } from './soundkey.js';
+import { makePair, openFrost, openSpend, qoinLock, saveAgain, suggestPassword, withWallet, wowneroKeys, person as personOf } from './soundkey.js';
 import { site } from './worker.js';
+import { contactProblem, startHeight, wowneroJson } from './wallet.js';
 import { isWowneroAddress } from './wownero.js';
 
 const vectors = JSON.parse(readFileSync(new URL('./address-vectors.json', import.meta.url), 'utf8'));
@@ -64,7 +65,7 @@ test('the Frost file opens in the app’s own reader and holds no spend key', as
   const opened = await openSoundKey(alice.frostWav, password);
   assert.equal(opened.qoinAlias, 'alice');
   assert.equal(Buffer.from(opened.sms.identity, 'base64').length, 69);
-  assert.deepEqual(Object.keys(alice.person.data).sort(), ['app', 'frostchain', 'made', 'qoinAlias', 'sms', 'v']);
+  assert.deepEqual(Object.keys(alice.person.data).sort(), ['app', 'frostchain', 'made', 'qoinAlias', 'sms', 'v', 'wallet']);
   assert.deepEqual(alice.person.data.frostchain, { v: 1, address: alice.person.address, wownero: alice.person.wownero });
 });
 
@@ -88,9 +89,39 @@ test('Wownero keys and addresses match the shared vectors, and the spend file ho
   assert.ok(!JSON.stringify(alice.person.data).includes(wownero.spend));
 });
 
+test('the wallet part can watch but not spend, and keeps contacts through saving', async () => {
+  const { wownero } = await openSpend(wavSamples(alice.spendWav), spendPassword, alice.person);
+  assert.equal(alice.person.wallet.viewKey, wownero.view);
+  const changed = await withWallet(alice.person, { contacts: [{ name: 'Bob', address: bob.person.wownero }], note: 'rent' });
+  const back = await openFrost(wavSamples(await saveAgain(changed, password)), password);
+  assert.deepEqual([back.wallet.contacts[0].name, back.wallet.note, back.address], ['Bob', 'rent', alice.person.address]);
+  assert.ok(!JSON.stringify(back.data).includes(wownero.spend));
+  await assert.rejects(withWallet(alice.person, { note: 'x'.repeat(5000) }), /full/);
+  await assert.rejects(withWallet(alice.person, { viewKey: bob.person.wallet.viewKey }), /damaged/);
+
+  const watch = JSON.parse(wowneroJson('alice', alice.person)), full = JSON.parse(wowneroJson('alice', alice.person, wownero.spend));
+  assert.deepEqual([watch.address, watch.viewkey, 'spendkey' in watch], [wownero.address, wownero.view, false]);
+  assert.equal(full.spendkey, wownero.spend);
+
+  // New keys for the same person keep what they wrote down.
+  const again = await makePair({ name: 'alice', password, spendPassword, existing: changed });
+  assert.equal(again.person.wallet.note, 'rent');
+  assert.notEqual(again.person.wallet.viewKey, alice.person.wallet.viewKey);
+});
+
+test('contacts take real addresses only, and the start height is early', async () => {
+  for (const good of [bob.person.wownero, bob.person.address, 'bob.frostchain']) assert.equal(await contactProblem('Bob', good), '', good);
+  for (const bad of ['', 'bob', bob.person.wownero.slice(0, -1), 'B.frostchain']) assert.notEqual(await contactProblem('Bob', bad), '', bad);
+  assert.notEqual(await contactProblem('', bob.person.address), '');
+  // Even if every block had come on time since 2018, or 5% late, the scan starts before the wallet existed.
+  const now = Date.UTC(2026, 11, 26);
+  assert.ok(startHeight(now) < 514_000 + (now - Date.UTC(2023, 3, 1)) / 300_000 * 0.95);
+  assert.ok(startHeight(now) > 800_000);
+});
+
 test('a file with only a Qoin address still claims, and signing covers the Wownero address', async () => {
   const { wownero, ...frostchain } = alice.person.data.frostchain;
-  const older = await personOf({ ...alice.person.data, frostchain });
+  const older = await personOf({ ...alice.person.data, frostchain, wallet: undefined });
   const claim = older.request('claim', 'alice');
   assert.equal('wownero' in claim, false);
   assert.equal((await post({ ...claim, wownero }))[1].error, 'bad_signature');

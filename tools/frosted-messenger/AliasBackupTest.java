@@ -12,7 +12,7 @@ public class AliasBackupTest {
     if(FotrAliasPolicy.newPassphrase("12345678901234".toCharArray())) throw new AssertionError("14-character password");
     if(!FotrAliasPolicy.newPassphrase("123456789012345".toCharArray())) throw new AssertionError("15-character password");
     if(FotrAliasPolicy.newPassphrase("😀😀😀😀😀😀😀😀😀😀😀😀😀😀".toCharArray())) throw new AssertionError("Count code points");
-    byte[] payload="{\"v\":2,\"app\":\"Frosted\",\"sms\":{\"identity\":\"fixture-only\",\"mldsa87\":\"fixture-only\"},\"qoinAlias\":\"frost-core\",\"frostchain\":{\"v\":1,\"address\":\"frEE3uCKGU9iAphphAxem3Vu3RnZD2MqZLSvw6HBtExuR1mc3Z4Fw5GAGmnXDF5yY8EfcNhxnh1EB9UvsjzZ8xWj1jmqCHX6p\",\"wownero\":\"Wo4nvcpZRp7Nj1EvgZDFATecSbcHLgsPeBAuj1akshDQXSwc3JZdeNUipP3vWR7gPXWLnBcf2XM1gfw5WHS8eCeD36KSirfcr\"}}".getBytes(StandardCharsets.UTF_8);
+    byte[] payload="{\"v\":2,\"app\":\"Frosted\",\"sms\":{\"identity\":\"fixture-only\",\"mldsa87\":\"fixture-only\"},\"qoinAlias\":\"frost-core\",\"frostchain\":{\"v\":1,\"address\":\"frEE3uCKGU9iAphphAxem3Vu3RnZD2MqZLSvw6HBtExuR1mc3Z4Fw5GAGmnXDF5yY8EfcNhxnh1EB9UvsjzZ8xWj1jmqCHX6p\",\"wownero\":\"Wo4nvcpZRp7Nj1EvgZDFATecSbcHLgsPeBAuj1akshDQXSwc3JZdeNUipP3vWR7gPXWLnBcf2XM1gfw5WHS8eCeD36KSirfcr\"},\"wallet\":{\"v\":1,\"viewKey\":\"39bf85c2017bdfe62aef5f97831a7d4e47f102ebc87a8ca16dd4b4c5fc6c4d08\",\"made\":1798257600000,\"contacts\":[],\"note\":\"fixture\"}}".getBytes(StandardCharsets.UTF_8);
     char[] pass="disposable-fixture-password".toCharArray();
     byte[] wav=FotrSoundKey.seal(payload,pass);
     if(!Arrays.equals(payload,FotrSoundKey.open(wav,pass))) throw new AssertionError("Native restore");

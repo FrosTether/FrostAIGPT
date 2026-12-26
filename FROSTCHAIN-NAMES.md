@@ -6,20 +6,34 @@ One name, `name.frostchain`, that leads to a person's Wownero address, Qoin addr
 
 | File | Holds | Where it may go |
 | --- | --- | --- |
-| `name.frost.opus`, the main file | Messaging identity, name, both public receive addresses | Anywhere private. It can be recovered from a re-encoded copy. |
+| `name.wallet.opus`, the main file | Messaging identity, name, both public receive addresses, and the wallet part below | Anywhere private. It can be recovered from a re-encoded copy. |
 | `name.spend.opus` | The Wownero spend key, the Qoin spend key, and the addresses they belong to | Offline only |
 
 Both are real Opus files. Whatever makes one (this page, or the app on Android 10 and later) reads the key back out of it before offering it, and gives a WAV holding the same key if that fails. Every reader takes both.
 
-Each has its own password of 15 characters or more. There are no recovery words. The main file is an ordinary fOTR sound key with one more field, `frostchain: { v: 1, address, wownero }`, so the app restores it as before. The spend keys are fresh randomness, never worked out from the identity, so losing the main file to someone does not lose the money.
+Each has its own password of 15 characters or more. There are no recovery words. The main file is an ordinary fOTR sound key with one more field, `frostchain: { v: 1, address, wownero }`, so the app restores it as before. The spend keys are fresh randomness, never worked out from the identity, so losing the main file to someone does not lose the money. They are also separate from the messaging keys, and the app never holds them.
 
 The files are linked by the Qoin address. Its first half is the lock of the spend key and its second half is the hash of the messaging identity, so opening both shows whether they belong together, and the main file gives away nothing about the spend key.
+
+## Wallet part
+
+`wallet: { v: 1, viewKey, made, contacts, note }` is what turns the main file into a wallet, the way `wallet.dat` is for other coins, except that the spend key stays in the spend file:
+
+- `viewKey` lets a Wownero wallet watch the address. It is checked against the address each time a file is opened. Whoever opens the main file can therefore see what Wownero arrives.
+- `made` tells a wallet how far back to look. The page turns it into a block height that is some months early on purpose, since starting late would hide money.
+- `contacts` and `note` are the things no wallet can work out again from keys. The whole file is capped at 4,500 bytes of JSON, about 40 seconds of sound.
+
+The page writes setup files for `wownero-wallet-cli --generate-from-json`: watch-only from the main file alone, and one that can spend once the spend file is open as well. `.github/workflows/frostchain-wallet-check.yml` loads both kinds in Wownero's own v0.11.3.0 wallet, offline, with throwaway keys, and compares the address. The page itself has no connection to the Wownero network, so it shows no balance and sends nothing. Payment proofs, subaddresses and transaction notes made in a Wownero wallet stay in that wallet's own files.
+
+The app shows the addresses and carries the wallet part along, encrypted, so saving the file again does not lose it. `name.frost.opus` files from before the wallet part still open, and the spend file adds what is missing.
+
+Until Frostchain nodes run, `name.frostchain` is looked up at `me.finux.tech/name`, which returns the addresses with the owner's signature.
 
 ## Wownero address
 
 A standard main network address that starts with `Wo` (prefix 4146), so any Wownero wallet can pay it. The spend key is 64 random bytes reduced to a scalar, and the view key is Keccak-256 of the spend key, reduced, which is how Wownero's own wallet does it. So the spend key alone restores the wallet: **Open a spend file** on the page shows it, for `--generate-from-spend-key` or a "restore from keys" screen.
 
-`address-vectors.json` holds three keys whose view keys and addresses were worked out by the separate Rust `wownero` library (0.1.2). Nobody has yet restored one in a real Wownero wallet or sent a payment.
+`address-vectors.json` holds three keys whose view keys and addresses were worked out by the separate Rust `wownero` library (0.1.2). No payment has been sent to one of these addresses or spent from it yet.
 
 ## Qoin address
 

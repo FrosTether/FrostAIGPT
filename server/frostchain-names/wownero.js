@@ -20,8 +20,12 @@ export function wowneroAddress(publicSpend, publicView) {
 }
 
 /** True for a standard Wownero main network address with a good checksum. */
-export function isWowneroAddress(text) {
+export const isWowneroAddress = (text) => checked(text, PREFIX);
+/** The same for a subaddress (prefix 12208, "WW"), which wallets give out for extra privacy. */
+export const isWowneroSubaddress = (text) => checked(text, [0xb0, 0x5f]);
+
+function checked(text, prefix) {
   const bytes = fromBase58(text);
-  if (!bytes || bytes[0] !== PREFIX[0] || bytes[1] !== PREFIX[1]) return false;
+  if (!bytes || bytes[0] !== prefix[0] || bytes[1] !== prefix[1]) return false;
   return keccak_256(bytes.slice(0, 66)).slice(0, 4).every((b, i) => b === bytes[66 + i]);
 }
