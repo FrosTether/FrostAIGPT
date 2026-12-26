@@ -651,7 +651,7 @@ public class ConversationActivity extends PassphraseRequiredActionBarActivity
     AlertDialog.Builder builder = new AlertDialog.Builder(this);
     if (!isMmsEnabled) { handleManualMmsRequired(); return; }
     builder.setTitle("Start private conversation?");
-    builder.setMessage("Send a four-second FrostOpus attachment to "+recipientName+" by MMS? Both phones need compatible Frosted builds. Carrier charges may apply. Wait for the verified reply before messaging.");
+    builder.setMessage("Send a four-second FrostOpus attachment to "+recipientName+" by MMS? Both phones need Frozen Messenger. Carrier charges may apply. Wait for the verified reply before messaging.");
     builder.setPositiveButton(R.string.yes, new DialogInterface.OnClickListener() {
       @Override
       public void onClick(DialogInterface dialog, int which) {

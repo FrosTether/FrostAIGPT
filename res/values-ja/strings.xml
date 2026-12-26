@@ -24,7 +24,7 @@
     <string name="ApplicationPreferencesActivity_sms_enabled">SMSの受信が有効</string>
     <string name="ApplicationPreferencesActivity_tap_to_change_your_default_sms_app">タップしてデフォルトSMSアプリを変更</string>
     <string name="ApplicationPreferencesActivity_sms_disabled">SMS受信が無効です</string>
-    <string name="ApplicationPreferencesActivity_tap_to_make_silence_your_default_sms_app">タップしてSilenceをデフォルトのSMSアプリにします</string>
+    <string name="ApplicationPreferencesActivity_tap_to_make_silence_your_default_sms_app">タップしてFrozen MessengerをデフォルトのSMSアプリにします</string>
     <string name="ApplicationPreferencesActivity_on">オン</string>
     <string name="ApplicationPreferencesActivity_On">オン</string>
     <string name="ApplicationPreferencesActivity_off">オフ</string>
@@ -65,11 +65,11 @@
     <string name="ConversationItem_group_action_left">%1$sがグループを抜けました。</string>
     <string name="ConversationItem_click_for_details">タップして詳細</string>
     <string name="ConversationItem_unable_to_open_media">このメディアを開くことができるアプリが見つかりません。</string>
-    <string name="ConversationItem_xmpp_address_update_silence">XMPP アドレス。Silence を更新して、この機能を有効にします。</string>
+    <string name="ConversationItem_xmpp_address_update_silence">XMPP アドレス。Frozen Messenger を更新して、この機能を有効にします。</string>
     <!--ConversationActivity-->
     <string name="ConversationActivity_initiate_secure_session_question">セキュア・セッションを開始しますか？</string>
     <string name="ConversationActivity_initiate_secure_session_with_s_question">%sさんとセキュア・セッションを開始しますか？</string>
-    <string name="ConversationActivity_detected_silence_initiate_session_question">Silenceを使っている人からメッセージを受信しました。安全な暗号化されたセッションを開始しますか？</string>
+    <string name="ConversationActivity_detected_silence_initiate_session_question">Frozen Messengerを使っている人からメッセージを受信しました。安全な暗号化されたセッションを開始しますか？</string>
     <string name="ConversationActivity_abort_secure_session_confirmation">セキュア・セッション終了の確認</string>
     <string name="ConversationActivity_are_you_sure_that_you_want_to_abort_this_secure_session_question">このセキュア・セッションを本当に終了しますか？</string>
     <string name="ConversationActivity_delete_thread_question">会話を削除しますか?</string>
@@ -183,7 +183,7 @@
     <!--ExportFragment-->
     <string name="ExportFragment_export">エクスポート</string>
     <string name="ExportFragment_export_plaintext_to_storage">暗号化されていないテキストをストレージにエクスポートしますか?</string>
-    <string name="ExportFragment_warning_this_will_export_the_contents_of_your_messages_to_storage_in_plaintext">警告。これは暗号化されていないテキストで、ストレージにSilenceのメッセージ内容をエクスポートします。</string>
+    <string name="ExportFragment_warning_this_will_export_the_contents_of_your_messages_to_storage_in_plaintext">警告。これは暗号化されていないテキストで、ストレージにFrozen Messengerのメッセージ内容をエクスポートします。</string>
     <string name="ExportFragment_cancel">中止</string>
     <string name="ExportFragment_exporting">エクスポート中…</string>
     <string name="ExportFragment_exporting_plaintext_to_storage">暗号化されていないテキストをストレージにエクスポート中…</string>
@@ -207,13 +207,13 @@
     <string name="ImportExportActivity_export">エクスポート</string>
     <!--ImportFragment-->
     <string name="ImportFragment_import_system_sms_database">システムのSMSデータベースをインポートしますか？</string>
-    <string name="ImportFragment_this_will_import_messages_from_the_system">これは、システムのデフォルトSMSデータベースからSilenceにメッセージをインポートします。
+    <string name="ImportFragment_this_will_import_messages_from_the_system">これは、システムのデフォルトSMSデータベースからFrozen Messengerにメッセージをインポートします。
 以前にシステムのSMSデータベースをインポートした場合、再度インポートすると、メッセージが重複することになります。
    </string>
     <string name="ImportFragment_import">インポート</string>
     <string name="ImportFragment_cancel">中止</string>
     <string name="ImportFragment_restore_encrypted_backup">暗号化されたバックアップを復元しますか？</string>
-    <string name="ImportFragment_restoring_an_encrypted_backup_will_completely_replace_your_existing_keys">暗号化されたバックアップ・ファイルを復元すると、現在の鍵、設定、及びメッセージは完全に上書きされます。現在のSilenceインストール環境は上書きされますが、バックアップ・ファイルは残ります。Silenceはインポートの後停止します。</string>
+    <string name="ImportFragment_restoring_an_encrypted_backup_will_completely_replace_your_existing_keys">暗号化されたバックアップ・ファイルを復元すると、現在の鍵、設定、及びメッセージは完全に上書きされます。現在のFrozen Messengerインストール環境は上書きされますが、バックアップ・ファイルは残ります。Frozen Messengerはインポートの後停止します。</string>
     <string name="ImportFragment_import_plaintext_backup">暗号化されていないテキストのバックアップをインポートしますか？</string>
     <string name="ImportFragment_this_will_import_messages_from_a_plaintext_backup">暗号化されていないテキストのバックアップ・ファイルからメッセージをインポートします。以前に同じバックアップ・ファイルをインポートしたことがある場合、メッセージが重複することになります。</string>
     <string name="ImportFragment_importing">インポート中…</string>
@@ -226,7 +226,7 @@
     <!--KeyScanningActivity-->
     <string name="KeyScanningActivity_no_scanned_key_found_exclamation">スキャンした鍵はありません。</string>
     <string name="KeyScanningActivity_install_barcode_Scanner">バーコードスキャナをインストールする?</string>
-    <string name="KeyScanningActivity_this_application_requires_barcode_scanner_would_you_like_to_install_it">SilenceではQRコードはバーコードスキャナが必要です。</string>
+    <string name="KeyScanningActivity_this_application_requires_barcode_scanner_would_you_like_to_install_it">Frozen MessengerではQRコードはバーコードスキャナが必要です。</string>
     <!--MessageDetailsRecipient-->
     <string name="MessageDetailsRecipient_failed_to_send">送信に失敗</string>
     <string name="MessageDetailsRecipient_new_identity">新規の認証キー</string>
@@ -237,8 +237,8 @@
     <!--NotificationMmsMessageRecord-->
     <string name="NotificationMmsMessageRecord_multimedia_message">マルチメディアメッセージ</string>
     <!--MessageRecord-->
-    <string name="MessageRecord_message_encrypted_with_a_legacy_protocol_version_that_is_no_longer_supported">もうサポートされていない古いバージョンのSilenceから暗号化されたメッセージを受信しました。最新バージョンに更新して、再び送信するよう伝えてください</string>
-    <string name="MessageRecord_the_exchange_message_you_got_came_from_a_version_of_silence_that_is_too_outdated">Silenceのバージョンから届いた交換メッセージは、お使いのバージョンと通信するには古すぎます。 安全なセッションを開始するには、手動で送信する必要があります。 タップすると鍵交換メッセージを送信します。</string>
+    <string name="MessageRecord_message_encrypted_with_a_legacy_protocol_version_that_is_no_longer_supported">もうサポートされていない古いバージョンのFrozen Messengerから暗号化されたメッセージを受信しました。最新バージョンに更新して、再び送信するよう伝えてください</string>
+    <string name="MessageRecord_the_exchange_message_you_got_came_from_a_version_of_silence_that_is_too_outdated">Frozen Messengerのバージョンから届いた交換メッセージは、お使いのバージョンと通信するには古すぎます。 安全なセッションを開始するには、手動で送信する必要があります。 タップすると鍵交換メッセージを送信します。</string>
     <string name="MessageRecord_left_group">グループを出ました。</string>
     <string name="MessageRecord_updated_group">グループを更新しました。</string>
     <string name="MessageRecord_key_exchange_message">鍵交換メッセージ</string>
@@ -248,11 +248,11 @@
     <string name="PassphraseChangeActivity_enter_new_passphrase_exclamation">パスワードが入力されていません！</string>
     <!--PassphrasePromptActivity-->
     <string name="PassphrasePromptActivity_enter_passphrase">パスワード入力</string>
-    <string name="PassphrasePromptActivity_watermark_content_description">Silenceアイコン</string>
+    <string name="PassphrasePromptActivity_watermark_content_description">Frozen Messengerアイコン</string>
     <string name="PassphrasePromptActivity_invalid_passphrase_exclamation">無効なパスワード</string>
     <!--ReceiveKeyActivity-->
     <string name="ReceiveKeyActivity_the_signature_on_this_key_exchange_is_different">この鍵交換の電子署名は、以前この連絡先から受信したものと違っています。
-誰かがあなたの通信を傍受しようとしているか、この連絡先がSilenceを再インストールしたため、認証鍵が新しくなった可能性があります。</string>
+誰かがあなたの通信を傍受しようとしているか、この連絡先がFrozen Messengerを再インストールしたため、認証鍵が新しくなった可能性があります。</string>
     <string name="ReceiveKeyActivity_the_signature_on_this_key_exchange_is_trusted_but">この
 鍵交換の電子署名は信用されていますが、「自動で鍵交換を完了する」設定は
 無効になっています。</string>
@@ -335,7 +335,7 @@
     <!--KeyCachingService-->
     <string name="KeyCachingService_silence_passphrase_cached">タップして開く</string>
     <string name="KeyCachingService_silence_passphrase_cached_with_lock">タップして開く、またはロックをタップして閉じる</string>
-    <string name="KeyCachingService_passphrase_cached">Silenceはロック解除されています</string>
+    <string name="KeyCachingService_passphrase_cached">Frozen Messengerはロック解除されています</string>
     <string name="KeyCachingService_lock">パスワードでロックする</string>
     <!--MessageNotifier-->
     <string name="MessageNotifier_d_new_messages_in_d_conversations">%2$d 会話中 %1$d の新しいメッセージ</string>
@@ -352,10 +352,10 @@
     <string name="MessageNotifier_message_received">%s がメッセージを受信しました。</string>
     <string name="MessageNotifier_reply">返信</string>
     <!--QuickResponseService-->
-    <string name="QuickResponseService_quick_response_unavailable_when_Silence_is_locked">Silenceがロックされている時はクイック応答は利用できません!</string>
+    <string name="QuickResponseService_quick_response_unavailable_when_Silence_is_locked">Frozen Messengerがロックされている時はクイック応答は利用できません!</string>
     <string name="QuickResponseService_problem_sending_message">メッセージの送信中にエラー!</string>
     <!--SingleRecipientNotificationBuilder-->
-    <string name="SingleRecipientNotificationBuilder_silence">Silence</string>
+    <string name="SingleRecipientNotificationBuilder_silence">Frozen Messenger</string>
     <string name="SingleRecipientNotificationBuilder_new_message">新規メッセージ</string>
     <!--SubscriptionInfoCompat-->
     <string name="SubscriptionInfoCompat_slot">スロット %1$s</string>
@@ -424,7 +424,7 @@
     <string name="log_submit_activity__submitting">提出中</string>
     <string name="log_submit_activity__posting_logs">ログをgistに投稿中…</string>
     <!--database_migration_activity-->
-    <string name="database_migration_activity__would_you_like_to_import_your_existing_text_messages">Silenceの暗号化されたデータベースに、今あるテキストメッセージをインポートしてもよろしいですか？</string>
+    <string name="database_migration_activity__would_you_like_to_import_your_existing_text_messages">Frozen Messengerの暗号化されたデータベースに、今あるテキストメッセージをインポートしてもよろしいですか？</string>
     <string name="database_migration_activity__the_default_system_database_will_not_be_modified">携帯端末にある既定データベースは変更されません。</string>
     <string name="database_migration_activity__skip">スキップする</string>
     <string name="database_migration_activity__import">インポート</string>
@@ -452,7 +452,7 @@
     <!--prompt_passphrase_activity-->
     <string name="prompt_passphrase_activity__unlock">ロック解除</string>
     <!--prompt_mms_activity-->
-    <string name="prompt_mms_activity__silence_requires_mms_settings_to_deliver_media_and_group_messages">Silenceは、通信事業者からファイルやグループメッセージを配信するのに、MMS設定が必要です。お使いの携帯端末では、この情報が利用できません。ロックされた端末であるか、その他の制限設定があるとこのような状況が生じます。</string>
+    <string name="prompt_mms_activity__silence_requires_mms_settings_to_deliver_media_and_group_messages">Frozen Messengerは、通信事業者からファイルやグループメッセージを配信するのに、MMS設定が必要です。お使いの携帯端末では、この情報が利用できません。ロックされた端末であるか、その他の制限設定があるとこのような状況が生じます。</string>
     <string name="prompt_mms_activity__to_send_media_and_group_messages_tap_ok">ファイル付き及びグループ・メッセージを配信するため、OKをタップして設定を完了してください。お使いの通信事業者への設定値は通常、\"通信事業者APN”で検索すると設定できます。この作業を一度だけ実行する必要があります。</string>
     <!--recipient_preferences_activity-->
     <string name="recipient_preference_activity__blocked">ブロック</string>
@@ -521,8 +521,8 @@
     <string name="preferences__sms_mms">SMSとMMS</string>
     <string name="preferences__pref_all_sms_title">全てのSMSを受信</string>
     <string name="preferences__pref_all_mms_title">全てのMMSを受信</string>
-    <string name="preferences__use_silence_for_viewing_and_storing_all_incoming_text_messages">受信する全てのテキストメッセージの表示、及び保存にSilenceを使用します</string>
-    <string name="preferences__use_silence_for_viewing_and_storing_all_incoming_multimedia_messages">受信する全てのマルチメディアメッセージの表示、及び保存にSilenceを使用します</string>
+    <string name="preferences__use_silence_for_viewing_and_storing_all_incoming_text_messages">受信する全てのテキストメッセージの表示、及び保存にFrozen Messengerを使用します</string>
+    <string name="preferences__use_silence_for_viewing_and_storing_all_incoming_multimedia_messages">受信する全てのマルチメディアメッセージの表示、及び保存にFrozen Messengerを使用します</string>
     <string name="preferences__keyboard_settings">キーボードオプション</string>
     <string name="preferences__disable_emoji_drawer">絵文字ドロワーを無効にする</string>
     <string name="preferences__enable_this_option_if_your_keyboard_supports_emojis">キーボードが絵文字をサポートしている場合、このオプションを有効にしてください。</string>
@@ -607,11 +607,11 @@
     <string name="preferences__default">初期設定の言語</string>
     <string name="preferences__language">言語</string>
     <string name="preferences__make_default_sms_app">標準のSMSアプリに設定する</string>
-    <string name="preferences__make_silence_the_default_sms_mms_app">お使いの端末で、SilenceをSMS／MMSの標準アプリにします。</string>
+    <string name="preferences__make_silence_the_default_sms_mms_app">お使いの端末で、Frozen MessengerをSMS／MMSの標準アプリにします。</string>
     <string name="preferences__submit_debug_log">デバッグログを提出</string>
     <string name="preferences__support_wifi_calling">\'Wi-Fi Calling\' 互換モード</string>
     <string name="preferences__enable_if_your_device_supports_sms_mms_delivery_over_wifi">お使いの端末で Wi-Fi での SMS/MMS 配信を使用する場合、有効にしてください (お使いの端末で \'Wi-Fi Calling\' が有効になっている場合のみ)。</string>
-    <string name="preferences__about">Silenceについて</string>
+    <string name="preferences__about">Frozen Messengerについて</string>
     <string name="preferences__about_version">バージョン %s</string>
     <string name="preferences__privacy_policy">プライバシーポリシー</string>
     <string name="preferences__incognito_keyboard">シークレットキーボード</string>
@@ -628,7 +628,7 @@
     <string name="preferences__automatically_retrieve_mms_when_roaming">ローミング時に MMS を自動的に取得します</string>
     <string name="preferences_chats__message_trimming">メッセージのトリミング</string>
     <string name="preferences_advanced__use_system_emoji">システムの絵文字を使用する</string>
-    <string name="preferences_advanced__disable_silences_built_in_emoji_support">Silence のビルトイン絵文字サポートを無効にする</string>
+    <string name="preferences_advanced__disable_silences_built_in_emoji_support">Frozen Messenger のビルトイン絵文字サポートを無効にする</string>
     <!--****************************************-->
     <!--menus-->
     <!--****************************************-->
@@ -712,10 +712,10 @@
     <string name="text_secure_normal__menu_archived_conversations">アーカイブした会話</string>
     <!--reminder_header-->
     <string name="reminder_header_sms_default_title">標準のSMSアプリに設定しますか？</string>
-    <string name="reminder_header_sms_default_text_mandatory">メッセージを受信するには、Silence をデフォルトの SMS/MMS アプリにする必要があります。</string>
+    <string name="reminder_header_sms_default_text_mandatory">メッセージを受信するには、Frozen Messenger をデフォルトの SMS/MMS アプリにする必要があります。</string>
     <string name="reminder_header_sms_default_button">設定</string>
     <string name="reminder_header_sms_import_title">システムのSMSをインポートしますか？</string>
-    <string name="reminder_header_sms_import_text">タップして携帯のSMSメッセージをSilenceの暗号化されたデータベースにコピーします。</string>
+    <string name="reminder_header_sms_import_text">タップして携帯のSMSメッセージをFrozen Messengerの暗号化されたデータベースにコピーします。</string>
     <string name="reminder_header_sms_import_button">インポート</string>
     <string name="reminder_header_rate_title">このアプリを評価する</string>
     <string name="reminder_header_rate_text">このアプリを楽しんでいただけたら、お手数ですがアプリを評価してください。</string>
@@ -755,7 +755,7 @@
     <string name="RingtonePreference_ringtone_silent">なし</string>
     <string name="RingtonePreference_ringtone_default">デフォルトの着信音</string>
     <string name="MediaPreviewActivity_unable_to_write_to_external_storage_without_permission">アクセス許可がないと外部ストレージに保存できません</string>
-    <string name="MediaPreviewActivity_silence_needs_the_storage_permission_in_order_to_write_to_external_storage_but_it_has_been_permanently_denied">Silenceは、外部ストレージに保存するためにストレージのアクセス許可が必要ですが、完全に拒否されています。 アプリの設定に進んで「アクセス許可」を選択して、「ストレージ」を有効にしてください。</string>
+    <string name="MediaPreviewActivity_silence_needs_the_storage_permission_in_order_to_write_to_external_storage_but_it_has_been_permanently_denied">Frozen Messengerは、外部ストレージに保存するためにストレージのアクセス許可が必要ですが、完全に拒否されています。 アプリの設定に進んで「アクセス許可」を選択して、「ストレージ」を有効にしてください。</string>
     <string name="share_identity_fingerprint">IDフィンガープリントを共有する</string>
     <string name="preferences_advanced__always_ask_for_the_sim_card_to_use_when_sending_messages">メッセージを送信するとき、使用するSIMカードを常に確認します</string>
     <string name="preferences_advanced__always_ask_for_sim_card">常にSIMカードを確認する</string>
@@ -764,29 +764,29 @@
     <string name="message_details_header__to">宛先</string>
     <string name="message_details_header__type">種類</string>
     <string name="conversation_activity__via_sim_name">%1$s で</string>
-    <string name="contact_selection_list_fragment__silence_needs_access_to_your_contacts_in_order_to_display_them">Silenceは、連絡先を表示するために連絡先にアクセスする必要があります。</string>
-    <string name="ContactSelectionListFragment_silence_requires_the_contacts_permission_in_order_to_display_your_contacts">Silenceは、連絡先を表示するために連絡先のアクセス許可が必要ですが、完全に拒否されています。 アプリの設定メニューに進んで「アクセス許可」を選択して、「連絡先」を有効にしてください。</string>
+    <string name="contact_selection_list_fragment__silence_needs_access_to_your_contacts_in_order_to_display_them">Frozen Messengerは、連絡先を表示するために連絡先にアクセスする必要があります。</string>
+    <string name="ContactSelectionListFragment_silence_requires_the_contacts_permission_in_order_to_display_your_contacts">Frozen Messengerは、連絡先を表示するために連絡先のアクセス許可が必要ですが、完全に拒否されています。 アプリの設定メニューに進んで「アクセス許可」を選択して、「連絡先」を有効にしてください。</string>
     <string name="NotificationChannel_other">その他</string>
     <string name="NotificationChannel_locked_status">ロックステータス</string>
     <string name="NotificationChannel_failures">失敗</string>
     <string name="NotificationChannel_messages">メッセージ</string>
-    <string name="ImportExportFragment_silence_needs_the_storage_permission_in_order_to_write_to_external_storage">Silenceは、外部ストレージに書き込むためにストレージのアクセス許可が必要です。</string>
-    <string name="ImportExportFragment_silence_needs_the_storage_permission_in_order_to_write_to_external_storage_but_it_has_been_permanently_denied">Silenceは、外部ストレージに書き込むためにストレージのアクセス許可が必要ですが、完全に拒否されています。 アプリの設定に進んで「アクセス許可」を選択してから、「ストレージ」を有効にしてください。</string>
-    <string name="ImportExportFragment_silence_needs_the_storage_permission_in_order_to_read_from_external_storage">Silenceは、外部ストレージから読み込むためにストレージのアクセス許可が必要です。</string>
-    <string name="ImportExportFragment_silence_needs_the_storage_permission_in_order_to_read_from_external_storage_but_it_has_been_permanently_denied">Silenceは、外部ストレージから読み込むためにストレージのアクセス許可が必要ですが、完全に拒否されています。 アプリの設定に進んで「アクセス許可」を選択してから、「ストレージ」を有効にしてください。</string>
-    <string name="ImportExportFragment_silence_needs_the_sms_permission_in_order_to_import_sms_messages_toast">SilenceはSMSメッセージをインポートするためにSMSのアクセス許可が必要です</string>
-    <string name="ImportExportFragment_silence_needs_the_sms_permission_in_order_to_import_sms_messages">Silenceは、SMSメッセージをインポートするためにSMSのアクセス許可が必要ですが、完全に拒否されています。 アプリの設定に進んで「アクセス許可」を選択して、「SMS」を有効にしてください。</string>
-    <string name="WelcomeActivity_silence_requires_the_phone_and_sms_permissions_in_order_to_work_but_it_has_been_permanently_denied">Silenceを機能させるには電話とSMSのアクセス許可が必要ですが、それらは完全に拒否されています。 アプリの設定に進んで「アクセス許可」を選択してから、「電話」と「SMS」を有効にしてください。</string>
-    <string name="WelcomeActivity_silence_needs_the_phone_permission_in_order_to_manage_encryption_keys_and_bind_them_to_your_sim_cards_and_sms_permission_in_order_to_receive_sms_messages">Silenceは、暗号化キーを管理してSIMカードにバインドするための電話のアクセス許可と、SMSメッセージを受信するためのSMSのアクセス許可が必要です。</string>
-    <string name="WelcomeActivity_you_need_to_grant_some_permissions_to_silence_in_order_to_continue_to_use_it">Silenceを引き続き使用するには、Silenceにいくつかのアクセス許可を付与する必要があります。 タップして続行します。</string>
-    <string name="WelcomeActivity_you_need_to_grant_some_permissions_to_silence">Silenceにいくつかのアクセス許可を与える必要があります。</string>
+    <string name="ImportExportFragment_silence_needs_the_storage_permission_in_order_to_write_to_external_storage">Frozen Messengerは、外部ストレージに書き込むためにストレージのアクセス許可が必要です。</string>
+    <string name="ImportExportFragment_silence_needs_the_storage_permission_in_order_to_write_to_external_storage_but_it_has_been_permanently_denied">Frozen Messengerは、外部ストレージに書き込むためにストレージのアクセス許可が必要ですが、完全に拒否されています。 アプリの設定に進んで「アクセス許可」を選択してから、「ストレージ」を有効にしてください。</string>
+    <string name="ImportExportFragment_silence_needs_the_storage_permission_in_order_to_read_from_external_storage">Frozen Messengerは、外部ストレージから読み込むためにストレージのアクセス許可が必要です。</string>
+    <string name="ImportExportFragment_silence_needs_the_storage_permission_in_order_to_read_from_external_storage_but_it_has_been_permanently_denied">Frozen Messengerは、外部ストレージから読み込むためにストレージのアクセス許可が必要ですが、完全に拒否されています。 アプリの設定に進んで「アクセス許可」を選択してから、「ストレージ」を有効にしてください。</string>
+    <string name="ImportExportFragment_silence_needs_the_sms_permission_in_order_to_import_sms_messages_toast">Frozen MessengerはSMSメッセージをインポートするためにSMSのアクセス許可が必要です</string>
+    <string name="ImportExportFragment_silence_needs_the_sms_permission_in_order_to_import_sms_messages">Frozen Messengerは、SMSメッセージをインポートするためにSMSのアクセス許可が必要ですが、完全に拒否されています。 アプリの設定に進んで「アクセス許可」を選択して、「SMS」を有効にしてください。</string>
+    <string name="WelcomeActivity_silence_requires_the_phone_and_sms_permissions_in_order_to_work_but_it_has_been_permanently_denied">Frozen Messengerを機能させるには電話とSMSのアクセス許可が必要ですが、それらは完全に拒否されています。 アプリの設定に進んで「アクセス許可」を選択してから、「電話」と「SMS」を有効にしてください。</string>
+    <string name="WelcomeActivity_silence_needs_the_phone_permission_in_order_to_manage_encryption_keys_and_bind_them_to_your_sim_cards_and_sms_permission_in_order_to_receive_sms_messages">Frozen Messengerは、暗号化キーを管理してSIMカードにバインドするための電話のアクセス許可と、SMSメッセージを受信するためのSMSのアクセス許可が必要です。</string>
+    <string name="WelcomeActivity_you_need_to_grant_some_permissions_to_silence_in_order_to_continue_to_use_it">Frozen Messengerを引き続き使用するには、Frozen Messengerにいくつかのアクセス許可を付与する必要があります。 タップして続行します。</string>
+    <string name="WelcomeActivity_you_need_to_grant_some_permissions_to_silence">Frozen Messengerにいくつかのアクセス許可を与える必要があります。</string>
     <string name="WelcomeActivity_action_required">操作が必要です!</string>
     <string name="WelcomeActivity_continue">続行</string>
-    <string name="WelcomeActivity_silence_needs_access_to_your_contacts_phone_status_and_sms">Silence は、友達とつながり、暗号化キーとチャットを管理するために、連絡先、電話の状態、SMSメッセージにアクセスする必要があります。</string>
-    <string name="WelcomeActivity_encrypt_your_messages">他のユーザーと通常のSMS/MMSメッセージを使用しているときに、Silenceユーザーとメッセージを暗号化します。</string>
+    <string name="WelcomeActivity_silence_needs_access_to_your_contacts_phone_status_and_sms">Frozen Messenger は、友達とつながり、暗号化キーとチャットを管理するために、連絡先、電話の状態、SMSメッセージにアクセスする必要があります。</string>
+    <string name="WelcomeActivity_encrypt_your_messages">他のユーザーと通常のSMS/MMSメッセージを使用しているときに、Frozen Messengerユーザーとメッセージを暗号化します。</string>
     <string name="WelcomeActivity_improve_your_privacy_talk_to_everyone">プライバシーを改善して、みんなと話しましょう</string>
-    <string name="ConversationActivity_silence_needs_sms_permission_in_order_to_send_an_sms">Silence は、SMSを送信するためにSMSのアクセス許可が必要ですが、完全に拒否されました。 アプリの設定に進んで「アクセス許可」を選択して「SMS」を有効にしてください。</string>
+    <string name="ConversationActivity_silence_needs_sms_permission_in_order_to_send_an_sms">Frozen Messenger は、SMSを送信するためにSMSのアクセス許可が必要ですが、完全に拒否されました。 アプリの設定に進んで「アクセス許可」を選択して「SMS」を有効にしてください。</string>
     <string name="ConversationItem_via_s">%s で</string>
-    <string name="AttachmentManager_silence_requires_contacts_permission_in_order_to_attach_contact_information">Silence は、連絡先情報を添付するために連絡先のアクセス許可が必要ですが、完全に拒否されています。 アプリの設定メニューに進んで「アクセス許可」を選択して、「連絡先」を有効にしてください。</string>
-    <string name="AttachmentManager_silence_requires_the_external_storage_permission_in_order_to_attach_photos_videos_or_audio">Silence は、写真、ビデオ、または音声を添付するために外部ストレージのアクセス許可が必要ですが、完全に拒否されています。 アプリの設定メニューに進んで「アクセス許可」を選択して、「ストレージ」を有効にしてください。</string>
+    <string name="AttachmentManager_silence_requires_contacts_permission_in_order_to_attach_contact_information">Frozen Messenger は、連絡先情報を添付するために連絡先のアクセス許可が必要ですが、完全に拒否されています。 アプリの設定メニューに進んで「アクセス許可」を選択して、「連絡先」を有効にしてください。</string>
+    <string name="AttachmentManager_silence_requires_the_external_storage_permission_in_order_to_attach_photos_videos_or_audio">Frozen Messenger は、写真、ビデオ、または音声を添付するために外部ストレージのアクセス許可が必要ですが、完全に拒否されています。 アプリの設定メニューに進んで「アクセス許可」を選択して、「ストレージ」を有効にしてください。</string>
 </resources>

@@ -24,6 +24,6 @@
               android:paddingRight="20dp"
               android:textSize="15sp"
               android:lineSpacingMultiplier="1.3"
-              tools:text="Silence needs access to your contacts and media in order to connect with friends and exchange messages."/>
+              tools:text="Frozen Messenger needs access to your contacts and media in order to connect with friends and exchange messages."/>
 
 </LinearLayout>

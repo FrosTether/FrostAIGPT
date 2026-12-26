@@ -49,7 +49,7 @@ jobs:
           APK="$(find build/outputs/apk/debug -name '*.apk' -print -quit)"
           test -n "$APK"
           "$ANDROID_HOME/build-tools/27.0.0/aapt" dump badging "$APK" | sed -n '1,6p'
-          "$ANDROID_HOME/build-tools/27.0.0/aapt" dump badging "$APK" | grep -F "application-label:'Frosted Messenger'"
+          "$ANDROID_HOME/build-tools/27.0.0/aapt" dump badging "$APK" | grep -F "application-label:'Frozen Messenger'"
           "$ANDROID_HOME/build-tools/27.0.0/apksigner" verify "$APK"
           mkdir -p "$RUNNER_TEMP/frosted-messenger"
           cp "$APK" "$RUNNER_TEMP/frosted-messenger/Frosted-Messenger-internal.apk"

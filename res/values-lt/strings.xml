@@ -179,7 +179,7 @@
     <string name="preferences_app_protection__blocked_contacts">Užblokuoti adresatai</string>
     <string name="preferences__privacy_policy">Privatumo politika</string>
     <string name="preferences__about_version">Versija %s</string>
-    <string name="preferences__about">Apie Silence</string>
+    <string name="preferences__about">Apie Frozen Messenger</string>
     <string name="preferences__submit_debug_log">Pateikti derinimo žurnalą</string>
     <string name="preferences__language">Kalba</string>
     <string name="preferences__theme">Apipavidalinimas</string>
@@ -212,7 +212,7 @@
     <string name="MessageNotifier_media_message_with_text">Medijos žinutė: %s</string>
     <string name="MessageNotifier_most_recent_from_s">Paskiausia nuo: %1$s</string>
     <string name="KeyCachingService_lock">Užrakinti naudojant slaptafrazę</string>
-    <string name="KeyCachingService_passphrase_cached">Silence yra atrakinta</string>
+    <string name="KeyCachingService_passphrase_cached">Frozen Messenger yra atrakinta</string>
     <string name="KeyCachingService_silence_passphrase_cached">Bakstelėkite norėdami atverti.</string>
     <string name="ApplicationMigrationService_system_database_import_is_complete">Sistemos duomenų bazės importavimas užbaigtas.</string>
     <string name="ApplicationMigrationService_importing_text_messages">Importuojamos tekstinės žinutės</string>
@@ -232,7 +232,7 @@
     <string name="Slide_audio">Garso įrašas</string>
     <string name="Slide_image">Paveikslas</string>
     <string name="RecipientPreferenceActivity_you_will_no_longer_see_messages_from_this_user">Jūs daugiau nebematysite šio naudotojo siunčiamų žinučių.</string>
-    <string name="PassphrasePromptActivity_watermark_content_description">Silence piktograma</string>
+    <string name="PassphrasePromptActivity_watermark_content_description">Frozen Messenger piktograma</string>
     <string name="PassphraseChangeActivity_enter_new_passphrase_exclamation">Neįvesta jokia slaptafrazė!</string>
     <string name="MessageRecord_key_exchange_message">Raktų apsikeitimo žinutė</string>
     <string name="MessageRecord_left_group">Jūs išėjote iš grupės.</string>
@@ -249,7 +249,7 @@
     <string name="ExportFragment_exporting_keys_settings_and_messages">Eksportuojami šifruoti raktai, nustatymai ir žinutės…</string>
     <string name="ExportFragment_export_encrypted_backup">Eksportuoti šifruotą atsarginę kopiją\?</string>
     <string name="WelcomeActivity_action_required">Reikalingas veiksmas!</string>
-    <string name="WelcomeActivity_encrypt_your_messages">Šifruokite savo žinutes su Silence naudotojais ir tuo pačiu metu naudokite įprastas SMS/MMS žinutes su kitais žmonėmis.</string>
+    <string name="WelcomeActivity_encrypt_your_messages">Šifruokite savo žinutes su Frozen Messenger naudotojais ir tuo pačiu metu naudokite įprastas SMS/MMS žinutes su kitais žmonėmis.</string>
     <string name="WelcomeActivity_improve_your_privacy_talk_to_everyone">Pagerinkite savo privatumą, bendraukite su visais</string>
     <string name="ConversationListFragment_sending_selected_drafts">Siunčiami pažymėti juodraščiai…</string>
     <string name="ConversationListFragment_this_will_send_drafts_of_selected_conversations">Tai išsiųs pažymėtų pokalbių juodraščius.</string>
@@ -322,7 +322,7 @@
     <string name="reminder_header_rate_title">Įvertinkite šią programėlę</string>
     <string name="reminder_header_sms_import_button">IMPORTUOTI</string>
     <string name="reminder_header_sms_default_button">NUSTATYTI</string>
-    <string name="reminder_header_sms_default_text_mandatory">Norint gauti žinutes, Silence privalo būti jūsų numatytąja SMS/MMS programėle.</string>
+    <string name="reminder_header_sms_default_text_mandatory">Norint gauti žinutes, Frozen Messenger privalo būti jūsų numatytąja SMS/MMS programėle.</string>
     <string name="text_secure_normal__menu_archived_conversations">Archyvuoti pokalbiai</string>
     <string name="text_secure_normal__menu_settings">Nustatymai</string>
     <string name="text_secure_normal__menu_new_group">Nauja grupė</string>
@@ -398,7 +398,7 @@
     <string name="import_fragment__restore_encrypted_backup">Atkurti šifruotą atsarginę kopiją</string>
     <string name="database_migration_activity__this_could_take_a_moment_please_be_patient">Tai gali šiek tiek užtrukti. Būkite kantrūs, jums bus pranešta, kai importavimas bus užbaigtas.</string>
     <string name="database_migration_activity__the_default_system_database_will_not_be_modified">Numatytoji sistemos duomenų bazė jokiu būdu nebus modifikuota ar pakeista.</string>
-    <string name="database_migration_activity__would_you_like_to_import_your_existing_text_messages">Ar norėtumėte importuoti savo esamas tekstines žinutes į Silence šifruotą duomenų bazę\?</string>
+    <string name="database_migration_activity__would_you_like_to_import_your_existing_text_messages">Ar norėtumėte importuoti savo esamas tekstines žinutes į Frozen Messenger šifruotą duomenų bazę\?</string>
     <string name="audio_view__play_accessibility_description">Atkurti</string>
     <string name="conversation_item_received__downloading">Atsisiunčiama</string>
     <string name="conversation_item_received__download">Atsisiųsti</string>
@@ -408,6 +408,6 @@
     <string name="conversation_activity__emoji_toggle_description">Perjungti jaustukų klaviatūrą</string>
     <string name="conversation_activity__compose_description">Žinutės rašymas</string>
     <string name="conversation_activity__window_description">Pokalbis su %1$s</string>
-    <string name="contact_selection_list_fragment__silence_needs_access_to_your_contacts_in_order_to_display_them">Norint rodyti jūsų adresatus, Silence reikia prieigos prie jų.</string>
+    <string name="contact_selection_list_fragment__silence_needs_access_to_your_contacts_in_order_to_display_them">Norint rodyti jūsų adresatus, Frozen Messenger reikia prieigos prie jų.</string>
     <string name="contact_selection_recent_activity__no_recent_calls">Nėra paskiausių skambučių.</string>
 </resources>

@@ -27,7 +27,7 @@
     <string name="ApplicationPreferencesActivity_sms_enabled">Входящие SMS включены</string>
     <string name="ApplicationPreferencesActivity_tap_to_change_your_default_sms_app">Нажмите, чтобы изменить приложение SMS по умолчанию</string>
     <string name="ApplicationPreferencesActivity_sms_disabled">Входящие SMS отключены</string>
-    <string name="ApplicationPreferencesActivity_tap_to_make_silence_your_default_sms_app">Нажмите, чтобы сделать Silence вашим приложением SMS по умолчанию</string>
+    <string name="ApplicationPreferencesActivity_tap_to_make_silence_your_default_sms_app">Нажмите, чтобы сделать Frozen Messenger вашим приложением SMS по умолчанию</string>
     <string name="ApplicationPreferencesActivity_on">включено</string>
     <string name="ApplicationPreferencesActivity_On">Включено</string>
     <string name="ApplicationPreferencesActivity_off">выключена</string>
@@ -50,8 +50,8 @@
     <string name="DraftDatabase_Draft_video_snippet">(видео)</string>
     <!--AttchmentManager-->
     <string name="AttachmentManager_cant_open_media_selection">Не удалось найти приложение для выбора медиа.</string>
-    <string name="AttachmentManager_silence_requires_the_external_storage_permission_in_order_to_attach_photos_videos_or_audio">Silence требуется разрешение на доступ к внешнему хранилищу для прикрепления фото, видео или аудио, но оно было отклонено. Перейдите в настройки приложений, найдите там Silence, выберите \"Разрешения\" и включите \"Хранилище\".</string>
-    <string name="AttachmentManager_silence_requires_contacts_permission_in_order_to_attach_contact_information">Silence требуется разрешение на доступ к контактам для возможности ими поделиться, но оно было отклонено. Перейдите в настройки приложений, найдите там Silence, выберите \"Разрешения\" и включите \"Контакты\".</string>
+    <string name="AttachmentManager_silence_requires_the_external_storage_permission_in_order_to_attach_photos_videos_or_audio">Frozen Messenger требуется разрешение на доступ к внешнему хранилищу для прикрепления фото, видео или аудио, но оно было отклонено. Перейдите в настройки приложений, найдите там Frozen Messenger, выберите \"Разрешения\" и включите \"Хранилище\".</string>
+    <string name="AttachmentManager_silence_requires_contacts_permission_in_order_to_attach_contact_information">Frozen Messenger требуется разрешение на доступ к контактам для возможности ими поделиться, но оно было отклонено. Перейдите в настройки приложений, найдите там Frozen Messenger, выберите \"Разрешения\" и включите \"Контакты\".</string>
     <!--AttachmentTypeSelectorAdapter-->
     <string name="AttachmentTypeSelectorAdapter_camera">Камера</string>
     <string name="AttachmentTypeSelectorAdapter_picture">Изображение</string>
@@ -74,11 +74,11 @@
     <string name="ConversationItem_click_for_details">Нажмите для подробностей</string>
     <string name="ConversationItem_unable_to_open_media">Не найдено приложение, которое может открыть этот медиа-файл.</string>
     <string name="ConversationItem_via_s">через %s</string>
-    <string name="ConversationItem_xmpp_address_update_silence">Адрес XMPP. Обновите Silence, чтобы включить эту функцию.</string>
+    <string name="ConversationItem_xmpp_address_update_silence">Адрес XMPP. Обновите Frozen Messenger, чтобы включить эту функцию.</string>
     <!--ConversationActivity-->
     <string name="ConversationActivity_initiate_secure_session_question">Начать защищенную сессию?</string>
     <string name="ConversationActivity_initiate_secure_session_with_s_question">Начать защищенную сессию с %s?</string>
-    <string name="ConversationActivity_detected_silence_initiate_session_question">Получено сообщение от кого-то, кто также имеет Silence. Инициировать безопасную защищенную сессию?</string>
+    <string name="ConversationActivity_detected_silence_initiate_session_question">Получено сообщение от кого-то, кто также имеет Frozen Messenger. Инициировать безопасную защищенную сессию?</string>
     <string name="ConversationActivity_abort_secure_session_confirmation">Завершить защищенную сессию?</string>
     <string name="ConversationActivity_are_you_sure_that_you_want_to_abort_this_secure_session_question">Вы действительно хотите завершить эту защищенную сессию?</string>
     <string name="ConversationActivity_delete_thread_question">Удалить разговор?</string>
@@ -116,7 +116,7 @@
     <string name="ConversationActivity_mms_not_supported_message">Это сообщение не может быть отправлено, так как ваш оператор не поддерживает MMS.</string>
     <string name="ConversationActivity_specify_recipient">Пожалуйста, выберите контакт</string>
     <string name="ConversationActivity_attachment_exceeds_size_limits">Вложение превышает допустимый размер.</string>
-    <string name="ConversationActivity_silence_needs_sms_permission_in_order_to_send_an_sms">Silence требуется разрешение на доступ к SMS для отправки SMS-сообщений, но оно было отклонено. Перейдите в настройки приложений, найдите там Silence, выберите \"Разрешения\" и включите \"SMS\".</string>
+    <string name="ConversationActivity_silence_needs_sms_permission_in_order_to_send_an_sms">Frozen Messenger требуется разрешение на доступ к SMS для отправки SMS-сообщений, но оно было отклонено. Перейдите в настройки приложений, найдите там Frozen Messenger, выберите \"Разрешения\" и включите \"SMS\".</string>
     <!--ConversationAdapter-->
     <plurals name="ConversationAdapter_n_unread_messages">
         <item quantity="one">%d непрочитанное сообщение</item>
@@ -230,18 +230,18 @@
     <string name="ShareActivity_share_with">Поделиться с</string>
     <!--WelcomeActivity-->
     <string name="WelcomeActivity_improve_your_privacy_talk_to_everyone">Повысьте вашу конфиденциальность, общайтесь с кем угодно</string>
-    <string name="WelcomeActivity_encrypt_your_messages">Шифруйте свое общение с другими пользователями через SMS/MMS при помощи Silence.</string>
-    <string name="WelcomeActivity_silence_needs_access_to_your_contacts_phone_status_and_sms">Silence необходим доступ к вашим контактам, статусу телефона и SMS-сообщениям для связи с друзьями, управления ключами шифрования и общения.</string>
+    <string name="WelcomeActivity_encrypt_your_messages">Шифруйте свое общение с другими пользователями через SMS/MMS при помощи Frozen Messenger.</string>
+    <string name="WelcomeActivity_silence_needs_access_to_your_contacts_phone_status_and_sms">Frozen Messenger необходим доступ к вашим контактам, статусу телефона и SMS-сообщениям для связи с друзьями, управления ключами шифрования и общения.</string>
     <string name="WelcomeActivity_continue">Продолжить</string>
     <string name="WelcomeActivity_action_required">Требуется действие!</string>
-    <string name="WelcomeActivity_you_need_to_grant_some_permissions_to_silence">Вы должны предоставить Silence некоторые разрешения.</string>
-    <string name="WelcomeActivity_you_need_to_grant_some_permissions_to_silence_in_order_to_continue_to_use_it">Для продолжения использования Silence, необходимо предоставить некоторые разрешения. Нажмите, чтобы продолжить.</string>
-    <string name="WelcomeActivity_silence_needs_the_phone_permission_in_order_to_manage_encryption_keys_and_bind_them_to_your_sim_cards_and_sms_permission_in_order_to_receive_sms_messages">Silence требуется разрешение на использование телефона для управления ключами шифрования и их привязки к SIM-карте, а также разрешение SMS для получения SMS-сообщений.</string>
-    <string name="WelcomeActivity_silence_requires_the_phone_and_sms_permissions_in_order_to_work_but_it_has_been_permanently_denied">Для работы Silence требуются разрешения на использование телефона и SMS, но они были отклонены. Перейдите в настройки приложений, найдите там Silence, выберите \"Разрешения\" и включите \"Телефон\" и \"SMS\".</string>
+    <string name="WelcomeActivity_you_need_to_grant_some_permissions_to_silence">Вы должны предоставить Frozen Messenger некоторые разрешения.</string>
+    <string name="WelcomeActivity_you_need_to_grant_some_permissions_to_silence_in_order_to_continue_to_use_it">Для продолжения использования Frozen Messenger, необходимо предоставить некоторые разрешения. Нажмите, чтобы продолжить.</string>
+    <string name="WelcomeActivity_silence_needs_the_phone_permission_in_order_to_manage_encryption_keys_and_bind_them_to_your_sim_cards_and_sms_permission_in_order_to_receive_sms_messages">Frozen Messenger требуется разрешение на использование телефона для управления ключами шифрования и их привязки к SIM-карте, а также разрешение SMS для получения SMS-сообщений.</string>
+    <string name="WelcomeActivity_silence_requires_the_phone_and_sms_permissions_in_order_to_work_but_it_has_been_permanently_denied">Для работы Frozen Messenger требуются разрешения на использование телефона и SMS, но они были отклонены. Перейдите в настройки приложений, найдите там Frozen Messenger, выберите \"Разрешения\" и включите \"Телефон\" и \"SMS\".</string>
     <!--ExportFragment-->
     <string name="ExportFragment_export">Экспорт</string>
     <string name="ExportFragment_export_plaintext_to_storage">Экспортировать в открытом виде?</string>
-    <string name="ExportFragment_warning_this_will_export_the_contents_of_your_messages_to_storage_in_plaintext">Внимание, ваши сообщения из Silence будут экспортированы в хранилище в незашифрованном виде.</string>
+    <string name="ExportFragment_warning_this_will_export_the_contents_of_your_messages_to_storage_in_plaintext">Внимание, ваши сообщения из Frozen Messenger будут экспортированы в хранилище в незашифрованном виде.</string>
     <string name="ExportFragment_cancel">Отмена</string>
     <string name="ExportFragment_exporting">Экспорт</string>
     <string name="ExportFragment_exporting_plaintext_to_storage">Экспорт в открытом виде…</string>
@@ -265,11 +265,11 @@
     <string name="ImportExportActivity_export">Экспорт</string>
     <!--ImportFragment-->
     <string name="ImportFragment_import_system_sms_database">Импортировать системную базу SMS?</string>
-    <string name="ImportFragment_this_will_import_messages_from_the_system">Это позволит импортировать сообщения из системной базы данных SMS по умолчанию в Silence. Если вы импортировали базу данных SMS ранее, то повторный импорт приведет к дублированию сообщений.</string>
+    <string name="ImportFragment_this_will_import_messages_from_the_system">Это позволит импортировать сообщения из системной базы данных SMS по умолчанию в Frozen Messenger. Если вы импортировали базу данных SMS ранее, то повторный импорт приведет к дублированию сообщений.</string>
     <string name="ImportFragment_import">Импорт</string>
     <string name="ImportFragment_cancel">Отмена</string>
     <string name="ImportFragment_restore_encrypted_backup">Восстановить из зашифрованной резервной копии?</string>
-    <string name="ImportFragment_restoring_an_encrypted_backup_will_completely_replace_your_existing_keys">Восстановление из зашифрованной резервной копии полностью заменит существующие ключи, настройки и сообщения. Вся информация, которая сейчас содержится в Silence будет удалена. Silence остановится после импорта.</string>
+    <string name="ImportFragment_restoring_an_encrypted_backup_will_completely_replace_your_existing_keys">Восстановление из зашифрованной резервной копии полностью заменит существующие ключи, настройки и сообщения. Вся информация, которая сейчас содержится в Frozen Messenger будет удалена. Frozen Messenger остановится после импорта.</string>
     <string name="ImportFragment_import_plaintext_backup">Импортировать из простой резервной копии?</string>
     <string name="ImportFragment_this_will_import_messages_from_a_plaintext_backup">Будут импортированы
         сообщения из простой резервной копии. Если ранее вы уже импортировали сообщения из
@@ -281,16 +281,16 @@
     <string name="ImportFragment_import_complete">Импорт завершен!</string>
     <string name="ImportFragment_restoring_encrypted_backup">Восстановление из зашифрованной резервной копии…</string>
     <string name="ImportFragment_no_encrypted_backup_found">Зашифрованная резервная копия не найдена!</string>
-    <string name="ImportExportFragment_silence_needs_the_sms_permission_in_order_to_import_sms_messages">Silence требуется разрешение на доступ к SMS для импорта SMS-сообщений, но оно было отклонено. Перейдите в настройки приложений, найдите там Silence, выберите \"Разрешения\" и включите \"SMS\".</string>
-    <string name="ImportExportFragment_silence_needs_the_sms_permission_in_order_to_import_sms_messages_toast">Silence требуется разрешение на доступ к SMS для импорта SMS-сообщений</string>
-    <string name="ImportExportFragment_silence_needs_the_storage_permission_in_order_to_read_from_external_storage_but_it_has_been_permanently_denied">Silence требуется разрешение на доступ к хранилищу для чтения данных, но оно было отклонено. Перейдите в настройки приложений, найдите там Silence, выберите \"Разрешения\" и включите \"Хранилище\".</string>
-    <string name="ImportExportFragment_silence_needs_the_storage_permission_in_order_to_read_from_external_storage">Silence требуется разрешение на доступ к хранилищу для чтения данных.</string>
-    <string name="ImportExportFragment_silence_needs_the_storage_permission_in_order_to_write_to_external_storage_but_it_has_been_permanently_denied">Silence требуется разрешение на доступ к хранилищу для сохранения данных, но оно было отклонено. Перейдите в настройки приложений, найдите там Silence, выберите \"Разрешения\" и включите \"Хранилище\".</string>
-    <string name="ImportExportFragment_silence_needs_the_storage_permission_in_order_to_write_to_external_storage">Silence требуется разрешение на доступ к хранилищу для сохранения данных.</string>
+    <string name="ImportExportFragment_silence_needs_the_sms_permission_in_order_to_import_sms_messages">Frozen Messenger требуется разрешение на доступ к SMS для импорта SMS-сообщений, но оно было отклонено. Перейдите в настройки приложений, найдите там Frozen Messenger, выберите \"Разрешения\" и включите \"SMS\".</string>
+    <string name="ImportExportFragment_silence_needs_the_sms_permission_in_order_to_import_sms_messages_toast">Frozen Messenger требуется разрешение на доступ к SMS для импорта SMS-сообщений</string>
+    <string name="ImportExportFragment_silence_needs_the_storage_permission_in_order_to_read_from_external_storage_but_it_has_been_permanently_denied">Frozen Messenger требуется разрешение на доступ к хранилищу для чтения данных, но оно было отклонено. Перейдите в настройки приложений, найдите там Frozen Messenger, выберите \"Разрешения\" и включите \"Хранилище\".</string>
+    <string name="ImportExportFragment_silence_needs_the_storage_permission_in_order_to_read_from_external_storage">Frozen Messenger требуется разрешение на доступ к хранилищу для чтения данных.</string>
+    <string name="ImportExportFragment_silence_needs_the_storage_permission_in_order_to_write_to_external_storage_but_it_has_been_permanently_denied">Frozen Messenger требуется разрешение на доступ к хранилищу для сохранения данных, но оно было отклонено. Перейдите в настройки приложений, найдите там Frozen Messenger, выберите \"Разрешения\" и включите \"Хранилище\".</string>
+    <string name="ImportExportFragment_silence_needs_the_storage_permission_in_order_to_write_to_external_storage">Frozen Messenger требуется разрешение на доступ к хранилищу для сохранения данных.</string>
     <!--KeyScanningActivity-->
     <string name="KeyScanningActivity_no_scanned_key_found_exclamation">При сканировании ключ не найден!</string>
     <string name="KeyScanningActivity_install_barcode_Scanner">Установить сканер штрих-кодов?</string>
-    <string name="KeyScanningActivity_this_application_requires_barcode_scanner_would_you_like_to_install_it">Silence необходим сканер штрих-кодов, чтобы читать QR-коды.</string>
+    <string name="KeyScanningActivity_this_application_requires_barcode_scanner_would_you_like_to_install_it">Frozen Messenger необходим сканер штрих-кодов, чтобы читать QR-коды.</string>
     <!--MessageDetailsRecipient-->
     <string name="MessageDetailsRecipient_failed_to_send">Отправка не удалась</string>
     <string name="MessageDetailsRecipient_new_identity">Идентификация</string>
@@ -301,8 +301,8 @@
     <!--NotificationMmsMessageRecord-->
     <string name="NotificationMmsMessageRecord_multimedia_message">MMS-сообщение</string>
     <!--MessageRecord-->
-    <string name="MessageRecord_message_encrypted_with_a_legacy_protocol_version_that_is_no_longer_supported">Полученное сообщение зашифровано старой версией Silence, которая больше не поддерживается. Пожалуйста, попросите отправителя обновиться до последней версии и повторно отправить сообщение.</string>
-    <string name="MessageRecord_the_exchange_message_you_got_came_from_a_version_of_silence_that_is_too_outdated">Сообщение об обмене пришло из версии Silence, которая слишком устарела, чтобы взаимодействовать с вашей версией. Для начала защищенного сеанса вы должны отправить его вручную. Нажмите, чтобы отправить сообщение обмена ключами.</string>
+    <string name="MessageRecord_message_encrypted_with_a_legacy_protocol_version_that_is_no_longer_supported">Полученное сообщение зашифровано старой версией Frozen Messenger, которая больше не поддерживается. Пожалуйста, попросите отправителя обновиться до последней версии и повторно отправить сообщение.</string>
+    <string name="MessageRecord_the_exchange_message_you_got_came_from_a_version_of_silence_that_is_too_outdated">Сообщение об обмене пришло из версии Frozen Messenger, которая слишком устарела, чтобы взаимодействовать с вашей версией. Для начала защищенного сеанса вы должны отправить его вручную. Нажмите, чтобы отправить сообщение обмена ключами.</string>
     <string name="MessageRecord_left_group">Вы покинули группу.</string>
     <string name="MessageRecord_updated_group">Группа обновлена.</string>
     <string name="MessageRecord_key_exchange_message">Сообщение обмена ключами</string>
@@ -312,13 +312,13 @@
     <string name="PassphraseChangeActivity_enter_new_passphrase_exclamation">Парольная фраза не введена!</string>
     <!--PassphrasePromptActivity-->
     <string name="PassphrasePromptActivity_enter_passphrase">Введите парольную фразу</string>
-    <string name="PassphrasePromptActivity_watermark_content_description">Иконка Silence</string>
+    <string name="PassphrasePromptActivity_watermark_content_description">Иконка Frozen Messenger</string>
     <string name="PassphrasePromptActivity_invalid_passphrase_exclamation">Неверная парольная фраза!</string>
     <!--ReceiveKeyActivity-->
     <string name="ReceiveKeyActivity_the_signature_on_this_key_exchange_is_different">Подпись
         в этом обмене ключами отличается от подписи, полученной от этого контакта ранее.
         Это может означать, что либо кто-то пытается перехватить вашу переписку, либо этот
-       контакт просто переустановил Silence и теперь имеет новый идентификационный ключ.
+       контакт просто переустановил Frozen Messenger и теперь имеет новый идентификационный ключ.
     </string>
     <string name="ReceiveKeyActivity_the_signature_on_this_key_exchange_is_trusted_but">Подпись
         в этом обмене ключами является доверенной, но у вас отключен параметр
@@ -405,7 +405,7 @@
     <!--KeyCachingService-->
     <string name="KeyCachingService_silence_passphrase_cached">Нажмите, чтобы открыть.</string>
     <string name="KeyCachingService_silence_passphrase_cached_with_lock">Нажмите, чтобы открыть, или нажмите на замок, чтобы закрыть.</string>
-    <string name="KeyCachingService_passphrase_cached">Silence разблокирован</string>
+    <string name="KeyCachingService_passphrase_cached">Frozen Messenger разблокирован</string>
     <string name="KeyCachingService_lock">Заблокировать парольной фразой</string>
     <!--MessageNotifier-->
     <string name="MessageNotifier_d_new_messages_in_d_conversations">%1$d новых сообщений в %2$d разговорах</string>
@@ -422,10 +422,10 @@
     <string name="MessageNotifier_message_received">Получено сообщение от %s.</string>
     <string name="MessageNotifier_reply">Ответить</string>
     <!--QuickResponseService-->
-    <string name="QuickResponseService_quick_response_unavailable_when_Silence_is_locked">Быстрый ответ недоступен когда Silence заблокирован!</string>
+    <string name="QuickResponseService_quick_response_unavailable_when_Silence_is_locked">Быстрый ответ недоступен когда Frozen Messenger заблокирован!</string>
     <string name="QuickResponseService_problem_sending_message">Проблема при отправке сообщения!</string>
     <!--SingleRecipientNotificationBuilder-->
-    <string name="SingleRecipientNotificationBuilder_silence">Silence</string>
+    <string name="SingleRecipientNotificationBuilder_silence">Frozen Messenger</string>
     <string name="SingleRecipientNotificationBuilder_new_message">Новое сообщение</string>
     <!--SubscriptionInfoCompat-->
     <string name="SubscriptionInfoCompat_slot">Слот %1$s</string>
@@ -443,13 +443,13 @@
     <string name="SingleContactSelectionActivity_contact_photo">Фото контактов</string>
     <!--ContactSelectionListFragment-->
     <string name="ContactSelectionlistFragment_select_for">Выбрать для</string>
-    <string name="ContactSelectionListFragment_silence_requires_the_contacts_permission_in_order_to_display_your_contacts">Silence требуется разрешение на доступ к контактам для их отображения, но оно было отклонено. Перейдите в настройки приложений, найдите там Silence, выберите \"Разрешения\" и включите \"Контакты\".</string>
+    <string name="ContactSelectionListFragment_silence_requires_the_contacts_permission_in_order_to_display_your_contacts">Frozen Messenger требуется разрешение на доступ к контактам для их отображения, но оно было отклонено. Перейдите в настройки приложений, найдите там Frozen Messenger, выберите \"Разрешения\" и включите \"Контакты\".</string>
     <!--blocked_contacts_fragment-->
     <string name="blocked_contacts_fragment__no_blocked_contacts">Нет заблокированных контактов</string>
     <!--contact_selection_recent_activity-->
     <string name="contact_selection_recent_activity__no_recent_calls">Нет недавних звонков.</string>
     <!--contact_selection_list_fragment-->
-    <string name="contact_selection_list_fragment__silence_needs_access_to_your_contacts_in_order_to_display_them">Silence требуется разрешение на доступ к контактам для их отображения.</string>
+    <string name="contact_selection_list_fragment__silence_needs_access_to_your_contacts_in_order_to_display_them">Frozen Messenger требуется разрешение на доступ к контактам для их отображения.</string>
     <string name="contact_selection_list_fragment__show_contacts">Показать контакты</string>
     <!--conversation_title_view-->
     <string name="conversation_title_view__conversation_muted">Разговор приглушен</string>
@@ -497,7 +497,7 @@
     <string name="log_submit_activity__submitting">Представление</string>
     <string name="log_submit_activity__posting_logs">Отправка журналов…</string>
     <!--database_migration_activity-->
-    <string name="database_migration_activity__would_you_like_to_import_your_existing_text_messages">Вы хотите импортировать существующие текстовые сообщения в зашифрованную базу данных Silence?</string>
+    <string name="database_migration_activity__would_you_like_to_import_your_existing_text_messages">Вы хотите импортировать существующие текстовые сообщения в зашифрованную базу данных Frozen Messenger?</string>
     <string name="database_migration_activity__the_default_system_database_will_not_be_modified">Системная база данных по умолчанию не будет изменена или модифицирована каким-либо образом.</string>
     <string name="database_migration_activity__skip">Пропустить</string>
     <string name="database_migration_activity__import">Импортировать</string>
@@ -525,7 +525,7 @@
     <!--prompt_passphrase_activity-->
     <string name="prompt_passphrase_activity__unlock">Разблокировать</string>
     <!--prompt_mms_activity-->
-    <string name="prompt_mms_activity__silence_requires_mms_settings_to_deliver_media_and_group_messages">Silence необходимы настройки MMS вашего сотового оператора, чтобы отправлять и получать мультимедийные и групповые сообщения. Ваше устройство не предоставляет доступ к этой информации. Ситуация может наблюдаться у заблокированных устройств и в случае других ограничительных конфигураций.</string>
+    <string name="prompt_mms_activity__silence_requires_mms_settings_to_deliver_media_and_group_messages">Frozen Messenger необходимы настройки MMS вашего сотового оператора, чтобы отправлять и получать мультимедийные и групповые сообщения. Ваше устройство не предоставляет доступ к этой информации. Ситуация может наблюдаться у заблокированных устройств и в случае других ограничительных конфигураций.</string>
     <string name="prompt_mms_activity__to_send_media_and_group_messages_tap_ok">Для отправки мультимедийных и групповых сообщений, нажмите \'ОК\' и выполните необходимые настройки. Настройки MMS вашего оператора обычно можно найти, выполнив поиск \'APN вашего оператора\'. Вам нужно будет сделать это только один раз.</string>
     <!--recipient_preferences_activity-->
     <string name="recipient_preference_activity__blocked">ЗАБЛОКИРОВАНО</string>
@@ -598,8 +598,8 @@
     <string name="preferences__sms_mms">SMS и MMS</string>
     <string name="preferences__pref_all_sms_title">Получать все SMS</string>
     <string name="preferences__pref_all_mms_title">Получать все MMS</string>
-    <string name="preferences__use_silence_for_viewing_and_storing_all_incoming_text_messages">Использовать Silence для просмотра и хранения всех входящих текстовых сообщений</string>
-    <string name="preferences__use_silence_for_viewing_and_storing_all_incoming_multimedia_messages">Использовать Silence для просмотра и хранения всех входящих мультимедийных сообщений</string>
+    <string name="preferences__use_silence_for_viewing_and_storing_all_incoming_text_messages">Использовать Frozen Messenger для просмотра и хранения всех входящих текстовых сообщений</string>
+    <string name="preferences__use_silence_for_viewing_and_storing_all_incoming_multimedia_messages">Использовать Frozen Messenger для просмотра и хранения всех входящих мультимедийных сообщений</string>
     <string name="preferences__keyboard_settings">Опции клавиатуры</string>
     <string name="preferences__disable_emoji_drawer">Отключить панель эмоджи</string>
     <string name="preferences__enable_this_option_if_your_keyboard_supports_emojis">Включите эту опцию, если ваша клавиатура поддерживает эмоджи.</string>
@@ -612,7 +612,7 @@
     <string name="preferences__enable_local_encryption_of_messages_and_keys">Включить локальное шифрование сообщений и ключей</string>
     <string name="preferences__screen_security">Защита экрана</string>
     <string name="preferences__automatically_complete_key_exchanges_for_new_sessions_or_for_existing_sessions_with_the_same_identity_key">Автоматически завершать обмен ключами для новых сеансов или для существующих сеансов с тем же ключом идентификации</string>
-    <string name="preferences__disable_screen_security_to_allow_screen_shots">Блокировать скриншоты в списке последних приложений и внутри Silence</string>
+    <string name="preferences__disable_screen_security_to_allow_screen_shots">Блокировать скриншоты в списке последних приложений и внутри Frozen Messenger</string>
     <string name="preferences__forget_passphrase_from_memory_after_some_interval">Требовать ввод парольной фразы для доступа к сообщениям через некоторое время</string>
     <string name="preferences__timeout_passphrase">Тайм-аут парольной фразы</string>
     <string name="preferences__pref_timeout_interval_dialogtitle">Выберите срок хранения парольной фразы</string>
@@ -683,11 +683,11 @@
     <string name="preferences__default">По умолчанию</string>
     <string name="preferences__language">Язык</string>
     <string name="preferences__make_default_sms_app">Установить как приложение по умолчанию для SMS</string>
-    <string name="preferences__make_silence_the_default_sms_mms_app">Сделайте Silence приложением по умолчанию для SMS и MMS.</string>
+    <string name="preferences__make_silence_the_default_sms_mms_app">Сделайте Frozen Messenger приложением по умолчанию для SMS и MMS.</string>
     <string name="preferences__submit_debug_log">Отправить журнал отладки</string>
     <string name="preferences__support_wifi_calling">Режим совместимости с \'Wi-Fi Calling\'</string>
     <string name="preferences__enable_if_your_device_supports_sms_mms_delivery_over_wifi">Включите, если ваше устройство использует доставку SMS/MMS через Wi-Fi (работает, только если на вашем устройстве активирована опция \'Wi-Fi Calling\').</string>
-    <string name="preferences__about">О Silence</string>
+    <string name="preferences__about">О Frozen Messenger</string>
     <string name="preferences__about_version">Версия %s</string>
     <string name="preferences__privacy_policy">Политика конфиденциальности</string>
     <string name="preferences__incognito_keyboard">Инкогнито-клавиатура</string>
@@ -704,7 +704,7 @@
     <string name="preferences__automatically_retrieve_mms_when_roaming">Автоматически загружать MMS-сообщения в роуминге</string>
     <string name="preferences_chats__message_trimming">Очистка сообщений</string>
     <string name="preferences_advanced__use_system_emoji">Использовать системные эмоджи</string>
-    <string name="preferences_advanced__disable_silences_built_in_emoji_support">Отключить встроенную в Silence поддержку эмоджи</string>
+    <string name="preferences_advanced__disable_silences_built_in_emoji_support">Отключить встроенную в Frozen Messenger поддержку эмоджи</string>
     <string name="preferences_advanced__always_ask_for_sim_card">Всегда запрашивать SIM-карту</string>
     <string name="preferences_advanced__always_ask_for_the_sim_card_to_use_when_sending_messages">Выводить запрос SIM-карты при отправке сообщений</string>
     <!--****************************************-->
@@ -791,10 +791,10 @@
     <string name="text_secure_normal__menu_archived_conversations">Архивированные разговоры</string>
     <!--reminder_header-->
     <string name="reminder_header_sms_default_title">Использовать в качестве SMS-приложения по умолчанию?</string>
-    <string name="reminder_header_sms_default_text_mandatory">Silence должен быть вашим приложением SMS/MMS по умолчанию, чтобы иметь возможность получать сообщения.</string>
+    <string name="reminder_header_sms_default_text_mandatory">Frozen Messenger должен быть вашим приложением SMS/MMS по умолчанию, чтобы иметь возможность получать сообщения.</string>
     <string name="reminder_header_sms_default_button">НАСТРОИТЬ</string>
     <string name="reminder_header_sms_import_title">Импортировать системные SMS?</string>
-    <string name="reminder_header_sms_import_text">Нажмите, чтобы скопировать SMS с вашего устройства в зашифрованную базу данных Silence.</string>
+    <string name="reminder_header_sms_import_text">Нажмите, чтобы скопировать SMS с вашего устройства в зашифрованную базу данных Frozen Messenger.</string>
     <string name="reminder_header_sms_import_button">ИМПОРТИРОВАТЬ</string>
     <string name="reminder_header_rate_title">Оценить это приложение</string>
     <string name="reminder_header_rate_text">Если вам нравится использовать это приложение, пожалуйста, найдите время, чтобы помочь нам, оценив его.</string>
@@ -808,7 +808,7 @@
     <string name="MediaPreviewActivity_cant_display">Не удалось просмотреть это изобажение</string>
     <string name="MediaPreviewActivity_unssuported_media_type">Тип медиа-файла не поддерживается</string>
     <string name="MediaPreviewActivity_draft">Черновик</string>
-    <string name="MediaPreviewActivity_silence_needs_the_storage_permission_in_order_to_write_to_external_storage_but_it_has_been_permanently_denied">Silence требуется разрешение на доступ к хранилищу для записи данных, но оно было отклонено. Перейдите в настройки приложений, найдите там Silence, выберите \"Разрешения\" и включите \"Хранилище\".</string>
+    <string name="MediaPreviewActivity_silence_needs_the_storage_permission_in_order_to_write_to_external_storage_but_it_has_been_permanently_denied">Frozen Messenger требуется разрешение на доступ к хранилищу для записи данных, но оно было отклонено. Перейдите в настройки приложений, найдите там Frozen Messenger, выберите \"Разрешения\" и включите \"Хранилище\".</string>
     <string name="MediaPreviewActivity_unable_to_write_to_external_storage_without_permission">Невозможно сохранить на внешнее хранилище при отсутствии разрешений</string>
     <!--media_preview-->
     <string name="media_preview__save_title">Сохранить</string>
@@ -847,7 +847,7 @@
     <string name="NotificationChannel_failures">Отказы</string>
     <string name="NotificationChannel_messages">Сообщения</string>
     <string name="ConfirmIdentityDialog_accept">Принять</string>
-    <string name="ConfirmIdentityDialog_the_signature_on_this_key_exchange_is_different">Идентификационный ключ для %1$s изменился. Это может означать, что кто-то пытается перехватить ваше сообщение, либо %2$s переустановил Silence и теперь имеет новый идентификационный ключ.</string>
+    <string name="ConfirmIdentityDialog_the_signature_on_this_key_exchange_is_different">Идентификационный ключ для %1$s изменился. Это может означать, что кто-то пытается перехватить ваше сообщение, либо %2$s переустановил Frozen Messenger и теперь имеет новый идентификационный ключ.</string>
     <string name="NotificationMmsMessageRecord_error_downloading_mms_message">Ошибка загрузки MMS-сообщения, нажмите, чтобы повторить попытку</string>
     <string name="NotificationMmsMessageRecord_downloading_mms_message">Загрузка MMS-сообщения</string>
     <string name="VideoPlayer_error_playing_video">Ошибка воспроизведения видео</string>

@@ -25,7 +25,7 @@ Varoitus. Viestiesi ja avaimiesi tallennustilan salaus poistetaan käytöstä. S
   <string name="ApplicationPreferencesActivity_sms_enabled">Saapuvat tekstiviestit sallittu</string>
   <string name="ApplicationPreferencesActivity_tap_to_change_your_default_sms_app">Näpäytä vaihtaaksesi oletusviestisovelluksesi</string>
   <string name="ApplicationPreferencesActivity_sms_disabled">Saapuvat tekstiviestit kielletty</string>
-  <string name="ApplicationPreferencesActivity_tap_to_make_silence_your_default_sms_app">Näpäytä vaihtaaksesi Silencen oletusviestisovellukseksi</string>
+  <string name="ApplicationPreferencesActivity_tap_to_make_silence_your_default_sms_app">Näpäytä vaihtaaksesi Frozen Messengern oletusviestisovellukseksi</string>
   <string name="ApplicationPreferencesActivity_on">päällä</string>
   <string name="ApplicationPreferencesActivity_On">Päällä</string>
   <string name="ApplicationPreferencesActivity_off">pois</string>
@@ -67,11 +67,11 @@ Varoitus. Viestiesi ja avaimiesi tallennustilan salaus poistetaan käytöstä. S
   <string name="ConversationItem_group_action_left">%1$s on lähtenyt ryhmästä.</string>
   <string name="ConversationItem_click_for_details">Lisätietoja näpäyttämällä</string>
   <string name="ConversationItem_unable_to_open_media">Tiedoston avaamiseen soveltuvaa sovellusta ei löytynyt.</string>
-  <string name="ConversationItem_xmpp_address_update_silence">XMPP-osoite. Päivitä Silence saadaksesi tämän ominaisuuden.</string>
+  <string name="ConversationItem_xmpp_address_update_silence">XMPP-osoite. Päivitä Frozen Messenger saadaksesi tämän ominaisuuden.</string>
   <!--ConversationActivity-->
   <string name="ConversationActivity_initiate_secure_session_question">Aloita suojattu istunto?</string>
   <string name="ConversationActivity_initiate_secure_session_with_s_question">Aloita salattu istunto %s:n kanssa?</string>
-  <string name="ConversationActivity_detected_silence_initiate_session_question">Viesti vastaanotettu henkilöltä, joka käyttää myös Silenceä. Muodostetaanko salattu yhteys?</string>
+  <string name="ConversationActivity_detected_silence_initiate_session_question">Viesti vastaanotettu henkilöltä, joka käyttää myös Frozen Messengerä. Muodostetaanko salattu yhteys?</string>
   <string name="ConversationActivity_abort_secure_session_confirmation">Suojatun istunnon lopetuksen vahvistus</string>
   <string name="ConversationActivity_are_you_sure_that_you_want_to_abort_this_secure_session_question">Haluatko varmasti lopettaa salatun istunnon?</string>
   <string name="ConversationActivity_delete_thread_question">Poistetaanko keskustelu?</string>
@@ -477,11 +477,11 @@ Vastaanotettu avainvaihtolähetys kuuluu väärälle protokollan versiolle.</str
   <string name="preferences__default">Oletus</string>
   <string name="preferences__language">Kieli</string>
   <string name="preferences__make_default_sms_app">Aseta oletus tekstiviestisovellukseksi</string>
-  <string name="preferences__make_silence_the_default_sms_mms_app">Tee Silencestä oletusviestisovellus teksti- ja multimediaviesteille</string>
+  <string name="preferences__make_silence_the_default_sms_mms_app">Tee Frozen Messengerstä oletusviestisovellus teksti- ja multimediaviesteille</string>
   <string name="preferences__submit_debug_log">Lähetä virheenkorjausloki</string>
   <string name="preferences__support_wifi_calling">\'Wi-Fi Calling\' yhteensopivuustila</string>
   <string name="preferences__enable_if_your_device_supports_sms_mms_delivery_over_wifi">Salli jos puhelimesi käyttää Wi-Fi yhteyttä tekstiviestien/multimediaviestien toimittamiseen (salli vain jos \"Wi-Fi Calling\' on aktivoitu puhelimessasi)</string>
-  <string name="preferences__about">Tietoja Silencestä</string>
+  <string name="preferences__about">Tietoja Frozen Messengerstä</string>
   <string name="preferences__about_version">Versionumero %s</string>
   <string name="preferences__privacy_policy">Tietosuojakäytäntö</string>
   <string name="preferences_app_protection__blocked_contacts">Estetyt yhteystiedot</string>
@@ -573,10 +573,10 @@ Vastaanotettu avainvaihtolähetys kuuluu väärälle protokollan versiolle.</str
   <string name="text_secure_normal__menu_archived_conversations">Arkistoidut keskustelut.</string>
   <!--reminder_header-->
   <string name="reminder_header_sms_default_title">Käytä oletus tekstiviestisovelluksena?</string>
-  <string name="reminder_header_sms_default_text_mandatory">Silencen täytyy olla puhelimen oletusviestisovellus, jotta voit vastaanottaa viestejä.</string>
+  <string name="reminder_header_sms_default_text_mandatory">Frozen Messengern täytyy olla puhelimen oletusviestisovellus, jotta voit vastaanottaa viestejä.</string>
   <string name="reminder_header_sms_default_button">VALITSE</string>
   <string name="reminder_header_sms_import_title">Tuo järjestelmän tekstiviestit SMSSecureen?</string>
-  <string name="reminder_header_sms_import_text">Napsauta kopioidaksesi puhelimesi tekstiviestit Silencen salattuun paikalliseen tietokantaan</string>
+  <string name="reminder_header_sms_import_text">Napsauta kopioidaksesi puhelimesi tekstiviestit Frozen Messengern salattuun paikalliseen tietokantaan</string>
   <string name="reminder_header_sms_import_button">TUO</string>
   <string name="reminder_header_rate_title">Arvostele sovellus</string>
   <string name="reminder_header_rate_text">Jos pidät tästä sovelluksesta, toivomme että auttaisit meitä arvostelemalla sen.</string>
