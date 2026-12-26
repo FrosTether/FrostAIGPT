@@ -1,0 +1,181 @@
+#!/usr/bin/env python3
+"""Turn on carrier texts by tapping like a person would, on a disposable Android 15 emulator.
+
+Installs the app the way an app store does it, and the way a browser does it, which makes Android
+block SMS until restricted settings are allowed. Then a second emulator joins, and the two phones
+must start encrypting their texts without anyone tapping Encrypt.
+"""
+import os, re, subprocess, sys, time, xml.etree.ElementTree as ET
+P='tech.finux.frosted.sms'
+APK=sys.argv[1]
+STORE,BROWSER='0','4'  # PackageInstaller.PACKAGE_SOURCE_UNSPECIFIED and _DOWNLOADED_FILE
+NUMBER='5552347890'
+os.environ['ANDROID_SERIAL']='emulator-5554'
+def adb(*args):
+    return subprocess.run(['adb',*args],text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,check=True).stdout
+def nodes():
+    try:
+        adb('shell','uiautomator','dump','/sdcard/frozen-sms.xml')
+        return list(ET.fromstring(adb('shell','cat','/sdcard/frozen-sms.xml')).iter('node'))
+    except (subprocess.CalledProcessError,ET.ParseError):
+        return []
+def text(n):return n.get('text','').casefold()
+def says(s,pkg=None):return lambda n:s.casefold() in text(n) and pkg in (None,n.get('package'))
+def is_text(*options):return lambda n:text(n) in [s.casefold() for s in options]
+def click(n):
+    b=list(map(int,re.findall(r'\d+',n.get('bounds',''))))
+    adb('shell','input','tap',str((b[0]+b[2])//2),str((b[1]+b[3])//2))
+    time.sleep(1.5)
+def screen(title):
+    print('--',title)
+    for n in nodes():
+        if n.get('text') or n.get('content-desc'):
+            print('  ',n.get('package'),n.get('resource-id'),repr(n.get('text')),repr(n.get('content-desc')),n.get('enabled'))
+    sys.stdout.flush()
+def first_launch_prompt(ns):
+    """Android's own questions for a newly opened app: built for an older version, and notifications."""
+    asks_notifications=any('send you notifications' in text(n) for n in ns)
+    for n in ns:
+        rid=n.get('resource-id','')
+        if (text(n)=='ok' and n.get('package')=='android') or (asks_notifications and rid.endswith(':id/permission_allow_button')):
+            click(n);return
+def find(predicate):return next((n for n in nodes() if predicate(n)),None)
+def wait_for(predicate,desc,seconds=45):
+    end=time.monotonic()+seconds
+    while time.monotonic()<end:
+        ns=nodes()
+        n=next((x for x in ns if predicate(x)),None)
+        if n is not None:return n
+        first_launch_prompt(ns)
+        time.sleep(.5)
+    screen('failed: '+desc)
+    raise RuntimeError(desc)
+def phone_on():
+    return adb('shell','cmd','role','get-role-holders','android.app.role.SMS').strip()==P
+def ask_for_role():
+    """Tap the app's button, then choose the app in Android's own dialog. False if Android refused."""
+    click(wait_for(is_text('Choose Frozen Messenger as default SMS app'),'Default SMS button missing'))
+    time.sleep(2)
+    screen('after asking to be the default SMS app')
+    choice=find(lambda n:text(n)=='frozen messenger' and n.get('package')!=P)
+    if choice is None:return False
+    click(choice)
+    button=find(is_text('Set as default','Yes','OK'))
+    if button is not None and button.get('enabled')=='true':click(button)
+    time.sleep(3)
+    screen('after choosing Frozen Messenger')
+    return phone_on()
+def start(source):
+    subprocess.run(['adb','uninstall',P],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    adb('push',APK,'/data/local/tmp/frozen.apk')
+    print(adb('shell','pm','install','--package-source',source,'/data/local/tmp/frozen.apk').strip())
+    adb('shell','monkey','-p',P,'-c','android.intent.category.LAUNCHER','1')
+    click(wait_for(is_text('continue'),'Welcome screen'))
+    click(wait_for(is_text('phone'),'Phone tab'))
+def conversation():
+    """A text arrives, opens, says it isn't encrypted, and offers to encrypt."""
+    wait_for(lambda n:n.get('content-desc','').casefold()=='more options' and n.get('package')==P,'Conversations did not open')
+    adb('emu','sms','send',NUMBER,'hello from a normal phone')
+    click(wait_for(says('hello from a normal phone',P),'Incoming text did not appear'))
+    wait_for(is_text('Not encrypted'),'Encryption banner missing')
+    box=wait_for(lambda n:n.get('resource-id','').endswith(':id/embedded_text_editor'),'Text box missing')
+    click(box);adb('shell','input','text','plainreply')
+    click(wait_for(lambda n:n.get('resource-id','').endswith(':id/send_button'),'Send button missing'))
+    wait_for(lambda n:text(n)=='plainreply' and not n.get('resource-id','').endswith('embedded_text_editor'),'Sent text did not appear')
+    end=time.monotonic()+30
+    while 'plainreply' not in adb('shell','content','query','--uri','content://sms/sent','--projection','body') and time.monotonic()<end:time.sleep(1)
+    print('Sent texts in Android:',adb('shell','content','query','--uri','content://sms/sent','--projection','body').strip())
+    adb('shell','input','keyevent','4')
+    click(wait_for(is_text('Encrypt'),'Encrypt button missing'))
+    wait_for(says('Encrypt texts with'),'Encrypt question missing')
+    wait_for(is_text('Send request'),'Send request button missing')
+    click(wait_for(is_text('Cancel'),'Cancel button missing'))
+    wait_for(is_text('Not encrypted'),'Encryption banner did not stay')
+def check_crash():
+    crash=adb('logcat','-d','-s','AndroidRuntime:E')
+    if 'Process: '+P in crash:raise RuntimeError('App crashed:\n'+crash[-4000:])
+
+adb('logcat','-c')
+print('=== Installed like an app store does it')
+start(STORE)
+if find(says('Allow restricted settings')) is not None:raise RuntimeError('Blocked-SMS help shown for a store install')
+if not ask_for_role():raise RuntimeError('Android refused the SMS role for a store install')
+conversation()
+check_crash()
+print('Store install: SMS turned on by tapping; receive, send and the Encrypt button work.')
+
+print('=== Installed like a browser does it')
+start(BROWSER)
+wait_for(says('installed from a browser or a file'),'App did not explain the block')
+if ask_for_role():
+    print('Android did not block this install.')
+else:
+    dismiss=find(is_text('OK','Close','Cancel','Got it'))
+    if dismiss is not None:click(dismiss)
+    if find(is_text('Open app settings')) is None:adb('shell','input','keyevent','4');time.sleep(1.5)
+    click(wait_for(is_text('Open app settings'),'App settings button missing'))
+    screen('Android app settings')
+    click(wait_for(lambda n:n.get('content-desc','').casefold()=='more options','No menu in app settings'))
+    click(wait_for(is_text('Allow restricted settings'),'Allow restricted settings missing'))
+    screen('after Allow restricted settings')
+    adb('shell','input','keyevent','4');time.sleep(1.5)
+    if not ask_for_role():raise RuntimeError('SMS still blocked after following the steps in the app')
+conversation()
+check_crash()
+print('Browser install: the steps shown in the app turned SMS on.')
+
+print('=== Two phones text each other')
+def use(port):os.environ['ANDROID_SERIAL']='emulator-'+port
+def second_phone():
+    home=os.environ['ANDROID_HOME']
+    tools=os.path.join(home,'cmdline-tools','latest','bin','avdmanager')
+    subprocess.run([tools,'create','avd','--force','-n','second','-k','system-images;android-35;google_apis;x86_64','-d','pixel'],input='no\n',text=True,check=True)
+    subprocess.Popen([os.path.join(home,'emulator','emulator'),'-avd','second','-port','5556','-no-window','-gpu','swiftshader_indirect','-no-snapshot','-noaudio','-no-boot-anim'],
+                     stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    use('5556')
+    adb('wait-for-device')
+    end=time.monotonic()+420
+    while time.monotonic()<end:
+        if subprocess.run(['adb','shell','getprop','sys.boot_completed'],text=True,capture_output=True).stdout.strip()=='1':break
+        time.sleep(3)
+    else:raise RuntimeError('Second phone did not start')
+    for scale in ('window_animation_scale','transition_animation_scale','animator_duration_scale'):adb('shell','settings','put','global',scale,'0')
+    time.sleep(10)
+def turn_on_sms():
+    start(STORE)
+    if not ask_for_role():raise RuntimeError('Android refused the SMS role')
+    wait_for(lambda n:n.get('content-desc','').casefold()=='more options' and n.get('package')==P,'Conversations did not open',90)
+def open_chat(other):
+    adb('shell','am','start','-a','android.intent.action.SENDTO','-d','smsto:1555521'+other,'-p',P)
+    wait_for(lambda n:n.get('resource-id','').endswith(':id/embedded_text_editor'),'Conversation did not open')
+def send(words):
+    click(wait_for(lambda n:n.get('resource-id','').endswith(':id/embedded_text_editor'),'Text box missing'))
+    adb('shell','input','text',words)
+    click(wait_for(lambda n:n.get('resource-id','').endswith(':id/send_button'),'Send button missing'))
+def encrypted(phone):
+    end=time.monotonic()+150
+    while time.monotonic()<end:
+        ns=nodes()
+        if any(n.get('resource-id','').endswith(':id/embedded_text_editor') for n in ns) and not any(text(n) in ('not encrypted','not encrypted yet') for n in ns):return
+        time.sleep(2)
+    screen('still not encrypted on '+phone)
+    print(adb('logcat','-d','-s','AutoEncrypt','FrostedKeyRelay','SmsDecryptJob')[-4000:])
+    raise RuntimeError('Encryption did not turn on by itself on '+phone)
+second_phone()
+turn_on_sms()
+use('5554');turn_on_sms()
+open_chat('5556')
+wait_for(is_text('Not encrypted'),'New conversation does not say it is not encrypted')
+send('firsttext')
+use('5556');open_chat('5554')
+wait_for(says('firsttext',P),'First text did not arrive',90)
+encrypted('second phone')
+use('5554');encrypted('first phone')
+send('secrettext')
+use('5556');wait_for(says('secrettext',P),'Encrypted text did not arrive or open',90)
+send('secretreply')
+use('5554');wait_for(says('secretreply',P),'Encrypted reply did not arrive or open',90)
+screen('first phone at the end')
+check_crash();use('5556');check_crash()
+subprocess.run(['adb','emu','kill']);use('5554')
+print('Two phones turned encryption on by themselves and exchanged encrypted texts.')
