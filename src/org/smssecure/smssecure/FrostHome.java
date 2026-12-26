@@ -66,7 +66,7 @@ final class FrostHome {
       tab.setOnClickListener(v->select(index));
       bar.addView(tab,new LinearLayout.LayoutParams(0,-1,1));
     }
-    a.setContentView(root); select(0);
+    a.setContentView(root); select(homeTab());
   }
   private int dp(int n){return Math.round(n*a.getResources().getDisplayMetrics().density);}
   private LinearLayout column(){ LinearLayout l=new LinearLayout(a); l.setOrientation(LinearLayout.VERTICAL); return l; }
@@ -76,12 +76,14 @@ final class FrostHome {
     t.setFocusable(true); box.addView(t,-1,-2);
   }
   private void note(String s){if(!closed)Toast.makeText(a,s,Toast.LENGTH_LONG).show();}
-  /** Back closes an open chat, then returns to Phone. Phone without an unlocked WAV exits. */
+  /** Texts once SMS is on; Chat until then, so nobody lands on the SMS setup screen without asking for it. */
+  private int homeTab(){return a.phoneReady()?0:2;}
+  /** Back returns to the home tab, then leaves the app. */
   boolean back(){
-    if(selected==0 && !unlocked)return false;
-    if(selected!=0){select(0);return true;}
-    if(menu){select(0);return true;}
-    return false;
+    int home=homeTab();
+    if(selected==home)return false;
+    select(home);
+    return true;
   }
   boolean phoneVisible(){return selected==0 && a.phoneReady();}
   void refreshPhone(){
@@ -167,7 +169,7 @@ final class FrostHome {
   /** Steps for turning carrier texts on, with the reason when Android is the one refusing. */
   private void phoneSetup(LinearLayout box){
     boolean blocked=Build.VERSION.SDK_INT>=33&&(a.smsRefused()||InstallSource.blocksSms(a))&&!a.defaultPhone();
-    box.addView(label("Encrypted texts\n\nText anyone from here. When the other person has Frozen Messenger too, tap Encrypt in your conversation and your texts to each other are encrypted. Chat works without this."));
+    box.addView(label("Encrypted texts\n\nText anyone from here. When the other person has Frozen Messenger too, encryption turns on by itself after your first texts to each other. Chat works without this."));
     action(box,a.defaultPhone()?"Grant Phone permissions":"Choose Frozen Messenger as default SMS app",v->a.optInPhone());
     if(blocked){
       box.addView(label(InstallSource.blocksSms(a)
