@@ -252,5 +252,6 @@ export function roomsPanel({ ui, getApi, copy }) {
     show(card('Rooms', 'Private group chats that need a code and a PIN.', ...rows));
   }
 
-  return { open, details: openDetails };
+  const signedIn = work => () => connected() ? work() : open();
+  return { open, create: signedIn(openCreate), join: signedIn(openJoin), details: openDetails };
 }

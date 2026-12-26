@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Exercise the real Android name/password/file-picker workflow on an isolated CI emulator."""
-import subprocess, time, re, xml.etree.ElementTree as ET
+import os, subprocess, time, re, xml.etree.ElementTree as ET
 P='tech.finux.frosted.sms'
 def adb(*args):
     return subprocess.check_output(['adb',*args],text=True,stderr=subprocess.STDOUT)
@@ -16,13 +16,28 @@ def click(n):
     b=list(map(int,re.findall(r'\d+',n.get('bounds',''))))
     if len(b)!=4: raise RuntimeError('Missing bounds')
     adb('shell','input','tap',str((b[0]+b[2])//2),str((b[1]+b[3])//2))
+SHOTS='/tmp/frozen-shots'
+os.makedirs(SHOTS,exist_ok=True)
+def shot(name):
+    time.sleep(1)
+    with open(SHOTS+'/'+name+'.png','wb') as f:f.write(subprocess.check_output(['adb','exec-out','screencap','-p']))
+def scroll(ns,down):
+    """Our own screens can be taller than this small emulator."""
+    n=next((n for n in ns if n.get('package')==P and n.get('scrollable')=='true'),None)
+    if n is None:return
+    l,t,r,b=map(int,re.findall(r'\d+',n.get('bounds','')))
+    x,high,low=(l+r)//2,t+(b-t)//5,b-(b-t)//5
+    adb('shell','input','swipe',str(x),str(low if down else high),str(x),str(high if down else low),'400')
 def wait_for(predicate,desc,seconds=80,handle=None):
     end=time.monotonic()+seconds
+    tries=0
     while time.monotonic()<end:
         ns=nodes()
         result=next((n for n in ns if predicate(n)),None)
         if result is not None:return result
         if handle:handle(ns)
+        tries+=1
+        if tries%3==0:scroll(ns,tries//12%2==0)
         time.sleep(.5)
     print('Failed screen:',[(n.get('package'),n.get('resource-id'),n.get('text')) for n in nodes() if n.get('text') and n.get('password')!='true'])
     raise RuntimeError(desc)
@@ -50,10 +65,12 @@ assert_sms_denied()
 click(wait_for(is_text('continue'),'Welcome Continue'))
 click(wait_for(is_text('Chat'),'Chat tab did not appear without SMS',handle=dismiss_known))
 wait_for(is_text('Create Qoin.me / Frost.me WAV'),'Named WAV action missing')
+shot('chat-locked')
 assert_sms_denied()
 # Phone must show the optional role step, not force a permission prompt.
 click(wait_for(is_text('Phone'),'Phone tab'))
 wait_for(is_text('Choose Frozen Messenger as default SMS app'),'Default role must precede SMS permissions')
+shot('phone-setup')
 assert_sms_denied()
 click(wait_for(is_text('Continue to Chat without SMS'),'Continue without carrier SMS'))
 wait_for(is_text('Create Qoin.me / Frost.me WAV'),'Continue did not open Chat')
@@ -114,9 +131,6 @@ if len(fs)!=1:raise RuntimeError('Expected one password field')
 type_text(fs[0],'fixturepassword2026')
 adb('shell','input','keyevent','4')
 click(wait_for(is_text('Unlock'),'Confirm unlock'))
-wait_for(is_text('New chat'),'Unlock did not open Chat',seconds=90)
-wait_for(is_text('Chat sign-in'),'Sign-in recovery panel missing',seconds=90)
-click(wait_for(is_text('Account'),'Chat account missing'))
 wait_for(lambda n:'ci-alias.qoin.me' in text(n) and 'ci-alias.frost.me' in text(n) and 'ci-alias.frostchain' in text(n) and 'no receive address yet' in text(n),'Alias not restored from WAV',seconds=90)
 assert_sms_denied()
 print('Actual Android cold start with SMS denied -> create -> save -> reopen both aliases passed; Phone role remains optional.')
@@ -134,6 +148,7 @@ def encrypted_audio():
         click(wait_for(is_text('Open audio from Messenger'),'Open audio action missing'))
         click(wait_for(lambda n:text(n)==name+'.m4a' and 'documentsui' in n.get('package',''),'Recompressed audio not visible in picker',seconds=70))
     click(wait_for(is_text('Meta'),'Meta tab'))
+    shot('meta')
     click(wait_for(is_text('Share my audio address'),'Share address action missing'))
     share_and_pick('frosted-address')
     wait_for(lambda n:online_id.casefold() in text(n),'Address with our own fOTR ID not read from AAC',seconds=120)
@@ -155,25 +170,15 @@ def encrypted_audio():
 encrypted_audio()
 click(wait_for(is_text('Close'),'Message did not close'))
 click(wait_for(is_text('Chat'),'Chat tab'))
-# The bundled XMPP client must reach its sign-in form inside the app's own WebView.
-wait_for(is_text('Quantum'),'Missing Quantum option')
-wait_for(is_text('Chat sign-in'),'XMPP sign-in form did not load',seconds=90)
-wait_for(lambda n:'create an account with hot-chilli' in (text(n)+n.get('content-desc','').casefold()),'Provider registration missing')
-click(wait_for(is_text('Close'),'Cannot close sign-in'))
-click(wait_for(is_text('New chat'),'Sign-in retry missing'))
-wait_for(is_text('Chat sign-in'),'Sign-in retry failed')
-print('Bundled XMPP client loaded its sign-in form.')
-click(wait_for(is_text('Account'),'Open chat options'))
+shot('chat-unlocked')
+# Chat opens straight to local controls: no account, no server sign-in.
 wait_for(is_text('Share my FrostOpus key'),'FrostOpus public export missing')
 wait_for(is_text('Import FrostOpus key'),'FrostOpus import missing')
-click(wait_for(is_text('Reload sign-in'),'Reload sign-in control missing'))
-wait_for(is_text('Chat sign-in'),'XMPP sign-in form did not reload',seconds=90)
-click(wait_for(is_text('Account'),'Native escape missing'))
-wait_for(is_text('Open XMPP chat'),'Native escape did not restore the unlocked Chat menu')
-click(wait_for(is_text('Open XMPP chat'),'Could not reopen Chat'))
-wait_for(is_text('New chat'),'Return to chat failed')
+if any('sign-in' in text(n) or 'xmpp' in text(n) for n in nodes()):raise RuntimeError('Chat still asks for an account')
 click(wait_for(is_text('Phone'),'Switch to optional phone'))
-back_until(is_text('New chat'),'Back from Phone did not return to chat')
+wait_for(is_text('Choose Frozen Messenger as default SMS app'),'Phone setup missing after unlock')
+click(wait_for(is_text('Chat'),'Chat tab'))
+wait_for(is_text('Share my FrostOpus key'),'Chat did not reopen unlocked')
 assert_sms_denied()
 # Turning Phone on must keep the identity that the saved WAV holds, not make a new one.
 adb('shell','cmd','role','add-role-holder','android.app.role.SMS',P)

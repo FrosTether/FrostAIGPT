@@ -298,7 +298,8 @@ public class Util {
   @SuppressLint("NewApi")
   public static boolean isDefaultSmsProvider(Context context){
     return (Build.VERSION.SDK_INT < Build.VERSION_CODES.KITKAT) ||
-      (context.getPackageName().equals(Telephony.Sms.getDefaultSmsPackage(context)));
+      (context.getPackageName().equals(Telephony.Sms.getDefaultSmsPackage(context))) ||
+      DefaultSmsApp.holdsRole(context);
   }
 
   public static int getCurrentApkReleaseVersion(Context context) {

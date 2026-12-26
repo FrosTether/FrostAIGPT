@@ -16,7 +16,7 @@ A Qoin wallet address is an ML-DSA-65 key. ML-DSA signs and cannot decrypt, so a
 
 Layouts are in the comments of `FrostAudio.java` and `FrostAudioModem.java`. A fresh X25519 key and ML-KEM-768 both feed the message key, so an attacker needs to break both. AES-256-GCM seals the content, and the sender signs it with ML-DSA-87 for that one recipient. The sender's name is inside the sealed part.
 
-The data is in the sound itself, not in file metadata, so it survives recompression. `tools/frostaudio/AudioTest.java` sends it through ffmpeg: AAC down to 32 kbps, MP3 down to 48 kbps and Opus down to 24 kbps all open. Opus voice mode at 16 kbps does not. Messenger's own processing has not been measured. A text takes about 30 seconds of audio, a 20-second voice message about 100.
+The data is in the sound itself, not in file metadata, so it survives recompression. `tools/frostaudio/AudioTest.java` sends it through ffmpeg: AAC down to 32 kbps, MP3 down to 48 kbps and Opus down to 24 kbps all open. Opus voice mode at 16 kbps does not. Opus at 24 kbps is near the limit; the reader gives up on the tones it heard badly, which is what keeps it working there. Audio made by version 227 must keep opening, so a new sound layout needs a new header version. Messenger's own processing has not been measured. A text takes about 30 seconds of audio, a 20-second voice message about 100.
 
 ## Limits
 
