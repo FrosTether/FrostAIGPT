@@ -53,6 +53,8 @@ export function homeScreen({ ui, getClient, rooms, socials, phone, backup, copy,
   };
   const starSlot = () => 'frosted_stars:' + me();
   const stars = () => { try { return new Set(JSON.parse(localStorage.getItem(starSlot()))); } catch { return new Set(); } };
+  // Without a chosen name Converse shows the whole address; the part before @ reads better.
+  const nameOf = model => { const shown = model.getDisplayName?.() || me(); return JID.test(shown) ? shown.split('@')[0] : shown; };
   const online = contact => ONLINE.includes(contact.getStatus());
 
   // ---- pieces ----
@@ -127,7 +129,7 @@ export function homeScreen({ ui, getClient, rooms, socials, phone, backup, copy,
     const jid = contact.get('jid'), chat = state().chatboxes.get(jid), last = chat?.messages?.filter(m => m.get('body') || m.get('plaintext')).at(-1);
     const text = last && (last.get('plaintext') || last.get('body') || last.get('message'));
     return {
-      jid, contact, chat, name: contact.getDisplayName(), online: online(contact), starred: starred.has(jid),
+      jid, contact, chat, name: nameOf(contact), online: online(contact), starred: starred.has(jid),
       unread: chat?.get('num_unread') || 0,
       time: text ? new Date(last.get('time')).getTime() : 0,
       preview: text ? (last.get('sender') === 'me' ? 'You: ' : '') + text
@@ -178,7 +180,7 @@ export function homeScreen({ ui, getClient, rooms, socials, phone, backup, copy,
   }
   function requestRow(contact) {
     return row('q:' + contact.get('jid'), () => {
-      const jid = contact.get('jid'), shown = contact.getDisplayName(), name = shown === jid ? jid.split('@')[0] : shown;
+      const jid = contact.get('jid'), name = nameOf(contact);
       const act = async (e, work) => {
         const all = e.currentTarget.parentNode.querySelectorAll('button');
         all.forEach(b => { b.disabled = true; });
@@ -222,7 +224,7 @@ export function homeScreen({ ui, getClient, rooms, socials, phone, backup, copy,
         button('fk-gold', '', openAdd, 'Add your first friend')]));
     const profile = s.profile;
     if (profile) {
-      paintFace(myFace, profile, profile.getDisplayName?.() || own);
+      paintFace(myFace, profile, nameOf(profile));
       myDot.className = 'fz-dot ' + (profile.get('show') || profile.get('presence') || profile.getStatus?.() || 'online');
     }
     place();
@@ -268,7 +270,7 @@ export function homeScreen({ ui, getClient, rooms, socials, phone, backup, copy,
     return c;
   }
   async function openProfile(jid) {
-    const contact = state().roster.get(jid), name = contact.getDisplayName();
+    const contact = state().roster.get(jid), name = nameOf(contact);
     const links = el('div', { className: 'fk-list' });
     const c = profileCard(name, (STATUS_TEXT[contact.getStatus()] || 'Offline') + ' · ' + jid, contact, links,
       button('fk-gold', '', () => openChat(jid), 'Message'));
@@ -282,7 +284,7 @@ export function homeScreen({ ui, getClient, rooms, socials, phone, backup, copy,
   }
   function openSpots() {
     const own = me();
-    socials.openSpots(state().roster.filter(c => c.get('jid') !== own && !c.get('requesting')).map(c => ({ name: c.getDisplayName(), jid: c.get('jid') })));
+    socials.openSpots(state().roster.filter(c => c.get('jid') !== own && !c.get('requesting')).map(c => ({ name: nameOf(c), jid: c.get('jid') })));
   }
   function openMe() {
     const profile = state().profile, address = me();
@@ -295,17 +297,25 @@ export function homeScreen({ ui, getClient, rooms, socials, phone, backup, copy,
     paint(profile.get('show') || 'online');
     const row = (label, run) => button('fk-row', '', run, label);
     const modal = name => () => { close(); api().modal.show(name, { model: profile }); };
+    const editProfile = async () => {
+      close();
+      await api().modal.show('converse-profile-modal', { model: profile });
+      // The dialog opens on its status page, which this sheet already covers.
+const dialog = document.querySelector('converse-profile-modal');
+      await dialog?.updateComplete;
+      dialog?.querySelector('#profile-tab')?.click();
+    };
     const share = button('fk-gold', '', async () => {
       const done = await copy(inviteText(address));
       c.status(done ? 'Invite copied. Paste it to a friend.' : 'Couldn’t copy. Your address is ' + address, !done);
     }, 'Copy my invite');
-    const c = profileCard(profile.getDisplayName?.() || address, address, profile, pick, share,
+    const c = profileCard(nameOf(profile), address, profile, pick, share,
       el('div', { className: 'fk-list' },
-        row('Photo and name', modal('converse-profile-modal')),
+        row('Photo and name', editProfile),
         row('My socials', () => socials.openMine()),
         ...(phone.ready() ? [row('Phone number', () => phone.open())] : []),
         row('Chat backup', () => backup.open()),
-        row('Settings', modal('converse-user-settings-modal')),
+        row('Advanced', modal('converse-user-settings-modal')),
         row('Sign out', () => { close(); api().user.logout(); })));
     show(c);
   }

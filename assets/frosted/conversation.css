@@ -90,3 +90,12 @@ body.frosted .conversejs converse-muc form.chat-message-form.chat-message-form.c
 .conversejs .reaction-picker .reaction-item:active { transform: scale(1.35); }
 .conversejs .reaction-picker .dropdown-menu { position: fixed !important; inset: auto 12px 146px 12px !important; transform: none !important; }
 .conversejs .chat-message-form textarea.chat-textarea, .conversejs .chat-message-form textarea.chat-textarea:focus { border: 0 !important; background: none !important; box-shadow: none !important; }
+
+/* Converse's own dialogs. Its contact list stays loaded behind the home screen, so keep it out of sight. */
+.fz-home converse-controlbox { visibility: hidden; }
+.conversejs .modal-content { background: #19181c !important; border: 1px solid var(--line) !important; overflow: hidden; }
+.conversejs .modal-header { background: none !important; border-bottom: 1px solid rgba(214, 178, 74, .22) !important; }
+.conversejs .modal-header .modal-title { color: #f6f1e2 !important; font-weight: 700; }
+.conversejs .modal-header .btn svg, .conversejs .modal-header converse-icon svg { fill: #ffdc6b !important; }
+.conversejs .modal-footer { border-top: 0 !important; }
+.conversejs .modal-footer .btn { border-radius: 999px !important; }
