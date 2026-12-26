@@ -11,7 +11,7 @@ const aliases: Record<ID, RegExp> = {
   gemini: /\bgemini\b/i, xai: /\b(grok|xai)\b/i, meta: /\bmuse\b/i,
 };
 // Gemini leads where it's strong and is the first fallback elsewhere (Jacob, Dec 20).
-const ordering: Record<string,ID[]> = {
+export const ordering: Record<string,ID[]> = {
   writing: ["anthropic","gemini","openai","meta","xai"],
   code: ["openai","gemini","anthropic","xai","meta"],
   visual: ["gemini","openai","anthropic","xai","meta"],
@@ -38,12 +38,17 @@ export async function check(id: ID, connected: boolean, chosen: string|undefined
     return model?{id,model,state:"listed"}:{id,state:"empty"};
   }catch{return {id,state:"error"}}
 }
+/** The kind of question (code, writing, visual, critique, ideas or general), from local examples only. */
+export function intentOf(draft:string, picture=false, build=false): string {
+  const fragment=draft.trim().slice(0,480);
+  const terms=fragment.toLowerCase().match(/[\p{L}]+/gu) || [];
+  const guess=intent.predict(fragment)?.row.a ?? terms.map(x=>intent.predict(x)?.row.a).find(Boolean);
+  return picture?"visual":build?"code":guess || "general";
+}
 export function recommend(rows:Status[], draft:string, picture=false, build=false){
   const fragment=draft.trim().slice(0,480);
   const named=(Object.keys(aliases) as ID[]).filter(id=>aliases[id].test(fragment));
-  const terms=fragment.toLowerCase().match(/[\p{L}]+/gu) || [];
-  const guess=intent.predict(fragment)?.row.a ?? terms.map(x=>intent.predict(x)?.row.a).find(Boolean);
-  const mode=picture?"visual":build?"code":guess || "general";
+  const mode=intentOf(draft,picture,build);
   const choices = new Set(rows.filter(r=>r.state==="listed"&&r.model).map(r=>r.id));
   const explicit=named.length===1&&choices.has(named[0]);
   const pick = explicit ? named[0] : ordering[mode].find(id=>choices.has(id));

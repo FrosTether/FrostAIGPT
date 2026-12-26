@@ -13,6 +13,8 @@ import { PLANS, resolvePlan, checkAsk, checkFeature, ownerIds, type Plan, type P
 import { chooseKey, claim, settle, priceOf, costCents, monthStart, usageReport, ENV_KEY, type D1Like } from "../lib/billing.ts";
 import { ADAPTERS, ask, listModels, explainFailure, generateImage, imageModels, IMAGE_PROVIDERS, type ImageProvider, type Turn, type Img } from "../lib/providers.ts";
 import { seal, open } from "../lib/vault.ts";
+import { FROZEN_ID, FROZEN_LABEL, MERGE_PROMPT, loadLearned, recordVote, forgetLearned, mergeWithFrozen, route as frozenRoute, type Route as FrozenRoute } from "../lib/frozen.ts";
+import { intentOf } from "./client/waiv-route.ts";
 import { QOINME_HTML } from "../lib/qoinme.ts";
 import { signBlob, openBlob, pkceS256, allowedRedirect, SCOPE, CODE_MS, ACCESS_MS, REFRESH_MS, REQUEST_MS, VERIFIER_RE, CHALLENGE_RE } from "../lib/oauth.ts";
 import { connectorName, connectorUrl, CONNECTOR_PREFIX, MAX_CONNECTORS, MCP_PROVIDERS, PRESETS, type Connector } from "../lib/connectors.ts";
@@ -42,6 +44,9 @@ export interface Env extends PayEnv {
   SOURCE_REPO?: string; // default FrosTether/FrostAIGPT
   SOURCE_BRANCH?: string; // default main
   CHAIN_URL?: string; // Frost.it chain explorer JSON, default https://see.finux.tech/api/chain
+  FROZEN_AI_URL?: string; // optional: https base of the real Frozen AI server (OpenAI-compatible); unset = local stand-in router
+  FROZEN_AI_KEY?: string; // optional secret for that server
+  FROZEN_AI_MODEL?: string; // optional, default frozen-ai
   [k: string]: unknown;
 }
 
@@ -473,8 +478,8 @@ async function handleImage(req: Request, env: Env, db: D1Like, user: User, deps:
   return err(400, last);
 }
 
-/** opts.system is for the server's own callers (Cookie); the browser can never set it. */
-async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: Deps, now: number, opts: { system?: string } = {}): Promise<Response> {
+/** opts.system and opts.internal are for the server's own callers (Cookie, the MCP tool); the browser can never set them. */
+async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: Deps, now: number, opts: { system?: string; internal?: boolean } = {}): Promise<Response> {
   const b = await body<{ room: string; prompt: string; requestId: string; providers: (ProviderPick & { role?: string })[]; crossReview: boolean; retry: boolean; attachments: InAtt[]; mode?: string; waiv?: boolean; admins?: unknown; governor?: unknown; intent?: string }>(req, MAX_ASK_BODY);
   // Runner: Claude plans, ChatGPT does the work, Claude checks it and gives the final answer.
   const runner = b.mode === "runner";
@@ -510,12 +515,37 @@ async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: D
   const plan = await loadPlan(db, env, user.id, now);
   const already = await db.prepare(`SELECT 1 AS x FROM usage_ledger WHERE user_id=? AND request_id=? LIMIT 1`).bind(user.id, requestId).first();
   const recent = await asksLastHour(db, user.id, now);
+  // Frozen AI (the first model): it decides which of the connected AIs answer, then merges
+  // their answers. The browser sends every AI it may use; only the ones Frozen AI picks run.
+  const frozen = b.mode === "frozen" && !chain && !opts.system;
+  // On Free, Frozen AI picks; choosing the AIs yourself is part of Light and Pro (Jacob, Dec 25).
+  if (!plan.pickModels && !frozen && !opts.system && !opts.internal && (picks.length || b.waiv !== true)) {
+    return err(402, "On Free, Frozen AI picks the AIs for each question. Choosing them yourself, side by side, chains and Runner are part of Light and Pro.", { code: "upgrade_required" });
+  }
+  let routed: FrozenRoute | null = null;
+  if (frozen) {
+    if (!picks.length) return err(400, "Connect an AI first, then Frozen AI can pick one for each question.", { code: "no_key" });
+    if (!already && recent >= plan.asksPerHour) return err(429, "Hourly question limit reached. Try again later.", { code: "limit_reached" });
+    const unique = picks.filter((p, i) => picks.findIndex((x) => x.id === p.id) === i);
+    // Only AIs that can answer on this account: its own key, or the owner's server keys for the owner.
+    const usable: ProviderPick[] = [];
+    for (const p of unique) if ((await userKey(db, env, user.id, p.id)) || (plan.id === "owner" && env[ENV_KEY[p.id]])) usable.push(p);
+    const candidates = usable.length ? usable : unique;
+    // The same question asked again (a double tap, a dropped connection) goes to the same AIs.
+    const before = already ? (await db.prepare(`SELECT provider FROM usage_ledger WHERE user_id=? AND request_id=?`).bind(user.id, requestId).all<{ provider: string }>()).results.map((r) => r.provider) : [];
+    const learned = await loadLearned(db, env.FINUX_VAULT, user.id);
+    routed = before.length && candidates.some((c) => before.includes(c.id))
+      ? { picks: candidates.filter((c) => before.includes(c.id)), intent: intentOf(prompt, parsed.files.some((f) => f.kind === "image"), b.intent === "build"), by: "stand-in", reason: "same question" }
+      : await frozenRoute({ env, owner: user.id, prompt, candidates, maxProviders: plan.maxProvidersPerAsk, picture: parsed.files.some((f) => f.kind === "image"), build: b.intent === "build", learned, fetchImpl: deps.fetchImpl });
+    picks.splice(0, picks.length, ...routed.picks);
+    roles.splice(0, roles.length, ...routed.picks.map(() => ""));
+  }
   // Amber joins any mode but the chains, free, and doesn't count toward the model limit.
   const waiv = b.waiv === true && !chain;
   const gate = waiv && !picks.length
     ? (already || recent < plan.asksPerHour ? { ok: true as const } : { ok: false as const, code: "limit_reached", message: "Hourly question limit reached. Try again later." })
     : checkAsk(plan, picks.map((p) => p.id), {
-    crossReview: !!b.crossReview && !chain,
+    crossReview: !!b.crossReview && !chain && !frozen,
     asksInLastHour: already ? 0 : recent, // a retry of the same question isn't a new ask
   });
   if (!gate.ok) return err(gate.code === "upgrade_required" ? 402 : 429, gate.message, { code: gate.code });
@@ -569,7 +599,12 @@ async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: D
   // Only models that answered can review. GPT contributes its answer to the team.
   let reviews: ProviderOutcome[] = [];
   const answered = results.filter((r): r is Extract<ProviderOutcome, { ok: true }> => r.ok);
-  if (b.crossReview && answered.length >= 2) {
+  if (frozen && answered.length >= 2) {
+    const merged = await mergeAnswers({ db, env, plan, user, room, requestId, prompt, answered, history, output, system: sys, deps, now });
+    const mine = await waivP;
+    return json(200, { requestId, governor: stats, results: mine ? [...results, mine] : results, reviews: merged ? [merged] : [], frozen: routed && frozenInfo(routed) });
+  }
+  if (b.crossReview && answered.length >= 2 && !frozen) {
     const { ids, adminReview } = teamReviewers(answered.map(a => a.provider), b.admins);
     const reviewers = ids.map(id => answered.find(a => a.provider === id)!);
     const reviewPrompt = adminReview
@@ -594,7 +629,45 @@ async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: D
       s.status === "fulfilled" ? s.value : { provider: reviewers[i].provider, model: reviewers[i].model, ok: false, code: "internal", message: "Review failed." });
   }
   const mine = await waivP;
-  return json(200, { requestId, governor: stats, results: mine ? [...results, mine] : results, reviews });
+  return json(200, { requestId, governor: stats, results: mine ? [...results, mine] : results, reviews, ...(routed ? { frozen: frozenInfo(routed) } : {}) });
+}
+
+const frozenInfo = (r: FrozenRoute) => ({ by: r.by, intent: r.intent, reason: r.reason, picked: r.picks.map((p) => p.id) });
+
+/**
+ * Frozen AI's merged answer: one answer built from the best parts of the others, saved as the
+ * question's final word. The real Frozen AI server writes it when it's online (no charge to the
+ * person); until then the first AI Frozen AI picked writes it on the person's own key.
+ */
+async function mergeAnswers(a: {
+  db: D1Like; env: Env; plan: Plan; user: User; room: string; requestId: string; prompt: string;
+  answered: Extract<ProviderOutcome, { ok: true }>[]; history: Turn[]; output: number; system: string; deps: Deps; now: number;
+}) {
+  const reviewId = `${a.requestId}:review`;
+  const answers = a.answered.map((x) => ({ label: x.label ?? ADAPTERS[x.provider].label, text: x.text }));
+  const text = await mergeWithFrozen(a.env, a.user.id, a.prompt, answers, a.output, a.deps.fetchImpl);
+  if (text) {
+    const model = typeof a.env.FROZEN_AI_MODEL === "string" && MODEL_RE.test(a.env.FROZEN_AI_MODEL) ? a.env.FROZEN_AI_MODEL : "frozen-ai";
+    await a.db.prepare(`INSERT OR IGNORE INTO posts (owner, repo, room, author, body, sent, request_id, kind, provider, model) VALUES (?, NULL, ?, ?, ?, ?, ?, 'review', ?, ?)`)
+      .bind(a.user.id, a.room, FROZEN_LABEL, text.slice(0, 200_000), a.now, reviewId, FROZEN_ID, model).run();
+    const saved = await a.db.prepare(`SELECT id, body FROM posts WHERE owner=? AND room=? AND request_id=? AND kind='review' AND author=?`)
+      .bind(a.user.id, a.room, reviewId, FROZEN_LABEL).first<{ id: number; body: string }>();
+    return { provider: FROZEN_ID, model, label: FROZEN_LABEL, ok: true as const, postId: saved?.id ?? 0, text: saved?.body ?? text, sponsored: false, costCents: 0 };
+  }
+  const lead = a.answered[0];
+  const history: Turn[] = [
+    ...a.history,
+    ...answers.map((x) => ({ role: "assistant" as const, text: x.text, author: x.label })),
+    { role: "user" as const, text: MERGE_PROMPT, author: a.user.name },
+  ];
+  const chars = history.reduce((n, t) => n + t.text.length, a.system.length);
+  try {
+    return await runProvider({ db: a.db, env: a.env, plan: a.plan, user: a.user, room: a.room, requestId: reviewId, kind: "review", output: a.output,
+      pick: { id: lead.provider, model: lead.model }, history, promptChars: chars, deps: a.deps, now: a.now, system: a.system,
+      label: `${FROZEN_LABEL} · via ${ADAPTERS[lead.provider].label}` });
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -859,7 +932,7 @@ async function callTool(env: Env, db: D1Like, user: User, name: string, args: an
     if (providers.length >= plan.maxProvidersPerAsk) break;
   }
   if (!providers.length) return text(want in AI_NAMES ? `Add your ${ADAPTERS[AI_NAMES[want]].label} API key in Finux Settings first.` : "Add an AI API key in Finux Settings (frozengpt.finux.tech) first.", true);
-  const r = await handleAsk(new Request("https://internal/api/ask", { method: "POST", body: JSON.stringify({ room: "private", prompt: question, requestId: crypto.randomUUID(), providers, crossReview: false }) }), env, db, user, deps, now);
+  const r = await handleAsk(new Request("https://internal/api/ask", { method: "POST", body: JSON.stringify({ room: "private", prompt: question, requestId: crypto.randomUUID(), providers, crossReview: false }) }), env, db, user, deps, now, { internal: true });
   const j: any = await r.json();
   if (!r.ok) return text(j.error ?? "Finux couldn't answer.", true);
   const parts = (j.results ?? []).map((x: any) => `**${ADAPTERS[x.provider as ProviderId]?.label ?? x.provider}** (${x.model}):\n${x.ok ? x.text : `couldn't answer: ${x.message}`}`);
@@ -1133,6 +1206,33 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
     if (req.method === "POST" && path === "/api/ask") return handleAsk(req, env, db, user, deps, now);
     if (path.startsWith("/api/cookie/")) return handleCookie(req, env, db, user, url, deps, now);
     if (req.method === "POST" && path === "/api/images") return handleImage(req, env, db, user, deps, now);
+
+    // Frozen AI learns which AI suits which kind of question from the person's own 👍 and 👎.
+    if (path === "/api/frozen") {
+      if (req.method === "GET") {
+        const l = await loadLearned(db, env.FINUX_VAULT, user.id);
+        return json(200, { online: typeof env.FROZEN_AI_URL === "string" && env.FROZEN_AI_URL.startsWith("https://"), learned: l.s, votes: Object.keys(l.votes).length });
+      }
+      if (req.method === "DELETE") { await forgetLearned(db, user.id); return json(200, { ok: true }); }
+    }
+    if (req.method === "POST" && path === "/api/frozen/vote") {
+      if (!env.FINUX_VAULT) return err(503, "Frozen AI can't save what it learns on this server yet.");
+      const b = await body<{ postId: unknown; vote: unknown }>(req, 2_000);
+      const postId = Number(b.postId);
+      const vote = b.vote === "up" ? 1 : b.vote === "down" ? -1 : 0;
+      if (!Number.isSafeInteger(postId) || postId <= 0 || !vote) return err(400, "Bad vote.");
+      const post = await db.prepare(`SELECT owner, room, request_id, kind, provider FROM posts WHERE id=?`).bind(postId)
+        .first<{ owner: string; room: string; request_id: string | null; kind: string | null; provider: string | null }>();
+      if (!post || !post.request_id || (post.kind !== "answer" && post.kind !== "pass") || !PROVIDERS.includes(post.provider as ProviderId)) return err(404, "That answer can't be rated.");
+      if ((await roomAccess(db, user.id, post.room)) === "none" || (!isTeam(post.room) && post.owner !== user.id)) return err(404, "That answer can't be rated.");
+      const q = await db.prepare(`SELECT body, request_id FROM posts WHERE owner=? AND room=? AND request_id=? AND kind='question'`).bind(post.owner, post.room, post.request_id)
+        .first<{ body: string; request_id: string }>();
+      if (!q) return err(404, "That answer can't be rated.");
+      const pictures = await db.prepare(`SELECT 1 AS x FROM attachments WHERE owner=? AND room=? AND request_id=? AND kind='image' LIMIT 1`).bind(post.owner, post.room, post.request_id).first();
+      const kind = intentOf(q.body, !!pictures, false);
+      const l = await recordVote(db, env.FINUX_VAULT, user.id, postId, kind, post.provider as ProviderId, vote as 1 | -1, now);
+      return json(200, { ok: true, intent: kind, counts: l.s[kind] });
+    }
 
     if (req.method === "GET" && path === "/api/posts") {
       const room = normRoom(url.searchParams.get("room") ?? "private");
