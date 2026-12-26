@@ -2,9 +2,11 @@ package org.smssecure.smssecure;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.database.Cursor;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
+import android.provider.ContactsContract.CommonDataKinds.Phone;
 import android.support.v7.app.AlertDialog;
 import android.text.InputType;
 import android.view.View;
@@ -21,7 +23,7 @@ import org.smssecure.smssecure.util.Base64;
 
 /** A shared shell, with no JavaScript access to SMS, keys, file paths or Android intents. */
 final class FrostHome {
-  private static final int OPEN=0x3E10, SAVE=0x3E11, CHAT_PICK=0x3E12, CHAT_SAVE=0x3E13;
+  private static final int OPEN=0x3E10, SAVE=0x3E11, CHAT_PICK=0x3E12, CHAT_SAVE=0x3E13, CHAT_CONTACT=0x3E14;
   private static final int MAX_CHAT_BACKUP=4*1024*1024;
   private static final int GOLD=0xffffcc1a;
   private static final String HOST="appassets.androidplatform.net";
@@ -188,6 +190,11 @@ final class FrostHome {
       }
       return true;
     }
+    if(request==CHAT_CONTACT){
+      Uri picked=result==Activity.RESULT_OK&&data!=null?data.getData():null;
+      if(picked!=null&&"content".equals(picked.getScheme()))usePickedNumber(picked);
+      return true;
+    }
     if(request==CHAT_SAVE){
       byte[] bytes=pendingChatBackup;pendingChatBackup=null;
       Uri dest=result==Activity.RESULT_OK&&data!=null?data.getData():null;
@@ -236,6 +243,23 @@ final class FrostHome {
       }).show();
     return true;
   }
+  /** The system picker grants access to this one row, so no contacts permission is needed. */
+  private void usePickedNumber(Uri row){
+    final WebView target=web;
+    if(target==null)return;
+    new Thread(()->{
+      String number=null;
+      try(Cursor c=a.getContentResolver().query(row,new String[]{Phone.NORMALIZED_NUMBER,Phone.NUMBER},null,null,null)){
+        if(c!=null&&c.moveToFirst())number=c.isNull(0)?c.getString(1):c.getString(0);
+      }catch(Exception ignored){}
+      final String value=number;
+      a.runOnUiThread(()->{
+        if(closed||!unlocked||web!=target||!localChatPage(target.getUrl()))return;
+        if(value==null){note("Could not read that contact's number.");return;}
+        target.evaluateJavascript("window.frostedPhone && window.frostedPhone.picked("+JSONObject.quote(value)+")",null);
+      });
+    },"PickedNumber").start();
+  }
   private WebResourceResponse resource(String url){
     Uri uri=Uri.parse(url);
     if(!HOST.equals(uri.getHost()))return "https".equals(uri.getScheme())?null:empty();
@@ -259,6 +283,9 @@ final class FrostHome {
       action(online,"fOTR · Chat backup",v->{
         if(web!=null)web.evaluateJavascript("window.frostedKeys && window.frostedKeys.open()",null);
       });
+      action(online,"Phone number · Find people",v->{
+        if(web!=null)web.evaluateJavascript("window.frostedPhone && window.frostedPhone.open()",null);
+      });
     }
     web=new WebView(a);
     WebSettings settings=web.getSettings();
@@ -267,7 +294,8 @@ final class FrostHome {
     settings.setDomStorageEnabled(true);settings.setJavaScriptEnabled(true);
     settings.setGeolocationEnabled(false);
     settings.setMediaPlaybackRequiresUserGesture(true);
-    // The only bridge writes a user-selected backup through Android SAF.
+    // The only bridge writes a user-selected backup through Android SAF and
+    // opens the system contact picker, which returns one number the user taps.
     // It does not expose SMS, private keys, paths or account credentials.
     web.addJavascriptInterface(new ChatBackupBridge(web),"FrostedBackup");
     web.setWebChromeClient(new WebChromeClient(){
@@ -296,6 +324,13 @@ final class FrostHome {
   private final class ChatBackupBridge{
     private final WebView sender;
     ChatBackupBridge(WebView sender){this.sender=sender;}
+    @JavascriptInterface public void pickContact(){
+      a.runOnUiThread(()->{
+        if(closed||!unlocked||web!=sender||selected!=2||!localChatPage(sender.getUrl()))return;
+        try{a.startActivityForResult(new Intent(Intent.ACTION_PICK,Phone.CONTENT_URI),CHAT_CONTACT);}
+        catch(Exception e){note("No contacts app available.");}
+      });
+    }
     @JavascriptInterface public void saveBackup(String base64){
       if(base64==null||base64.length()>MAX_CHAT_BACKUP*4/3+4)return;
       byte[] decoded;

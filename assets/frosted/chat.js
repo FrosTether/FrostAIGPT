@@ -1,5 +1,6 @@
 import converse from './converse/converse.min.js';
 import { makeSoundKey, openSoundKey, wavToBase64 } from './fotr.js';
+import { phonePanel } from './phone.js';
 const bridge = window.FrostedBackup;
 let api = null;
 const bare = jid => String(jid || '').split('/')[0].toLowerCase();
@@ -170,3 +171,8 @@ function openMenu() {
   show(card('fOTR backups', 'Backup files are private credentials, not chat messages. Phone identity is managed in the native tab. Chat backup fingerprints do not verify peers; check OMEMO devices separately.', ...rows));
 }
 window.frostedKeys={open:openMenu};
+window.frostedPhone=phonePanel({
+  ui:{el,field,card,show,close}, bridge,
+  account:()=>api && api.connection.connected() ? bare(api.user.jid()) : '',
+  openChat:jid=>api.chats.open(jid)
+});
