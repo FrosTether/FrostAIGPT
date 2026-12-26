@@ -2,9 +2,30 @@
 set -euo pipefail
 APK="$RUNNER_TEMP/frosted-messenger/Frosted-Messenger-internal.apk"
 PACKAGE=tech.finux.frosted.sms
-adb install "$APK"
+USER_ID="$(adb shell am get-current-user | tr -d '\r')"
+test -n "$USER_ID"
+adb install --user "$USER_ID" "$APK"
+adb shell pm path --user "$USER_ID" "$PACKAGE"
+# Resolve the normal installed launcher before launching it explicitly.
+# This avoids an implicit start's CATEGORY_DEFAULT restriction.
+COMPONENT=""
+for attempt in $(seq 1 10); do
+  RESOLVED="$(adb shell cmd package resolve-activity --brief --user "$USER_ID" -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p "$PACKAGE" | tr -d '\r')"
+  printf '%s\n' "$RESOLVED"
+  COMPONENT="$(printf '%s\n' "$RESOLVED" | grep -E "^$PACKAGE/" | tail -1 || true)"
+  if [ -n "$COMPONENT" ]; then break; fi
+  sleep 1
+done
+if [ -z "$COMPONENT" ]; then
+  echo "Installed APK exposes no resolvable launcher for current Android user"
+  adb shell cmd package query-activities --brief --user "$USER_ID" -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p "$PACKAGE" || true
+  "$ANDROID_HOME/build-tools/27.0.0/aapt" dump badging "$APK" | grep -E '^package:|^application-label:|^launchable-activity:' || true
+  adb shell dumpsys package "$PACKAGE" | sed -n '1,180p'
+  exit 1
+fi
+echo "Resolved installed app launcher: $COMPONENT"
 adb logcat -c
-adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p "$PACKAGE" | tee "$RUNNER_TEMP/frosted-launch.txt"
+adb shell am start -W --user "$USER_ID" -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$COMPONENT" | tee "$RUNNER_TEMP/frosted-launch.txt"
 grep -q 'Status: ok' "$RUNNER_TEMP/frosted-launch.txt"
 sleep 6
 adb shell pidof "$PACKAGE"
