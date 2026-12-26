@@ -5,6 +5,8 @@
 // and its plaintext is JSON with the XMPP login and the fOTR identity key pair.
 // Chat messages themselves stay on OMEMO's double ratchet (per-message keys).
 
+import { demodulate } from './demodulate.js';
+
 const MAGIC = [0x46, 0x4f, 0x54, 0x52, 0x31]; // "FOTR1"
 const ALG = 1;
 const ITERATIONS = 600000;
@@ -115,7 +117,8 @@ export async function makeSoundKey({ jid, password, passphrase, existing }) {
     if (!validAlias(existing.qoinAlias)) throw new Error('Invalid Qoin.me alias in backup.');
     data.qoinAlias = existing.qoinAlias;
   }
-  if (existing?.frostchain) data.frostchain = existing.frostchain; // the public receive address
+  if (existing?.frostchain) data.frostchain = existing.frostchain; // the public receive addresses
+  if (existing?.wallet) data.wallet = existing.wallet; // carried, never read here
   const payload = new TextEncoder().encode(JSON.stringify(data));
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const nonce = crypto.getRandomValues(new Uint8Array(12));
@@ -127,9 +130,21 @@ export async function makeSoundKey({ jid, password, passphrase, existing }) {
   return { wav: bytesToWav(packet), id: await keyIdCode(unb64(fotr.spki)), hasSms: !!data.sms };
 }
 
-/** Opens a sound key WAV with its passphrase. Throws on a wrong passphrase or a damaged file. */
-export async function openSoundKey(wavBuffer, passphrase) {
-  const packet = wavToBytes(wavBuffer);
+/** The likely sealed packets in a sound key file: an exact WAV, or an Opus or other copy read from its tone. */
+async function packetsIn(buffer) {
+  if (new TextDecoder('latin1').decode(new Uint8Array(buffer, 0, Math.min(4, buffer.byteLength))) === 'RIFF') return [wavToBytes(buffer)];
+  let sound;
+  try { sound = await new OfflineAudioContext(1, 1, 48000).decodeAudioData(buffer.slice(0)); }
+  catch { throw new Error('This phone can\u2019t read that sound file.'); }
+  const mix = new Float32Array(sound.length);
+  for (let c = 0; c < sound.numberOfChannels; c++) sound.getChannelData(c).forEach((v, i) => { mix[i] += v; });
+  return demodulate(mix, MAGIC);
+}
+
+/** Opens a sound key file with its passphrase. Throws on a wrong passphrase or a damaged file. */
+export async function openSoundKey(buffer, passphrase) {
+  const packets = await packetsIn(buffer);
+  const packet = packets[0] ?? new Uint8Array(0);
   if (packet.length < 5 + 1 + 16 + 12 + 16 || MAGIC.some((b, i) => packet[i] !== b)) {
     throw new Error('This isn\u2019t an fOTR sound key.');
   }
@@ -137,15 +152,14 @@ export async function openSoundKey(wavBuffer, passphrase) {
   const header = packet.slice(0, 22);
   const salt = packet.slice(6, 22);
   const nonce = packet.slice(22, 34);
-  const ct = packet.slice(34);
   const key = await wrappingKey(passphrase, salt);
-  let plain;
-  try {
-    plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: nonce, additionalData: header }, key, ct);
-  } catch {
-    throw new Error('Wrong passphrase, or the sound key file was changed.');
+  for (const reading of packets) { // they differ only in length
+    let plain;
+    try { plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: nonce, additionalData: header }, key, reading.slice(34)); }
+    catch { continue; }
+    return readSealed(plain);
   }
-  return readSealed(plain);
+  throw new Error('Wrong passphrase, or the sound key file was changed.');
 }
 
 function validAlias(label) {
@@ -164,7 +178,7 @@ async function readSealed(plain) {
   const sms = data.sms || (data.app === 'Frosted SMS' && data.identity ? { identity: data.identity } : null);
   if (data.qoinAlias != null && !validAlias(data.qoinAlias)) throw new Error('Invalid Qoin.me alias in backup.');
   return { jid: data.jid || '', password: data.password, id, fotr: data.fotr || null, sms, qoinAlias: data.qoinAlias || null,
-    frostchain: validReceive(data.frostchain) ? data.frostchain : null };
+    frostchain: validReceive(data.frostchain) ? data.frostchain : null, wallet: data.wallet || null };
 }
 
 export function wavToBase64(buf) {

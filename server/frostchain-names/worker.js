@@ -1,8 +1,11 @@
 // Frostchain names: one name, taken with a fOTR sound key, that works as name.frostchain, name.qoin.me and
 // name.frost.me. This is a first-come registry run by one server. It is not the Frostchain ledger, and it
-// says so to anyone who asks. Nothing secret is ever sent here: the WAV is opened on the person's device.
+// says so to anyone who asks. Nothing secret is sent here in a form this server can read: files are opened on the
+// person's device, and backups arrive locked (see backup.js).
 import { renderSVG } from 'uqr';
 import { CURVE_KEY_BYTES, SIGNATURE_BYTES, SIGNING_KEY_BYTES, decodeAddress, fotrId, hex, identityHash, statement, validName } from './address.js';
+import { MOST_BACKUP, backup } from './backup.js';
+import { isWowneroAddress } from './wownero.js';
 
 const MINUTE = 60_000, DAY = 24 * 60 * MINUTE;
 const CLOCK_SLACK = 10 * MINUTE;
@@ -61,19 +64,24 @@ const publicUrl = (env, name) => `${env.PUBLIC_ORIGIN}/${name}`;
 const byName = (env, name) => env.DB.prepare('SELECT * FROM names WHERE name = ?1').bind(name).first();
 const byIdentity = (env, id) => env.DB.prepare('SELECT * FROM names WHERE identity_hash = ?1').bind(id).first();
 
-async function submit(request, env) {
+async function bodyOf(request, env, most = MAX_BODY) {
   if (typeof env.PEPPER !== 'string' || env.PEPPER.length < 32) throw new Refusal(503, 'not_ready');
   const text = await request.text();
-  if (text.length > MAX_BODY) throw new Refusal(413, 'too_large');
-  let body;
-  try { body = JSON.parse(text); } catch { throw new Refusal(400, 'bad_request'); }
-  const { action, name, address, time } = body ?? {};
+  if (text.length > most) throw new Refusal(413, 'too_large');
+  try { return JSON.parse(text) ?? {}; } catch { throw new Refusal(400, 'bad_request'); }
+}
+
+async function submit(request, env) {
+  const body = await bodyOf(request, env);
+  const { action, name, address, time } = body;
   if (!['claim', 'release'].includes(action) || !Number.isSafeInteger(time)) throw new Refusal(400, 'bad_request');
   if (!validName(name)) throw new Refusal(400, 'bad_name');
   if (RESERVED.has(name)) throw new Refusal(403, 'reserved');
   if (Math.abs(Date.now() - time) > CLOCK_SLACK) throw new Refusal(401, 'wrong_clock');
   const halves = await decodeAddress(address);
   if (!halves) throw new Refusal(400, 'bad_address');
+  const wownero = body.wownero ?? null; // files from before Wownero addresses were added have none
+  if (wownero !== null && !isWowneroAddress(wownero)) throw new Refusal(400, 'bad_address');
   const curveKey = fromBase64(body.curveKey, CURVE_KEY_BYTES);
   const signingKey = fromBase64(body.signingKey, SIGNING_KEY_BYTES);
   const signature = fromBase64(body.signature, SIGNATURE_BYTES);
@@ -81,16 +89,16 @@ async function submit(request, env) {
   await limit(env, 'visitor:' + await visitor(request, env), 20, DAY);
   const id = hex(await identityHash(curveKey, signingKey));
   if (id !== hex(halves.identityHash)) throw new Refusal(400, 'bad_address');
-  if (!await signed(signingKey, statement(action, name, address, time), signature)) throw new Refusal(401, 'bad_signature');
+  if (!await signed(signingKey, statement(action, name, address, wownero, time), signature)) throw new Refusal(401, 'bad_signature');
 
   const mine = await byIdentity(env, id);
   if (mine) {
     if (mine.name !== name) throw new Refusal(409, 'already_named', { name: mine.name });
     // Only a newer statement counts, so an old one can't be replayed to bring a page back.
     const changed = await env.DB.prepare(
-      `UPDATE names SET address = ?1, signature = ?2, signed_at = ?3, hidden = ?4
+      `UPDATE names SET address = ?1, signature = ?2, signed_at = ?3, hidden = ?4, wownero = ?6
        WHERE identity_hash = ?5 AND signed_at < ?3 RETURNING name`)
-      .bind(address, toBase64(signature), time, action === 'release' ? 1 : 0, id).first();
+      .bind(address, toBase64(signature), time, action === 'release' ? 1 : 0, id, wownero).first();
     if (!changed) throw new Refusal(409, 'stale');
   } else {
     if (action === 'release') throw new Refusal(404, 'not_found');
@@ -98,12 +106,12 @@ async function submit(request, env) {
     await limit(env, 'new-names', Number(env.MAX_NAMES_PER_DAY) || 0, DAY);
     await env.DB.prepare('DELETE FROM limits WHERE expires <= ?1').bind(Date.now()).run();
     const added = await env.DB.prepare(
-      `INSERT INTO names (name, identity_hash, address, curve_key, signing_key, signature, signed_at, claimed)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) ON CONFLICT DO NOTHING RETURNING name`)
-      .bind(name, id, address, toBase64(curveKey), toBase64(signingKey), toBase64(signature), time, Date.now()).first();
+      `INSERT INTO names (name, identity_hash, address, curve_key, signing_key, signature, signed_at, claimed, wownero)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) ON CONFLICT DO NOTHING RETURNING name`)
+      .bind(name, id, address, toBase64(curveKey), toBase64(signingKey), toBase64(signature), time, Date.now(), wownero).first();
     if (!added) throw new Refusal(409, 'taken'); // someone else got there between the check and now
   }
-  return { status: mine ? 200 : 201, body: { name, address, url: publicUrl(env, name), hidden: action === 'release' } };
+  return { status: mine ? 200 : 201, body: { name, address, wownero, url: publicUrl(env, name), hidden: action === 'release' } };
 }
 
 async function lookup(env, name) {
@@ -115,7 +123,7 @@ async function lookup(env, name) {
   const { lock, identityHash: id } = await decodeAddress(row.address);
   return { status: 200, body: {
     name, aliases: [name + '.frostchain', name + '.qoin.me', name + '.frost.me'], aliasesLive: false, url: publicUrl(env, name),
-    address: row.address, qoinLock: hex(lock), fotrId: fotrId(id), claimed: row.claimed,
+    address: row.address, wownero: row.wownero, qoinLock: hex(lock), fotrId: fotrId(id), claimed: row.claimed,
     onChain: false, // held by this server, not by the Frostchain ledger
     proof: { action: 'claim', time: row.signed_at, curveKey: row.curve_key, signingKey: row.signing_key, signature: row.signature },
   } };
@@ -128,17 +136,19 @@ const shell = (title, main, script = '') => `<!doctype html><html lang="en"><hea
 <meta property="og:title" content="${esc(title)}"><link rel="stylesheet" href="/_/style.css"></head>
 <body><header><a class="brand" href="/">Frostchain names</a></header><main>${main}</main>${script}</body></html>`;
 
+const payBlock = (coin, id, address, hint) => `<h2>${coin} address</h2><div class="pay"><div class="qr" role="img" aria-label="QR code of the ${coin} address">${
+  renderSVG(address, { border: 2, whiteColor: '#fff', blackColor: '#10202b' })}</div>
+<div><code id="${id}">${esc(address)}</code><button data-copy="${id}">Copy ${coin} address</button>
+<p class="hint">${hint}</p></div></div>`;
+
 function namePage(env, person, amount) {
-  const { name, address, qoinLock, fotrId: id } = person;
-  const qr = renderSVG(address, { border: 2, whiteColor: '#fff', blackColor: '#10202b' });
+  const { name, address, wownero, qoinLock, fotrId: id } = person;
   return shell(`${name}.frostchain`, `
-<p class="lead">${amount ? 'Asked for' : 'Send Qoin to'}</p>
+<p class="lead">${amount ? 'Asked for' : wownero ? 'Send Wownero or Qoin to' : 'Send Qoin to'}</p>
 <h1>${amount ? `${esc(amount)} QOIN to ` : ''}${esc(name)}<span class="tld">.frostchain</span></h1>
 <p class="also">${esc(name)}.qoin.me and ${esc(name)}.frost.me will lead here too, but those web addresses aren’t connected yet.</p>
-<p class="notice">Qoin’s main network isn’t open yet, so there is nothing of value to send today. Use this address for test Qoin only.</p>
-<div class="pay"><div class="qr" role="img" aria-label="QR code of the address">${qr}</div>
-<div><h2>Address</h2><code id="address">${esc(address)}</code><button data-copy="address">Copy address</button>
-<p class="hint">It looks like a Wownero address, but it isn’t one. Wownero and Monero wallets refuse it.</p></div></div>
+${wownero && !amount ? payBlock('Wownero', 'wownero', wownero, 'A standard Wownero address. Payments to it are real and can’t be undone, so send a small amount first.') : ''}
+${payBlock('Qoin', 'address', address, 'Qoin’s main network isn’t open yet, so use this for test Qoin only. Wownero and Monero wallets refuse this address.')}
 <h2>Message ${esc(name)}</h2><p>In Frozen Messenger, check that their fOTR ID is exactly this before you trust a chat:</p>
 <code id="fotr">${esc(id)}</code>
 <details><summary>For Qoin wallets that ask for a 64-character lock</summary><code id="lock">${esc(qoinLock)}</code><button data-copy="lock">Copy lock</button></details>
@@ -171,6 +181,7 @@ export const site = (files) => ({
     const isApi = url.pathname.startsWith('/api/');
     try {
       if (url.pathname === '/api/names' && request.method === 'POST') return json(await submit(request, env));
+      if (url.pathname === '/api/backup' && request.method === 'POST') return json(await backup(await bodyOf(request, env, MOST_BACKUP), request, env, { Refusal, limit, visitor }));
       if (!['GET', 'HEAD'].includes(request.method)) throw new Refusal(405, 'method_not_allowed');
       if (isApi) {
         const m = /^\/api\/names\/([^/]+)$/.exec(url.pathname);

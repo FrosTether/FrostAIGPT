@@ -17,5 +17,22 @@
       "fotrId": "FR-MJ49-S7AF-GCCB-VGUM",
       "address": "frCJurQFeMYN1tAZL5XiMA8inhRV5vVPoEkQxnBUcw2XNUqctbbhUfjRrmEnXERrPXLbY9j9HkrKyN3BPXaixpkm2k1LrPHsF"
     }
+  ],
+  "wowneroKeys": [
+    {
+      "spend": "0707070707070707070707070707070707070707070707070707070707070707",
+      "view": "39bf85c2017bdfe62aef5f97831a7d4e47f102ebc87a8ca16dd4b4c5fc6c4d08",
+      "address": "Wo4nvcpZRp7Nj1EvgZDFATecSbcHLgsPeBAuj1akshDQXSwc3JZdeNUipP3vWR7gPXWLnBcf2XM1gfw5WHS8eCeD36KSirfcr"
+    },
+    {
+      "spend": "ecd3f55c1a631258d69cf7a2def9de1400000000000000000000000000000010",
+      "view": "8f368706106c9b6bc7d8e3def8aa18840f2e605e3ca5495fb99f7fc64260b503",
+      "address": "Wo3psjU5eCdJ8QgRfFWTzmJ8QgRfFWTzmJ8QgRfFWTzmJDFruNgdEPaXmUgeuuZ8z5Fcua5UYv2F1dvi3Hd4QcLB24nwyNZYk"
+    },
+    {
+      "spend": "fd2c0cc339b06e3ea177fac0a0a9f7f2288c8350f182e65c477bf4cabb7f2f05",
+      "view": "4b87c140e9f56064cc44bb79e0cf9f77167519155262510387b1ddb1a68da900",
+      "address": "Wo43B3Grg37Mw4Zx91wAYV9XfgFkhS7WEReUFgmAyfzzh4m9L74yawGQWfpw7SrnoXW4BDjNBaatq5MihwhhAgUA2ZM6DPqcN"
+    }
   ]
 }

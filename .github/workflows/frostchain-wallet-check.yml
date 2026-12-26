@@ -1,0 +1,42 @@
+name: Wallet files load in Wownero's own wallet
+on:
+  pull_request:
+    paths: ['server/frostchain-names/**', '.github/workflows/frostchain-wallet-check.yml']
+permissions:
+  contents: read
+jobs:
+  wownero-wallet-cli:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      # The checksum is from the signed list in Wownero's v0.11.3.0 release notes.
+      URL: https://codeberg.org/wownero/wownero/releases/download/v0.11.3.0/wownero-x86_64-linux-gnu-v0.11.3.0.tar.bz2
+      SHA256: dddb23ca97575d5538a3a3b6a23e49706db15657e124c2300ea7972cb44a0387
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Load the watch-only and full setup files, offline, with throwaway keys
+        run: |
+          set -euo pipefail
+          (cd server/frostchain-names && npm ci --ignore-scripts --no-audit --no-fund)
+          mkdir -p "$RUNNER_TEMP/wow" && cd "$RUNNER_TEMP/wow"
+          curl -fsSL --retry 3 -o wownero.tar.bz2 "$URL"
+          echo "$SHA256  wownero.tar.bz2" | sha256sum -c
+          tar xjf wownero.tar.bz2
+          CLI="$(find "$PWD" -name wownero-wallet-cli -type f)"
+          ADDRESS="$(node "$GITHUB_WORKSPACE/server/frostchain-names/wallet-check.mjs" "$PWD")"
+          SPEND="$(sed -n 1p keys)"; VIEW="$(sed -n 2p keys)"
+          run() { timeout 90 "$CLI" --offline --log-file wallet.log --mnemonic-language English "$@" < /dev/null 2>&1; }
+          run --generate-from-json watch.json address | tee watch.txt || true
+          run --generate-from-json full.json address | tee full.txt || true
+          ls
+          for W in check-watch-only check-wallet; do
+            run --wallet-file "$W" --password '' address | tee "$W.txt"
+            grep -F "$ADDRESS" "$W.txt"
+          done
+          run --wallet-file check-watch-only --password '' viewkey | tee view.txt || true
+          test -s check-wallet.keys && test -s check-watch-only.keys
+          grep -iE "watch-only|watch only" watch.txt check-watch-only.txt view.txt
+          ! grep -iE "watch-only|watch only" full.txt

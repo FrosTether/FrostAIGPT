@@ -30,7 +30,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/alias-test"
-          javac -d "$RUNNER_TEMP/alias-test" src/org/smssecure/smssecure/crypto/FotrAliasPolicy.java src/org/smssecure/smssecure/crypto/FotrSoundKey.java tools/frosted-messenger/AliasBackupTest.java
+          javac -d "$RUNNER_TEMP/alias-test" src/org/smssecure/smssecure/crypto/FotrAliasPolicy.java src/org/smssecure/smssecure/crypto/FotrSoundKey.java src/org/smssecure/smssecure/crypto/FotrOpus.java tools/frosted-messenger/AliasBackupTest.java
           java -cp "$RUNNER_TEMP/alias-test" AliasBackupTest "$RUNNER_TEMP/alias-test/native.wav"
           node tools/frosted-messenger/backup-test.mjs "$RUNNER_TEMP/alias-test/native.wav"
           node tools/frosted-messenger/direct-test.mjs
@@ -60,6 +60,10 @@ jobs:
           javac -cp "$DIR:$DIR/bc.jar" -d "$DIR" $C/FrostchainAddress.java tools/frosted-messenger/AddressTest.java
           java -cp "$DIR:$DIR/bc.jar" AddressTest server/frostchain-names/address-vectors.json
           (cd server/frostchain-names && node --test test.mjs)
+          C="$RUNNER_TEMP/alias-test"
+          ffmpeg -v error -y -i "$C/native.wav" -b:a 64k "$C/native.opus"
+          ffmpeg -v error -y -i "$C/native.opus" -af adelay=77 -ar 44100 -ac 1 -f s16le "$C/native.pcm"
+          java -cp "$C" AliasBackupTest "$C/again.wav" "$C/native.pcm"
       - name: App relay code against a real relay
         run: |
           set -euo pipefail

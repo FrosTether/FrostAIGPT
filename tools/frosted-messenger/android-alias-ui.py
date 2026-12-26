@@ -64,7 +64,7 @@ assert_sms_denied()
 # Enter ordinary Welcome with no SMS, phone or contacts runtime permissions.
 click(wait_for(is_text('continue'),'Welcome Continue'))
 click(wait_for(is_text('Chat'),'Chat tab did not appear without SMS',handle=dismiss_known))
-wait_for(is_text('Create Qoin.me / Frost.me WAV'),'Named WAV action missing')
+wait_for(is_text('Create Qoin.me / Frost.me Opus file'),'Named WAV action missing')
 shot('chat-locked')
 assert_sms_denied()
 # Phone must show the optional role step, not force a permission prompt.
@@ -73,15 +73,15 @@ wait_for(is_text('Choose Frozen Messenger as default SMS app'),'Default role mus
 shot('phone-setup')
 assert_sms_denied()
 click(wait_for(is_text('Continue to Chat without SMS'),'Continue without carrier SMS'))
-wait_for(is_text('Create Qoin.me / Frost.me WAV'),'Continue did not open Chat')
+wait_for(is_text('Create Qoin.me / Frost.me Opus file'),'Continue did not open Chat')
 # Back must lead away from the SMS setup screen, never to it.
 click(wait_for(is_text('Phone'),'Phone tab'))
 wait_for(is_text('Choose Frozen Messenger as default SMS app'),'Phone setup did not reopen')
 adb('shell','input','keyevent','4')
-wait_for(is_text('Create Qoin.me / Frost.me WAV'),'Back from Phone did not return to Chat')
+wait_for(is_text('Create Qoin.me / Frost.me Opus file'),'Back from Phone did not return to Chat')
 click(wait_for(is_text('Meta'),'Meta tab'))
 adb('shell','input','keyevent','4')
-wait_for(is_text('Create Qoin.me / Frost.me WAV'),'Back from Meta did not return to Chat')
+wait_for(is_text('Create Qoin.me / Frost.me Opus file'),'Back from Meta did not return to Chat')
 def back_until(predicate,desc):
     for _ in range(4):
         if any(predicate(n) for n in nodes()): return
@@ -93,9 +93,9 @@ def shown_id():
     return text(n)
 click(wait_for(is_text('Link a Frost.me key or save a backup'),'Identity screen action missing'))
 online_id=shown_id()
-back_until(is_text('Create Qoin.me / Frost.me WAV'),'Did not return from the identity screen')
-wait_for(is_text('Restore identity from another phone’s WAV'),'Restore action missing')
-click(wait_for(is_text('Create Qoin.me / Frost.me WAV'),'Named WAV action missing'))
+back_until(is_text('Create Qoin.me / Frost.me Opus file'),'Did not return from the identity screen')
+wait_for(is_text('Restore identity from another phone’s Opus file'),'Restore action missing')
+click(wait_for(is_text('Create Qoin.me / Frost.me Opus file'),'Named WAV action missing'))
 def fill(index,value):
     fs=fields()
     if len(fs)!=3:raise RuntimeError('Expected name and two password fields; got '+str(len(fs)))
@@ -106,7 +106,7 @@ def fill(index,value):
 fill(0,'ci-alias')
 fill(1,'fixturepassword2026')
 fill(2,'fixturepassword2026')
-click(wait_for(is_text('Make sound key'),'Create WAV button'))
+click(wait_for(is_text('Make sound key'),'Create file button'))
 # Android DocumentsUI picker, choose default local storage and save. The filename is proposed by app.
 save=wait_for(lambda n:text(n)=='save' and 'documentsui' in n.get('package',''),'Android file-save picker missing',seconds=90)
 click(save)
@@ -114,24 +114,28 @@ click(save)
 end=time.monotonic()+70
 path=''
 while time.monotonic()<end:
-    paths=adb('shell','find /sdcard/Download /sdcard/Documents -name ci-alias.frost.me.wav 2>/dev/null || true').strip().splitlines()
-    path=next((x for x in paths if x.startswith('/sdcard/') and x.endswith('ci-alias.frost.me.wav')),'')
+    paths=adb('shell','find /sdcard/Download /sdcard/Documents -name ci-alias.wallet.opus 2>/dev/null || true').strip().splitlines()
+    path=next((x for x in paths if x.startswith('/sdcard/') and x.endswith('ci-alias.wallet.opus')),'')
     if path and adb('shell','stat','-c','%s',path).strip().isdigit() and int(adb('shell','stat','-c','%s',path).strip())>44:break
     time.sleep(1)
-if not path:raise RuntimeError('Expected named encrypted WAV not created in local storage.')
-# Pull only a disposable fixture and check actual RIFF bytes.
-subprocess.run(['adb','pull',path,'/tmp/frosted-alias-ci.wav'],check=True)
-with open('/tmp/frosted-alias-ci.wav','rb') as f:
-    if f.read(4)!=b'RIFF':raise RuntimeError('Saved backup is not WAV')
+if not path:raise RuntimeError('Expected named encrypted Opus file not created in local storage.')
+# Pull only a disposable fixture and check that it is a real Opus file.
+subprocess.run(['adb','pull',path,'/tmp/frosted-alias-ci.opus'],check=True)
+with open('/tmp/frosted-alias-ci.opus','rb') as f:
+    head=f.read(64)
+    if head[:4]!=b'OggS' or b'OpusHead' not in head:raise RuntimeError('Saved backup is not Opus')
+# The same file must open with the website's reader, after ffmpeg has decoded it.
+subprocess.run(['ffmpeg','-v','error','-y','-i','/tmp/frosted-alias-ci.opus','-ac','1','-ar','48000','-f','f32le','/tmp/frosted-alias-ci.f32'],check=True)
+subprocess.run(['node','tools/frosted-messenger/open-frost.mjs','/tmp/frosted-alias-ci.f32','fixturepassword2026','ci-alias'],check=True)
 # Open through app's real Android Documents UI. The most recently saved file should be visible.
-click(wait_for(is_text('Open private WAV (device or Drive)'),'Unlock action missing'))
-click(wait_for(lambda n:text(n)=='ci-alias.frost.me.wav' and 'documentsui' in n.get('package',''),'Saved document not visible in picker',seconds=70))
+click(wait_for(is_text('Open private Opus file (device or Drive)'),'Unlock action missing'))
+click(wait_for(lambda n:text(n)=='ci-alias.wallet.opus' and 'documentsui' in n.get('package',''),'Saved document not visible in picker',seconds=70))
 fs=fields()
 if len(fs)!=1:raise RuntimeError('Expected one password field')
 type_text(fs[0],'fixturepassword2026')
 adb('shell','input','keyevent','4')
 click(wait_for(is_text('Unlock'),'Confirm unlock'))
-wait_for(lambda n:'ci-alias.qoin.me' in text(n) and 'ci-alias.frost.me' in text(n) and 'ci-alias.frostchain' in text(n) and 'no receive address yet' in text(n),'Alias not restored from WAV',seconds=90)
+wait_for(lambda n:'ci-alias.qoin.me' in text(n) and 'ci-alias.frost.me' in text(n) and 'ci-alias.frostchain' in text(n) and 'no receive address yet' in text(n),'Alias not restored from the Opus file',seconds=90)
 assert_sms_denied()
 print('Actual Android cold start with SMS denied -> create -> save -> reopen both aliases passed; Phone role remains optional.')
 def encrypted_audio():
@@ -180,7 +184,7 @@ wait_for(is_text('Choose Frozen Messenger as default SMS app'),'Phone setup miss
 click(wait_for(is_text('Chat'),'Chat tab'))
 wait_for(is_text('Share my FrostOpus key'),'Chat did not reopen unlocked')
 assert_sms_denied()
-# Turning Phone on must keep the identity that the saved WAV holds, not make a new one.
+# Turning Phone on must keep the identity that the saved file holds, not make a new one.
 adb('shell','cmd','role','add-role-holder','android.app.role.SMS',P)
 for perm in ['READ_PHONE_STATE','RECEIVE_SMS','RECEIVE_MMS','READ_SMS','SEND_SMS','READ_CONTACTS','WRITE_CONTACTS']:
     adb('shell','pm','grant',P,'android.permission.'+perm)
