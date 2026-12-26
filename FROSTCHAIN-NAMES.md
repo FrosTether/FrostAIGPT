@@ -13,7 +13,7 @@ Both are real Opus files. Whatever makes one (this page, or the app on Android 1
 
 The page locks both with one passkey, so there is nothing to type (`site/passkey.js`). The passkey's WebAuthn PRF extension makes a different secret for each file, and that secret takes the password's place in the file format. Opening the wallet file never makes the spend file's secret. People can choose two passwords of 15 characters or more instead, and files made that way keep opening. The app can't use a passkey yet, so it only opens files that have a password.
 
-A file opens with one key. A spare passkey therefore gets its own copy of each file, with the same name, addresses and keys inside. Old copies still open the old way, so this adds a way in and doesn't cancel one. Losing every passkey loses the filThere are no recovery words.
+A file opens with one key. A spare passkey therefore gets its own copy of each file, with the same name, addresses and keys inside. Old copies still open the old way, so this adds a way in and doesn't cancel one. Losing every passkey loses the files. There are no recovery words.
 
 ## The backup
 
