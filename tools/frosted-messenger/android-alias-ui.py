@@ -56,6 +56,15 @@ click(wait_for(is_text('Phone'),'Phone tab'))
 wait_for(is_text('Choose Frozen Messenger as default SMS app'),'Default role must precede SMS permissions')
 assert_sms_denied()
 click(wait_for(is_text('Continue to Chat without SMS'),'Continue without carrier SMS'))
+wait_for(is_text('Create Qoin.me / Frost.me WAV'),'Continue did not open Chat')
+# Back must lead away from the SMS setup screen, never to it.
+click(wait_for(is_text('Phone'),'Phone tab'))
+wait_for(is_text('Choose Frozen Messenger as default SMS app'),'Phone setup did not reopen')
+adb('shell','input','keyevent','4')
+wait_for(is_text('Create Qoin.me / Frost.me WAV'),'Back from Phone did not return to Chat')
+click(wait_for(is_text('Meta'),'Meta tab'))
+adb('shell','input','keyevent','4')
+wait_for(is_text('Create Qoin.me / Frost.me WAV'),'Back from Meta did not return to Chat')
 def back_until(predicate,desc):
     for _ in range(4):
         if any(predicate(n) for n in nodes()): return
@@ -147,6 +156,7 @@ click(wait_for(is_text('Chat'),'Chat tab'))
 click(wait_for(is_text('Open XMPP chat'),'XMPP action missing'))
 wait_for(lambda n:text(n).startswith('xmpp address') or text(n)=='log in','XMPP sign-in form did not load',seconds=90)
 print('Bundled XMPP client loaded its sign-in form.')
+back_until(is_text('Open XMPP chat'),'Back from an open chat did not return to the Chat menu')
 # Turning Phone on must keep the identity that the saved WAV holds, not make a new one.
 adb('shell','cmd','role','add-role-holder','android.app.role.SMS',P)
 for perm in ['READ_PHONE_STATE','RECEIVE_SMS','RECEIVE_MMS','READ_SMS','SEND_SMS','READ_CONTACTS','WRITE_CONTACTS']:
