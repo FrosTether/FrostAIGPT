@@ -170,7 +170,12 @@ final class FrostHome {
   private void phoneSetup(LinearLayout box){
     boolean blocked=Build.VERSION.SDK_INT>=33&&(a.smsRefused()||InstallSource.blocksSms(a))&&!a.defaultPhone();
     box.addView(label("Encrypted texts\n\nText anyone from here. When the other person has Frozen Messenger too, encryption turns on by itself after your first texts to each other. Chat works without this."));
-    action(box,a.defaultPhone()?"Grant Phone permissions":"Choose Frozen Messenger as default SMS app",v->a.optInPhone());
+    if(a.defaultPhone()){
+      box.addView(label("Frozen Messenger is your SMS app. Android still has to allow: "+a.missingPhonePermissions()+"."));
+      action(box,"Grant Phone permissions",v->a.optInPhone());
+      box.addView(label("If nothing happens when you tap it, open the app settings, tap Permissions, and allow each one there."));
+      action(box,"Open app settings",v->a.openAppSettings());
+    }else action(box,"Choose Frozen Messenger as default SMS app",v->a.optInPhone());
     if(blocked){
       box.addView(label(InstallSource.blocksSms(a)
           ?"Android blocks SMS for this copy, because it was installed from a browser or a file. To allow it, tap the button above once and let Android refuse. Then:"

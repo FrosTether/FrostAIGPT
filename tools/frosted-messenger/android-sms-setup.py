@@ -127,6 +127,17 @@ conversation()
 check_crash()
 print('Browser install: the steps shown in the app turned SMS on.')
 
+print('=== SMS app chosen, but a permission turned off in Android settings')
+adb('shell','pm','revoke',P,'android.permission.READ_CONTACTS')
+adb('shell','pm','revoke',P,'android.permission.WRITE_CONTACTS')
+adb('shell','monkey','-p',P,'-c','android.intent.category.LAUNCHER','1')
+click(wait_for(is_text('phone'),'Phone tab'))
+wait_for(lambda n:text(n).endswith('android still has to allow: contacts.'),'Setup screen does not name the missing permission')
+wait_for(is_text('Grant Phone permissions'),'Grant button missing')
+wait_for(is_text('Open app settings'),'App settings button missing or off screen')
+check_crash()
+print('Missing permission: the setup screen names it.')
+
 print('=== Two phones text each other')
 def use(port):os.environ['ANDROID_SERIAL']='emulator-'+port
 def second_phone():
