@@ -93,7 +93,7 @@ function openSignIn() {
       const key = await openSoundKey(await file.files[0].arrayBuffer(), pass.value);
       if (!api) throw new Error('Chat is still loading.');
       if (!key.jid) {
-        throw new Error('This sound key only has your Frosted SMS key so far. Sign in with your chat account, ' +
+        throw new Error('This sound key only has your Phone key so far. Sign in with your chat account, ' +
           'then use Save sound key and pick this file to add your account to it.');
       }
       localStorage.setItem('fotr_id:' + bare(key.jid), key.id);
@@ -117,7 +117,7 @@ function openSave() {
   const p1 = field('New passphrase (8+ characters)', 'password', 'new-password');
   const p2 = field('Passphrase again', 'password', 'new-password');
   const existingLabel = el('div', { className: 'fk-note', textContent:
-    'Optional: pick your Frosted SMS sound key to put both in one file. Then use that file\u2019s passphrase above.' });
+    'Optional: pick your Phone sound key to put both in one file. Then use that file\u2019s passphrase above.' });
   const existingFile = el('input', { type: 'file', accept: 'audio/wav,audio/x-wav,.wav', className: 'fk-file' });
   const go = el('button', { className: 'fk-gold', textContent: 'Make sound key' });
   const c = card('Save your fOTR sound key',
@@ -147,6 +147,7 @@ function openSave() {
       }
       const { wav, id } = await makeSoundKey({ jid, password: pw.value, passphrase: p1.value, existing });
       if (!bridge) throw new Error('Saving files works in Frosted Messenger.');
+      if (wav.byteLength > 4 * 1024 * 1024) throw new Error('Combined backup exceeds the supported size. Keep your existing backup.');
       bridge.saveBackup(wavToBase64(wav));
       localStorage.setItem('fotr_id:' + jid, id);
       tellApp();
