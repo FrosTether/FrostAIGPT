@@ -1,7 +1,7 @@
 buildscript {
     repositories {
         maven {
-            url "https://repo1.maven.org/maven2"
+            url "https://repo.maven.apache.org/maven2"
         }
         // Required for the Gradle plugin
         google()
@@ -18,7 +18,7 @@ apply plugin: 'witness'
 
 repositories {
     maven {
-        url "https://repo1.maven.org/maven2/"
+        url "https://repo.maven.apache.org/maven2/"
     }
     google()
     jcenter()
