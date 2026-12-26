@@ -1,0 +1,193 @@
+name: Frosted Messenger signed update feed
+on:
+  push:
+    tags: ['frosted-messenger-v*']
+permissions:
+  contents: read
+concurrency:
+  group: frosted-messenger-release
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require release tag from the Messenger source branch
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/frosted-messenger
+          git merge-base --is-ancestor "$GITHUB_SHA" FETCH_HEAD
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install legacy compile SDK with Java 17
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" --install "platforms;android-27" "build-tools;27.0.0" > /dev/null
+      - name: Recheck backup and FrostOpus tests
+        run: |
+          set -euo pipefail
+          node tools/frosted-messenger/backup-test.mjs
+          node --input-type=module --check < assets/frosted/chat.js
+          mkdir -p "$RUNNER_TEMP/opus-test"
+          javac -d "$RUNNER_TEMP/opus-test" src/org/smssecure/smssecure/crypto/FrostOpus.java tools/frostopus/RoundTrip.java
+          java -cp "$RUNNER_TEMP/opus-test" RoundTrip "$RUNNER_TEMP/opus-test/fixture.opus"
+      - name: Compile unsigned release
+        run: |
+          set -euo pipefail
+          test ! -e signing.properties
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleRelease
+          APK="$(find build/outputs/apk/release -name '*.apk' -print -quit)"
+          test -n "$APK"
+          mkdir -p "$RUNNER_TEMP/frosted-unsigned"
+          cp "$APK" "$RUNNER_TEMP/frosted-unsigned/Frosted-Messenger-unsigned.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: frosted-messenger-unsigned
+          path: ${{ runner.temp }}/frosted-unsigned/
+          if-no-files-found: error
+          retention-days: 1
+  sign_and_verify:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    environment: frosted-messenger-release
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: frosted-messenger-unsigned
+          path: ${{ runner.temp }}/frosted-unsigned
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Signing prerequisites
+        env:
+          APPROVED_SHA: ${{ vars.FROSTED_MESSENGER_APPROVED_SHA }}
+          EXPECTED_SIGNER: ${{ vars.FROSTED_MESSENGER_SIGNER_SHA256 }}
+        run: |
+          set -euo pipefail
+          test "$APPROVED_SHA" = "$GITHUB_SHA" || { echo "Owner approval for this exact commit required"; exit 1; }
+          [[ "$EXPECTED_SIGNER" =~ ^[A-Fa-f0-9]{64}$ ]] || { echo "Pinned signer SHA-256 required"; exit 1; }
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" --install "build-tools;27.0.0" > /dev/null
+      - name: Sign using dedicated encrypted owner keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.FROSTED_MESSENGER_KEYSTORE_B64 }}
+          KS_PASSWORD: ${{ secrets.FROSTED_MESSENGER_KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.FROSTED_MESSENGER_KEY_PASSWORD }}
+          KEY_ALIAS: ${{ vars.FROSTED_MESSENGER_KEY_ALIAS }}
+          EXPECTED_SIGNER: ${{ vars.FROSTED_MESSENGER_SIGNER_SHA256 }}
+        run: |
+          set -euo pipefail
+          test -n "$KEYSTORE_B64" && test -n "$KS_PASSWORD" && test -n "$KEY_ALIAS" || { echo "Missing dedicated release key configuration"; exit 1; }
+          export KEY_PASSWORD="${KEY_PASSWORD:-$KS_PASSWORD}"
+          umask 077
+          KS="$RUNNER_TEMP/frosted-messenger-release.keystore"
+          trap 'rm -f "$KS"' EXIT
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$KS"
+          BT="$ANDROID_HOME/build-tools/27.0.0"
+          DIR="$RUNNER_TEMP/frosted-messenger"
+          mkdir -p "$DIR"
+          "$BT/zipalign" -f 4 "$RUNNER_TEMP/frosted-unsigned/Frosted-Messenger-unsigned.apk" "$RUNNER_TEMP/messenger-aligned.apk"
+          "$BT/apksigner" sign --ks "$KS" --ks-key-alias "$KEY_ALIAS" --ks-pass env:KS_PASSWORD --key-pass env:KEY_PASSWORD --out "$DIR/Frosted-Messenger-internal.apk" "$RUNNER_TEMP/messenger-aligned.apk"
+          INFO=$("$BT/apksigner" verify --verbose --print-certs "$DIR/Frosted-Messenger-internal.apk")
+          echo "$INFO"
+          ACTUAL="$(printf '%s\n' "$INFO" | awk '/Signer #1 certificate SHA-256 digest:/ {print tolower($NF)}')"
+          test "$ACTUAL" = "${EXPECTED_SIGNER,,}" || { echo "Wrong release signer; not publishing"; exit 1; }
+          test "$(printf '%s\n' "$INFO" | grep -c 'certificate SHA-256 digest:')" -eq 1
+          "$BT/aapt" dump badging "$DIR/Frosted-Messenger-internal.apk" | grep -F "package: name='tech.finux.frosted.sms'"
+          "$BT/aapt" dump badging "$DIR/Frosted-Messenger-internal.apk" | grep -F "application-label:'Frosted Messenger'"
+          VERSION=$("$BT/aapt" dump badging "$DIR/Frosted-Messenger-internal.apk" | sed -n "s/^package: .*versionCode='\([0-9]*\)'.*/\1/p")
+          [[ "$VERSION" =~ ^[0-9]+$ ]]
+          printf '%s\n' "$ACTUAL" > "$DIR/SIGNER_SHA256"
+          printf '%s\n' "$VERSION" > "$DIR/VERSION_CODE"
+          printf '%s\n' "$GITHUB_SHA" > "$DIR/SOURCE_COMMIT"
+      - name: Enable KVM for disposable emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Signed APK fresh install and Welcome screen
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: bash tools/frosted-messenger/android-smoke.sh
+      - name: Prepare release candidate
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/frosted-messenger"
+          mv Frosted-Messenger-internal.apk Frosted-Messenger.apk
+          sha256sum Frosted-Messenger.apk > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: frosted-messenger-signed
+          path: ${{ runner.temp }}/frosted-messenger/
+          if-no-files-found: error
+          retention-days: 7
+  publish:
+    needs: sign_and_verify
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    environment: frosted-messenger-release
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: frosted-messenger-signed
+          path: ${{ runner.temp }}/frosted-messenger
+      - name: Preserve all old feeds and publish with no force push
+        env:
+          APPROVED_SHA: ${{ vars.FROSTED_MESSENGER_APPROVED_SHA }}
+          EXPECTED_SIGNER: ${{ vars.FROSTED_MESSENGER_SIGNER_SHA256 }}
+          PUBLISH_ENABLED: ${{ vars.FROSTED_MESSENGER_ALLOW_PUBLISH }}
+        run: |
+          set -euo pipefail
+          test "$PUBLISH_ENABLED" = "yes" && test "$APPROVED_SHA" = "$GITHUB_SHA" || { echo "Owner release approval required; no APK published"; exit 1; }
+          DIR="$RUNNER_TEMP/frosted-messenger"
+          (cd "$DIR" && sha256sum -c SHA256SUMS)
+          test "$(cat "$DIR/SIGNER_SHA256")" = "${EXPECTED_SIGNER,,}"
+          test "$(cat "$DIR/SOURCE_COMMIT")" = "$GITHUB_SHA"
+          NEW=$(cat "$DIR/VERSION_CODE")
+          [[ "$NEW" =~ ^[0-9]+$ ]]
+          FEED=frosted-messenger-apk
+          EXISTS=$(git ls-remote --heads origin "refs/heads/$FEED")
+          if [ -n "$EXISTS" ]; then
+            git fetch origin "refs/heads/$FEED"
+            git switch -C "$FEED" FETCH_HEAD
+            test "$(cat SIGNER_SHA256)" = "$(cat "$DIR/SIGNER_SHA256")" || { echo "Feed signer mismatch"; exit 1; }
+            OLD=$(cat VERSION_CODE)
+            [[ "$OLD" =~ ^[0-9]+$ ]] && (( 10#$NEW > 10#$OLD )) || { echo "Version code must increase"; exit 1; }
+          else
+            git switch --orphan "$FEED"
+            git rm -rf --ignore-unmatch . >/dev/null
+          fi
+          cp "$DIR/Frosted-Messenger.apk" "$DIR/SHA256SUMS" "$DIR/SIGNER_SHA256" "$DIR/VERSION_CODE" "$DIR/SOURCE_COMMIT" .
+          printf '# Frosted Messenger update feed\n\nUse this direct APK URL in Obtainium. Keep backups before updating. The app package and certificate must match.\n' > README.md
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Frosted-Messenger.apk SHA256SUMS SIGNER_SHA256 VERSION_CODE SOURCE_COMMIT README.md
+          git commit -m "Frosted Messenger signed build $NEW"
+          git push origin "HEAD:refs/heads/$FEED"
