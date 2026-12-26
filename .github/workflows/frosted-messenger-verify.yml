@@ -40,6 +40,7 @@ jobs:
           node --input-type=module --check < assets/frosted/phone.js
           node --input-type=module --check < assets/frosted/home.js
           node --test server/phone-directory/test.mjs
+          (cd server/relay && npm ci --ignore-scripts --no-audit --no-fund && npm test)
           (cd server/frostchain-names && npm ci --ignore-scripts --no-audit --no-fund && npm run build)
           git diff --exit-code -- server/frostchain-names/dist
           mkdir -p "$RUNNER_TEMP/opus-test"

@@ -1,0 +1,35 @@
+# Not deployed yet. Where it runs is still to be decided.
+name = "frosted-relay"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+
+[vars]
+# A phone's queue or a room that nobody has used for this long is deleted.
+KEEP_IDLE_DAYS = "180"
+
+[[durable_objects.bindings]]
+name = "INBOX"
+class_name = "Inbox"
+
+[[durable_objects.bindings]]
+name = "ROOM"
+class_name = "Room"
+
+[exports.Inbox]
+type = "durable-object"
+storage = "sqlite"
+
+[exports.Room]
+type = "durable-object"
+storage = "sqlite"
+
+# Per visitor (an IPv4 address or an IPv6 /64), per minute. Counted by Cloudflare and never stored by the relay.
+[[ratelimits]]
+name = "REQUESTS"
+namespace_id = "5601"
+simple = { limit = 600, period = 60 }
+
+[[ratelimits]]
+name = "NEW_ROOMS"
+namespace_id = "5602"
+simple = { limit = 5, period = 60 }
