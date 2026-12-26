@@ -69,7 +69,12 @@ final class FrostHome {
     t.setFocusable(true); box.addView(t,-1,-2);
   }
   private void note(String s){if(!closed)Toast.makeText(a,s,Toast.LENGTH_LONG).show();}
-  boolean back(){if(selected==0)return false; select(0); return true;}
+  /** Back closes an open chat, then returns to the start tab, and never leads to SMS setup. */
+  boolean back(){
+    int start=a.phoneReady()?0:2;
+    if(web==null&&selected==start)return false;
+    select(web!=null?selected:start); return true;
+  }
   boolean phoneVisible(){return selected==0 && a.phoneReady();}
   void refreshPhone(){
     if(closed)return;
