@@ -116,8 +116,7 @@ if ask_for_role():
 else:
     dismiss=find(is_text('OK','Close','Cancel','Got it'))
     if dismiss is not None:click(dismiss)
-    if find(is_text('Open app settings')) is None:adb('shell','input','keyevent','4');time.sleep(1.5)
-    click(wait_for(is_text('Open app settings'),'App settings button missing'))
+    click(wait_for(is_text('Open app settings'),'App settings button missing or off screen'))
     screen('Android app settings')
     click(wait_for(lambda n:n.get('content-desc','').casefold()=='more options','No menu in app settings'))
     click(wait_for(is_text('Allow restricted settings'),'Allow restricted settings missing'))

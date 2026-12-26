@@ -173,10 +173,10 @@ final class FrostHome {
     action(box,a.defaultPhone()?"Grant Phone permissions":"Choose Frozen Messenger as default SMS app",v->a.optInPhone());
     if(blocked){
       box.addView(label(InstallSource.blocksSms(a)
-          ?"Android blocks SMS for this copy, because it was installed from a browser or a file. To allow it:"
+          ?"Android blocks SMS for this copy, because it was installed from a browser or a file. To allow it, tap the button above once and let Android refuse. Then:"
           :"If Android says the app was denied access to SMS:"));
-      box.addView(label("1. Tap the button above once and let Android refuse.\n2. Tap “Open app settings” below, then ⋮ at the top right, then “Allow restricted settings”.\n3. Come back and tap the button above again.\n\nNo ⋮ menu? Save your WAV, uninstall this copy and install it with Obtainium instead."));
       action(box,"Open app settings",v->a.openAppSettings());
+      box.addView(label("There, tap ⋮ at the top right, then “Allow restricted settings”. Come back and tap the button at the top again.\n\nNo ⋮ menu? Save your WAV, uninstall this copy and install it with Obtainium instead."));
       action(box,"Copy the Obtainium link",v->{
         ((android.content.ClipboardManager)a.getSystemService(android.content.Context.CLIPBOARD_SERVICE))
             .setPrimaryClip(android.content.ClipData.newPlainText("Frozen Messenger",InstallSource.DOWNLOAD));

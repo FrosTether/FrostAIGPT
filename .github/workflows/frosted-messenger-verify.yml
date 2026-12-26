@@ -63,6 +63,7 @@ jobs:
           chmod +x gradlew
           ./gradlew --no-daemon assembleDebug
       - name: Verify APK metadata
+        id: apk
         run: |
           set -euo pipefail
           APK="$(find build/outputs/apk/debug -name '*.apk' -print -quit)"
@@ -92,6 +93,8 @@ jobs:
           disable-animations: true
           script: python3 tools/frosted-messenger/android-sms-setup.py "$RUNNER_TEMP/frosted-messenger/Frosted-Messenger-internal.apk"
       - name: Android fresh install and launch smoke check
+        # Also runs when the Android 15 test fails, so one run shows both results. The job still fails.
+        if: ${{ !cancelled() && steps.apk.outcome == 'success' }}
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
