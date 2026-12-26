@@ -660,7 +660,7 @@ public class ConversationActivity extends PassphraseRequiredActionBarActivity
       showBanner(banner, "Not encrypted yet", "Waiting for " + name + " to accept. They need Frozen Messenger too.", "SEND APP LINK",
                  v -> { handleInviteLink(); updateEncryptionBanner(); });
     } else {
-      showBanner(banner, "Not encrypted", "Your carrier can read these texts.", "ENCRYPT",
+      showBanner(banner, "Not encrypted", "Turns on by itself after " + name + " texts you from Frozen Messenger.", "ENCRYPT",
                  v -> { handleStartSecureSession(); updateEncryptionBanner(); });
     }
   }

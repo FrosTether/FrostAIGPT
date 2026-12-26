@@ -163,6 +163,12 @@ public final class OpusExchange {
     SecurityEvent.broadcastSecurityUpdateEvent(c,thread);
     say(c,"FrostOpus processed. Compare identity codes with your contact.");
   }
+  /** Texts have set up encryption, so FrostOpus requests made before now no longer count. */
+  public static void forget(Context c,long thread,int sub){
+    String id=thread+"_"+sub;
+    prefs(c).edit().putLong("since"+id,System.currentTimeMillis())
+        .remove("pending"+id).remove("until"+id).remove("received"+thread).commit();
+  }
   public static boolean waiting(Context c,long thread,int sub){
     return prefs(c).getLong("until"+thread+"_"+sub,0)>System.currentTimeMillis();
   }
@@ -172,7 +178,7 @@ public final class OpusExchange {
       byte[] raw=codec(c).unwrap(audio);
       Packet packet=new Packet(raw);
       SharedPreferences p=prefs(c);
-      if(p.contains("seen"+code(packet.digest)))return;
+      if(p.contains("seen"+code(packet.digest))||packet.created<p.getLong("since"+thread+"_"+sub,0))return;
       SharedPreferences.Editor e=p.edit();
       for(Map.Entry<String,?> item:p.getAll().entrySet())
         if(item.getKey().startsWith("seen") && item.getValue() instanceof Long &&

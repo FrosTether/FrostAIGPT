@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """Turn on carrier texts by tapping like a person would, on a disposable Android 15 emulator.
 
-Runs twice: installed the way an app store does it, and the way a browser does it, which makes
-Android block SMS until restricted settings are allowed.
+Installs the app the way an app store does it, and the way a browser does it, which makes Android
+block SMS until restricted settings are allowed. Then a second emulator joins, and the two phones
+must start encrypting their texts without anyone tapping Encrypt.
 """
-import re, subprocess, sys, time, xml.etree.ElementTree as ET
+import os, re, subprocess, sys, time, xml.etree.ElementTree as ET
 P='tech.finux.frosted.sms'
 APK=sys.argv[1]
 STORE,BROWSER='0','4'  # PackageInstaller.PACKAGE_SOURCE_UNSPECIFIED and _DOWNLOADED_FILE
 NUMBER='5552347890'
+os.environ['ANDROID_SERIAL']='emulator-5554'
 def adb(*args):
     return subprocess.run(['adb',*args],text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,check=True).stdout
 def nodes():
@@ -59,6 +61,9 @@ def start(source):
     adb('push',APK,'/data/local/tmp/frozen.apk')
     print(adb('shell','pm','install','--package-source',source,'/data/local/tmp/frozen.apk').strip())
     adb('shell','monkey','-p',P,'-c','android.intent.category.LAUNCHER','1')
+    # Android first warns that the app targets an older version. Newer phones show this once.
+    first=wait_for(lambda n:text(n)=='continue' or (text(n)=='ok' and n.get('package')=='android'),'Welcome screen')
+    if text(first)=='ok':click(first)
     click(wait_for(is_text('continue'),'Welcome screen'))
     click(wait_for(is_text('phone'),'Phone tab'))
 def conversation():
@@ -112,3 +117,59 @@ else:
 conversation()
 check_crash()
 print('Browser install: the steps shown in the app turned SMS on.')
+
+print('=== Two phones text each other')
+def use(port):os.environ['ANDROID_SERIAL']='emulator-'+port
+def second_phone():
+    home=os.environ['ANDROID_HOME']
+    tools=os.path.join(home,'cmdline-tools','latest','bin','avdmanager')
+    subprocess.run([tools,'create','avd','--force','-n','second','-k','system-images;android-35;google_apis;x86_64','-d','pixel'],input='no\n',text=True,check=True)
+    subprocess.Popen([os.path.join(home,'emulator','emulator'),'-avd','second','-port','5556','-no-window','-gpu','swiftshader_indirect','-no-snapshot','-noaudio','-no-boot-anim'],
+                     stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    use('5556')
+    adb('wait-for-device')
+    end=time.monotonic()+420
+    while time.monotonic()<end:
+        if subprocess.run(['adb','shell','getprop','sys.boot_completed'],text=True,capture_output=True).stdout.strip()=='1':break
+        time.sleep(3)
+    else:raise RuntimeError('Second phone did not start')
+    for scale in ('window_animation_scale','transition_animation_scale','animator_duration_scale'):adb('shell','settings','put','global',scale,'0')
+    time.sleep(10)
+def turn_on_sms():
+    start(STORE)
+    if not ask_for_role():raise RuntimeError('Android refused the SMS role')
+    wait_for(lambda n:n.get('content-desc','').casefold()=='more options' and n.get('package')==P,'Conversations did not open',90)
+def open_chat(other):
+    adb('shell','am','start','-a','android.intent.action.SENDTO','-d','smsto:1555521'+other,'-p',P)
+    wait_for(lambda n:n.get('resource-id','').endswith(':id/embedded_text_editor'),'Conversation did not open')
+def send(words):
+    click(wait_for(lambda n:n.get('resource-id','').endswith(':id/embedded_text_editor'),'Text box missing'))
+    adb('shell','input','text',words)
+    click(wait_for(lambda n:n.get('resource-id','').endswith(':id/send_button'),'Send button missing'))
+def encrypted(phone):
+    end=time.monotonic()+150
+    while time.monotonic()<end:
+        ns=nodes()
+        if any(n.get('resource-id','').endswith(':id/embedded_text_editor') for n in ns) and not any(text(n) in ('not encrypted','not encrypted yet') for n in ns):return
+        time.sleep(2)
+    screen('still not encrypted on '+phone)
+    print(adb('logcat','-d','-s','AutoEncrypt','FrostedKeyRelay','SmsDecryptJob')[-4000:])
+    raise RuntimeError('Encryption did not turn on by itself on '+phone)
+second_phone()
+turn_on_sms()
+use('5554');turn_on_sms()
+open_chat('5556')
+wait_for(is_text('Not encrypted'),'New conversation does not say it is not encrypted')
+send('firsttext')
+use('5556');open_chat('5554')
+wait_for(says('firsttext',P),'First text did not arrive',90)
+encrypted('second phone')
+use('5554');encrypted('first phone')
+send('secrettext')
+use('5556');wait_for(says('secrettext',P),'Encrypted text did not arrive or open',90)
+send('secretreply')
+use('5554');wait_for(says('secretreply',P),'Encrypted reply did not arrive or open',90)
+screen('first phone at the end')
+check_crash();use('5556');check_crash()
+subprocess.run(['adb','emu','kill']);use('5554')
+print('Two phones turned encryption on by themselves and exchanged encrypted texts.')

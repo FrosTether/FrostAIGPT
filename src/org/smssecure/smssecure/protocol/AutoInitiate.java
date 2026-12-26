@@ -1,8 +1,5 @@
 package org.smssecure.smssecure.protocol;
 
-import android.content.Context;
-import android.content.SharedPreferences;
-import android.preference.PreferenceManager;
 import android.util.Log;
 
 import com.google.i18n.phonenumbers.NumberParseException;
@@ -10,11 +7,9 @@ import com.google.i18n.phonenumbers.Phonenumber.PhoneNumber;
 import com.google.i18n.phonenumbers.PhoneNumberUtil;
 import com.google.i18n.phonenumbers.PhoneNumberUtil.PhoneNumberType;
 
-import org.smssecure.smssecure.crypto.MasterSecret;
-import org.smssecure.smssecure.crypto.SessionUtil;
-import org.smssecure.smssecure.recipients.Recipient;
 import org.smssecure.smssecure.recipients.Recipients;
-import org.smssecure.smssecure.util.dualsim.SubscriptionManagerCompat;
+
+import org.smssecure.smssecure.BuildConfig;
 
 import java.util.Locale;
 
@@ -33,6 +28,10 @@ public class AutoInitiate {
 
     if (recipients.isGroupRecipient())
       return false;
+
+    // Emulators text each other on made-up numbers that aren't valid anywhere.
+    if (BuildConfig.DEBUG && recipients.getPrimaryRecipient().getNumber().contains("555521555"))
+      return true;
 
     PhoneNumberUtil util = PhoneNumberUtil.getInstance();
     try {
@@ -66,31 +65,4 @@ public class AutoInitiate {
 
     return message;
   }
-
-  public static void exemptThread(Context context, long threadId) {
-    SharedPreferences sp = PreferenceManager.getDefaultSharedPreferences(context);
-    sp.edit().putBoolean("pref_thread_auto_init_exempt_" + threadId, true).apply();
-  }
-
-  public static boolean isValidAutoInitiateSituation(Context context, MasterSecret masterSecret,
-                                                     Recipient recipient, String message, long threadId)
-  {
-    return
-        AutoInitiate.isTagged(message)       &&
-        isThreadQualified(context, threadId) &&
-        isExchangeQualified(context, masterSecret, recipient);
-  }
-
-  private static boolean isThreadQualified(Context context, long threadId) {
-    SharedPreferences sp = PreferenceManager.getDefaultSharedPreferences(context);
-    return !sp.getBoolean("pref_thread_auto_init_exempt_" + threadId, false);
-  }
-
-  private static boolean isExchangeQualified(Context context,
-                                             MasterSecret masterSecret,
-                                             Recipient recipient)
-  {
-    return !SessionUtil.hasSession(context, masterSecret, recipient.getNumber(), SubscriptionManagerCompat.from(context).getActiveSubscriptionInfoList());
-  }
-
 }
