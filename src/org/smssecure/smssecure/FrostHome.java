@@ -146,6 +146,12 @@ final class FrostHome {
       action(box,"Link a Frost.me key or save a backup",v->a.openFrostIdentity(sub));
       return;
     }
+    if(index==2){
+      action(box,"Open XMPP chat",v->select(2));
+      action(box,"Reload sign-in",v->{removeWeb();select(2);});
+      action(box,"Share my FrostOpus key",v->audio.shareOpus());
+      action(box,"Import FrostOpus key",v->audio.pickOpus());
+    }
     if(localAlias!=null) box.addView(label(localAlias+".frostchain\n"+localAlias+".qoin.me  /  "+localAlias+".frost.me\n\n"
         +(address!=null?"Receive address\n"+address:"No receive address yet. “My .frostchain link” makes one.")));
     action(box,"My .frostchain link",v->frostchainLink());
@@ -163,11 +169,7 @@ final class FrostHome {
       });
       action(box,"Open gateway contact",v->prompt(false));
     }else{
-      box.addView(label("Chat uses an XMPP account. Sign in with your full address or restore a Chat backup. Create an account is for an XMPP provider. Phone number lookup is optional after sign-in."));
-      action(box,"Open XMPP chat",v->select(2));
-      action(box,"Reload sign-in",v->{removeWeb();select(2);});
-      action(box,"Share my FrostOpus key",v->audio.shareOpus());
-      action(box,"Import FrostOpus key",v->audio.pickOpus());
+      box.addView(label("Sign in with an XMPP address or restore your Chat backup. Choose New chat to reopen sign-in."));
       action(box,"Remove a trusted contact",v->{removeWeb();showTab(2,true);audio.removeContact();});
       action(box,"Export public Frost.me contact card",v->prompt(true));
     }
