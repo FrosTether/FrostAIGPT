@@ -70,8 +70,11 @@ jobs:
           if (-not $package) { throw "MSBuild did not produce the FrostLink package" }
           $appxPath = [System.IO.Path]::ChangeExtension($package.FullName, ".appx")
           Move-Item -LiteralPath $package.FullName -Destination $appxPath
-          signtool verify /pa /v $appxPath
-          if ($LASTEXITCODE -ne 0) { throw "APPX signature verification failed" }
+          $binRoot = Join-Path ${env:ProgramFiles(x86)} \"Windows Kits\\10\\bin\"
+          $sdkBin = Get-ChildItem $binRoot -Directory | Sort-Object Name -Descending | Select-Object -First 1
+          $signTool = Join-Path $sdkBin.FullName \"x64\\signtool.exe\"
+          & $signTool verify /pa /v $appxPath
+          if ($LASTEXITCODE -ne 0) { throw \"APPX signature verification failed\" }
       - name: Upload APPX package and signing certificate
         uses: actions/upload-artifact@v4
         with:
