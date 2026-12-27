@@ -10,6 +10,6 @@ ok((await call('PUT', '/v1/' + r, blob)).status === 204, 'store blob');
 const got = Buffer.from(await (await call('GET', '/v1/' + r)).arrayBuffer());
 ok(got.equals(blob), 'fetch same blob');
 ok((await call('PUT', '/v1/' + r, Buffer.alloc(1248, 8))).status === 400, 'swap rejected');
-ok((await call('PUT', '/v1/' + ref(Buffer.alloc(3000)), Buffer.alloc(3000))).status === 413, 'too large rejected');
+ok((await call('PUT', '/v1/' + ref(Buffer.alloc(20000)), Buffer.alloc(20000))).status === 413, 'too large rejected');
 ok((await call('GET', '/v1/' + '0'.repeat(32))).status === 404, 'missing is 404');
 ok((await call('GET', '/v1/xyz')).status === 404, 'bad path 404');

@@ -62,6 +62,7 @@ jobs:
           javac -cp "$DIR:$DIR/bc.jar" -d "$DIR" $C/FrostchainAddress.java tools/frosted-messenger/AddressTest.java
           java -cp "$DIR:$DIR/bc.jar" AddressTest server/frostchain-names/address-vectors.json
           (cd server/frostchain-names && node --test test.mjs)
+          node server/keys-worker/test.mjs
       - name: App relay code against a real relay
         run: |
           set -euo pipefail

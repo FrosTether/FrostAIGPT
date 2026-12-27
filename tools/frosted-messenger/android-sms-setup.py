@@ -231,7 +231,13 @@ def encrypted(phone):
     print(adb('logcat','-d','-s','AutoEncrypt','FrostedKeyRelay','SmsDecryptJob')[-4000:])
     raise RuntimeError('Encryption did not turn on by itself on '+phone)
 atexit.register(lambda:subprocess.run(['adb','-s','emulator-5556','emu','kill']))  # left running, it holds the CI job open
+# The key server's own code, run here. This says nothing about whether the public one is up.
+keys=subprocess.Popen(['node',os.path.join(os.path.dirname(os.path.abspath(__file__)),'../../server/keys-worker/local.mjs')])
+atexit.register(keys.kill)
 second_phone()
+for port in ('5554','5556'):
+    use(port);adb('shell','setprop','debug.frosted.keys','http://10.0.2.2:8787/v1/')
+use('5556')
 for a,b in (('5554','5556'),('5556','5554')):threading.Thread(target=carry,args=(a,b),daemon=True).start()
 turn_on_sms()
 use('5554');turn_on_sms()
