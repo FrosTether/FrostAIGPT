@@ -117,6 +117,8 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+      - name: Install the audio converter
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null
       - name: Android fresh install and launch smoke check
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -124,7 +126,7 @@ jobs:
           target: google_apis
           arch: x86_64
           disable-animations: true
-          script: bash tools/frosted-messenger/android-smoke.sh && python3 tools/frosted-messenger/android-alias-ui.py
+          script: bash tools/frosted-messenger/android-smoke.sh && python3 tools/frosted-messenger/android-alias-ui.py && python3 tools/frosted-messenger/android-unlock.py
       - name: Save screenshots of the emulator run
         if: always()
         uses: actions/upload-artifact@v4
