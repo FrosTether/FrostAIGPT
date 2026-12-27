@@ -14,11 +14,18 @@ os.environ['ANDROID_SERIAL']='emulator-5554'
 def adb(*args):
     return subprocess.run(['adb',*args],text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,check=True).stdout
 def nodes():
-    try:
-        adb('shell','uiautomator','dump','/sdcard/frozen-sms.xml')
-        return list(ET.fromstring(adb('shell','cat','/sdcard/frozen-sms.xml')).iter('node'))
-    except (subprocess.CalledProcessError,ET.ParseError):
-        return []
+    ns=[]
+    for _ in range(3):
+        try:
+            adb('shell','uiautomator','dump','/sdcard/frozen-sms.xml')
+            ns=list(ET.fromstring(adb('shell','cat','/sdcard/frozen-sms.xml')).iter('node'))
+        except (subprocess.CalledProcessError,ET.ParseError):
+            return []
+        # A slow emulator's home screen can freeze and cover any screen. That says nothing about this app; its own freeze must still fail.
+        wait=next((n for n in ns if n.get('resource-id')=='android:id/aerr_wait'),None)
+        if wait is None or not any('launcher isn' in text(n) for n in ns):break
+        click(wait)
+    return ns
 def text(n):return n.get('text','').casefold()
 def says(s,pkg=None):return lambda n:s.casefold() in text(n) and pkg in (None,n.get('package'))
 def is_text(*options):return lambda n:text(n) in [s.casefold() for s in options]
@@ -34,12 +41,10 @@ def screen(title):
     sys.stdout.flush()
 def first_launch_prompt(ns):
     """Android's own questions for a newly opened app: built for an older version, and notifications."""
-    # A slow emulator's home screen can freeze. That says nothing about this app; its own freeze must still fail.
-    launcher_froze=any('launcher isn' in text(n) for n in ns)
     asks_notifications=any('send you notifications' in text(n) for n in ns)
     for n in ns:
         rid=n.get('resource-id','')
-        if (text(n)=='ok' and n.get('package')=='android') or (launcher_froze and rid=='android:id/aerr_wait') or (asks_notifications and rid.endswith(':id/permission_allow_button')):
+        if (text(n)=='ok' and n.get('package')=='android') or (asks_notifications and rid.endswith(':id/permission_allow_button')):
             click(n);return
 def find(predicate):return next((n for n in nodes() if predicate(n)),None)
 def scroll(ns,down):
