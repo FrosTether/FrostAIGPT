@@ -13,7 +13,7 @@ import { PLANS, resolvePlan, checkAsk, checkFeature, ownerIds, type Plan, type P
 import { chooseKey, claim, settle, priceOf, costCents, monthStart, usageReport, ENV_KEY, type D1Like } from "../lib/billing.ts";
 import { ADAPTERS, ask, listModels, explainFailure, generateImage, imageModels, IMAGE_PROVIDERS, type ImageProvider, type Turn, type Img } from "../lib/providers.ts";
 import { seal, open } from "../lib/vault.ts";
-import { FROZEN_ID, FROZEN_LABEL, MERGE_PROMPT, loadLearned, recordVote, forgetLearned, mergeWithFrozen, route as frozenRoute, type Route as FrozenRoute } from "../lib/frozen.ts";
+import { FROZEN_ID, FROZEN_LABEL, MERGE_PROMPT, loadLearned, recordVote, forgetLearned, mergeWithFrozen, workerPool, probeWorker, route as frozenRoute, type Route as FrozenRoute } from "../lib/frozen.ts";
 import { intentOf } from "./client/waiv-route.ts";
 import { QOINME_HTML } from "../lib/qoinme.ts";
 import { signBlob, openBlob, pkceS256, allowedRedirect, SCOPE, CODE_MS, ACCESS_MS, REFRESH_MS, REQUEST_MS, VERIFIER_RE, CHALLENGE_RE } from "../lib/oauth.ts";
@@ -47,6 +47,8 @@ export interface Env extends PayEnv {
   FROZEN_AI_URL?: string; // optional: https base of the real Frozen AI server (OpenAI-compatible); unset = local stand-in router
   FROZEN_AI_KEY?: string; // optional secret for that server
   FROZEN_AI_MODEL?: string; // optional, default frozen-ai
+  FROZEN_WORKER_AUTO?: string; // exact "yes" enables operator-configured cron, otherwise off
+  FROZEN_WORKER_PINS?: string; // owner-configured HTTPS origins, Ed25519 and model pins; public synthetic jobs only
   [k: string]: unknown;
 }
 
@@ -1172,6 +1174,26 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
     if (req.method === "POST" && path === "/api/ask") return handleAsk(req, env, db, user, deps, now);
     if (path.startsWith("/api/cookie/")) return handleCookie(req, env, db, user, url, deps, now);
     if (req.method === "POST" && path === "/api/images") return handleImage(req, env, db, user, deps, now);
+
+    // Owner-only, opt-in public compute checks. These never use chat input,
+    // account identifiers, vault keys, billing or blockchain data.
+    if (path === "/api/frozen/workers") {
+      if (!isOwner) return err(403, "Only the owner can manage compute workers.");
+      if (req.method === "GET") {
+        try { return json(200, await workerPool(db, env.FROZEN_WORKER_PINS, now)); }
+        catch { return err(503, "Worker pool storage is not configured."); }
+      }
+      if (req.method === "POST") {
+        // Only the exact synthetic probe action is allowed: never accept user prompts.
+        const b = await body<{ action: unknown }>(req, 1000);
+        if (Object.keys(b).length !== 1 || b.action !== "probe") return err(400, "Only a public synthetic probe is permitted.");
+        try {
+          const result = await probeWorker(db, env.FROZEN_WORKER_PINS, deps.fetchImpl ?? fetch, deps.now ?? Date.now);
+          return json(result.status === "disabled" ? 503 : result.status === "busy" ? 429 : 200, result);
+        } catch { return err(503, "Worker pool storage is not configured."); }
+      }
+      return err(405, "Method not allowed.");
+    }
 
     // Frozen AI learns which AI suits which kind of question from the person's own 👍 and 👎.
     if (path === "/api/frozen") {

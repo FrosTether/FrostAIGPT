@@ -13,6 +13,9 @@ import { seal, open } from "./vault.ts";
 import { intentOf, ordering } from "../src/client/waiv-route.ts";
 import type { D1Like } from "./billing.ts";
 
+// Separate public compute orchestration, never a destination for private chat.
+export { workerPool, probeWorker } from "./worker-pool.ts";
+
 export const FROZEN_LABEL = "Frozen AI";
 export const FROZEN_ID = "frozen";
 const SERVICE = "frozen-learn"; // the sealed row's AAD service name

@@ -1,0 +1,39 @@
+{
+  "source": "frozen-ai 4c9020741912531edeac4482dabf24a3c012b37c, deterministic PUBLIC TEST KEY",
+  "now": 1798370400000,
+  "nonce": "0123456789abcdef0123456789abcdef",
+  "manifest": {
+    "worker_id": "a3c761e56d55f45e06a31c3c",
+    "pubkey_hex": "af06a3e3291714e4f356c19c9b15cd1951ec6e6662aa77be07547f289383341d",
+    "endpoint": "http://127.0.0.1:8723",
+    "tier": "public",
+    "model_name": "Qwen3.5-9B",
+    "model_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "network": "OM-REHEARSAL",
+    "node_tip": null,
+    "price_qoin_per_1k_tokens": 0.0,
+    "issued_at": 1798370400,
+    "signature": "2738a308e9d11259abc539f111e05eeab624ec7412a6ac65e8dbf178059fb728df6039ce7d0331cf306be48b3e93e5b2ad6c77f55ceb3678ab1ba04364b80802",
+    "kind": "frozen-worker-manifest-v1",
+    "proof_level": "self_attested"
+  },
+  "receipt": {
+    "receipt_id": "rcpt-0897e620cb6445ae",
+    "worker_id": "a3c761e56d55f45e06a31c3c",
+    "pubkey_hex": "af06a3e3291714e4f356c19c9b15cd1951ec6e6662aa77be07547f289383341d",
+    "request_id": "0123456789abcdef0123456789abcdef",
+    "model_name": "Qwen3.5-9B",
+    "model_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "input_tokens": 24,
+    "output_tokens": 18,
+    "prompt_sha256": "267abb39d88d03dccc3b30b5d889f119af5695473235a16e9a281368ef4cfb3a",
+    "output_sha256": "3eb1bd439947eb762998e566ccc2e099c791118b2f40579cc4f7da2b5061b7f9",
+    "network": "OM-REHEARSAL",
+    "node_tip": null,
+    "timestamp": 1798370400,
+    "signature": "a17d71ef9fe954ed788170da7e762c90928294a68ef80653d714fd2555e5b8fb2cdf2128f30b4812642376fc7d037be207b1a92dafa4a31cb5445dc5e925cb02",
+    "kind": "frozen-inference-receipt-v1",
+    "proof_level": "self_attested",
+    "count_method": "estimated_input_chars_and_output_stream_pieces"
+  }
+}

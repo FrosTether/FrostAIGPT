@@ -1540,6 +1540,46 @@ async function invitesModal(roomId?: string, roomName?: string) {
   } catch (e: any) { list.replaceChildren(h("p", { className: "muted" }, e.message)); }
 }
 
+interface ComputePoolStatus {
+  enabled: boolean; privateStatus: string; trainingEnabled: boolean;
+  candidates: { id: string; model: string; samples: number; passed: number; latencyMs: number | null; verifiedCharsPerSecond: number | null; score: number; busy: boolean; ready: boolean }[];
+}
+async function computeModal() {
+  const box = h("div", {}, h("p", { className: "muted" }, "Checking configured workers…"));
+  const run = h("button", { className: "primary", type: "button", disabled: true }, "Run public compute sample");
+  const back = h("button", { type: "button" }, "Back to admin");
+  const reload = h("button", { type: "button" }, "Refresh worker status");
+  reload.onclick = () => { void refresh(); };
+  back.onclick = () => { void adminModal(); };
+  modal(h("h2", {}, "Frozen Intelligence · Compute workers"),
+    h("p", {}, "Public synthetic work only. No chat history, wallet keys or private data is sent to these workers."),
+    h("p", { className: "warn" }, "Private workers: unverified — disabled. Model training and rewards are not enabled."),
+    box, h("div", { className: "row" }, run, reload, back));
+  let inFlight = false;
+  async function refresh() {
+    try {
+      const pool = await api<ComputePoolStatus>("/api/frozen/workers");
+      box.replaceChildren();
+      if (!pool.enabled) box.append(h("p", { className: "muted" }, "No workers are pinned. Configure the approved worker origins and model keys on the server first."));
+      for (const c of pool.candidates) box.append(h("div", { className: "card" },
+        h("h3", {}, c.model), h("div", { className: "mono small muted" }, c.id.slice(0, 12)),
+        h("p", {}, `${c.passed}/${c.samples} samples passed · ${c.latencyMs === null ? "no latency yet" : c.latencyMs + " ms"}`),
+        c.verifiedCharsPerSecond === null ? null : h("p", { className: "small muted" }, `${c.verifiedCharsPerSecond} verified sample characters/s (not model tokens/s)`),
+        h("p", { className: "small muted" }, c.ready ? `Rank score ${c.score} · self-attested` : "Insufficient recent signed samples")));
+      run.disabled = inFlight || !pool.enabled || pool.candidates.every(c => c.busy);
+    } catch (e: any) { box.replaceChildren(h("p", { className: "warn" }, e.message)); run.disabled = true; }
+  }
+  run.onclick = async () => {
+    inFlight = true; run.disabled = true; run.textContent = "Computing…";
+    try {
+      const r = await api<{ status: string; latencyMs?: number }>("/api/frozen/workers", { body: { action: "probe" } });
+      toast(r.status === "passed" ? `Signed sample passed in ${r.latencyMs} ms.` : "The worker did not pass the signed sample.", r.status !== "passed");
+    } catch (e: any) { toast(e.message, true); }
+    finally { inFlight = false; run.textContent = "Run public compute sample"; await refresh(); }
+  };
+  await refresh();
+}
+
 async function adminModal() {
   const [{ users }, { events }] = await Promise.all([api<{ users: any[] }>("/api/admin/users"), api<{ events: any[] }>("/api/admin/audit")]);
   const invite = h("button", { className: "primary" }, "Invites");
@@ -1551,6 +1591,8 @@ async function adminModal() {
     if (btn instanceof HTMLButtonElement) btn.onclick = async () => { await api(`/api/admin/${active ? "revoke" : "approve"}`, { body: { userId: u.id } }); adminModal(); };
     return h("tr", {}, h("td", {}, u.name, h("div", { className: "mono small muted" }, u.id)), h("td", {}, active ? "member" : u.membership === "revoked" ? "revoked" : "waiting"), h("td", {}, btn));
   });
+  const compute = h("button", { type: "button" }, "Compute workers");
+  compute.onclick = () => { void computeModal(); };
   const code = h("a", { className: "badge", href: "/admin" }, "Update code →");
   // FrostWAIV's lessons: a frostwaiv/1 pack, a list, or JSONL. No file filter, so Android can pick any file.
   const lessonFile = h("input", { type: "file", hidden: true });
@@ -1566,7 +1608,7 @@ async function adminModal() {
       adminModal();
     } catch (e: any) { toast(e.message, true); }
   };
-  modal(h("h2", {}, "Admin"), h("div", { className: "row" }, invite, lessons, lessonFile, code),
+  modal(h("h2", {}, "Admin"), h("div", { className: "row" }, invite, lessons, lessonFile, compute, code),
     h("h3", {}, "People"), h("table", {}, ...rows),
     h("h3", {}, "Recent activity"), h("table", {}, ...events.slice(0, 30).map((e) => h("tr", {}, h("td", { className: "small" }, new Date(e.created).toLocaleString()), h("td", {}, e.action), h("td", { className: "mono small" }, e.target ?? "")))));
 }

@@ -1,0 +1,32 @@
+name: Frozen Intelligence worker pool UI
+on:
+  pull_request:
+    paths:
+      - 'src/client/main.ts'
+      - 'src/app.ts'
+      - 'src/worker.ts'
+      - 'lib/frozen.ts'
+      - 'lib/worker-pool.ts'
+      - 'tests/mobile.mjs'
+      - 'db/0016_worker_pool.sql'
+      - '.github/workflows/worker-pool-mobile.yml'
+permissions:
+  contents: read
+jobs:
+  mobile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: |
+          set -euo pipefail
+          export CHROMIUM_PATH="$(command -v google-chrome)"
+          "$CHROMIUM_PATH" --version
+          npm run test:mobile
