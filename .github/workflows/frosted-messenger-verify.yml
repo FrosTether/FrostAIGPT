@@ -86,10 +86,12 @@ jobs:
           test -n "$APK"
           "$ANDROID_HOME/build-tools/27.0.0/aapt" dump badging "$APK" | sed -n '1,6p'
           "$ANDROID_HOME/build-tools/27.0.0/aapt" dump badging "$APK" | grep -F "application-label:'Frozen Messenger'"
-          "$ANDROID_HOME/build-tools/27.0.0/apksigner" verify "$APK"
+          "$ANDROID_HOME/build-tools/27.0.0/apksigner" verify --print-certs "$APK" | grep -E 'DN|SHA-256'
+          stat -c '%s bytes' "$APK"
+          unzip -lv "$APK" | sort -k3 -n -r | head -15 || true
           mkdir -p "$RUNNER_TEMP/frosted-messenger"
           cp "$APK" "$RUNNER_TEMP/frosted-messenger/Frosted-Messenger-internal.apk"
-          (cd "$RUNNER_TEMP/frosted-messenger" && sha256sum Frosted-Messenger-internal.apk > SHA256SUMS)
+          (cd "$RUNNER_TEMP/frosted-messenger" && sha256sum Frosted-Messenger-internal.apk > SHA256SUMS && cat SHA256SUMS)
       - name: Save internal verified-build artifact
         uses: actions/upload-artifact@v4
         with:

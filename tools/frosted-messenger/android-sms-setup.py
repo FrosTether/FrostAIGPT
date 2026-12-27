@@ -5,7 +5,7 @@ Installs the app the way an app store does it, and the way a browser does it, wh
 block SMS until restricted settings are allowed. Then a second emulator joins, and the two phones
 must start encrypting their texts without anyone tapping Encrypt.
 """
-import base64, os, re, subprocess, sys, threading, time, xml.etree.ElementTree as ET
+import atexit, base64, os, re, subprocess, sys, threading, time, xml.etree.ElementTree as ET
 P='tech.finux.frosted.sms'
 APK=sys.argv[1]
 STORE,BROWSER='0','4'  # PackageInstaller.PACKAGE_SOURCE_UNSPECIFIED and _DOWNLOADED_FILE
@@ -170,16 +170,9 @@ def second_phone():
     for scale in ('window_animation_scale','transition_animation_scale','animator_duration_scale'):adb('shell','settings','put','global',scale,'0')
     time.sleep(10)
 # Emulators no longer deliver texts to each other, so this carries them. The debug app logs what it hands to
-# the carrier for these made-up numbers, and that goes to the other phone's modem as a real incoming SMS.
+# the carrier for these made-up numbers, and that goes to the other phone's modem as an incoming SMS.
 # The sender is written +1555521xxxx, as carriers do, while the chats are opened without the plus.
 WIRE=[]
-def pdus(sender,body,ref):
-    digits=sender.lstrip('+');digits+='F'*(len(digits)%2)
-    address='%02X91'%len(sender.lstrip('+'))+''.join(digits[i+1]+digits[i] for i in range(0,len(digits),2))
-    parts=[body[i:i+66] for i in range(0,len(body),66)] or ['']
-    for n,part in enumerate(parts,1):
-        data=bytes([5,0,3,ref%256,len(parts),n])+part.encode('utf-16-be')
-        yield '0044'+address+'0008'+'62217221000000'+'%02X'%len(data)+data.hex().upper()
 def carry(port,other):
     log=subprocess.Popen(['adb','-s','emulator-'+port,'logcat','-T','1','-v','raw','-s','FrozenWire:I'],text=True,stdout=subprocess.PIPE)
     for line in log.stdout:
@@ -187,9 +180,9 @@ def carry(port,other):
         if not found:continue
         body=base64.b64decode(found.group(2)).decode()
         WIRE.append((port,body))
-        for pdu in pdus('+1555521'+port,body,len(WIRE)):
-            answer=subprocess.run(['adb','-s','emulator-'+other,'emu','sms','pdu',pdu],text=True,capture_output=True).stdout.strip()
-            if not answer.endswith('OK'):print('Text not carried to '+other+':',answer,flush=True)
+        # The console takes "sms pdu" and says OK, but the modem drops it. "sms send" arrives, long texts included.
+        answer=subprocess.run(['adb','-s','emulator-'+other,'emu','sms','send','+1555521'+port,body],text=True,capture_output=True).stdout.strip()
+        if not answer.endswith('OK'):print('Text not carried to '+other+':',answer,flush=True)
         print('Carried',port,'->',other,len(body),'characters',flush=True)
 def sim_state():
     return 'SIM '+adb('shell','getprop','gsm.sim.state').strip()+', network '+adb('shell','getprop','gsm.operator.alpha').strip()
@@ -232,6 +225,7 @@ def encrypted(phone):
     screen('still not encrypted on '+phone)
     print(adb('logcat','-d','-s','AutoEncrypt','FrostedKeyRelay','SmsDecryptJob')[-4000:])
     raise RuntimeError('Encryption did not turn on by itself on '+phone)
+atexit.register(lambda:subprocess.run(['adb','-s','emulator-5556','emu','kill']))  # left running, it holds the CI job open
 second_phone()
 for a,b in (('5554','5556'),('5556','5554')):threading.Thread(target=carry,args=(a,b),daemon=True).start()
 turn_on_sms()
@@ -311,5 +305,4 @@ time.sleep(5)
 for word in ('secrettext','secretreply','refreshtext','afterrefresh','dayoldtext','mustnotleak'):
     if any(word in body for _,body in WIRE):raise RuntimeError(word+' was sent readable')
 use('5554');check_crash();use('5556');check_crash()
-subprocess.run(['adb','emu','kill']);use('5554')
 print('None of the encrypted texts was readable on the wire.')
