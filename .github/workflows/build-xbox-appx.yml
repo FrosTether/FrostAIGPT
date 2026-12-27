@@ -30,24 +30,18 @@ jobs:
       - name: Extract app source
         shell: pwsh
         run: Expand-Archive -LiteralPath .\frostlink-frozenai-xbox-dev-1.3.44.zip -DestinationPath .\_xbox-source
-      - name: Add installed Windows metadata reference
+      - name: Target an installed Windows SDK
         shell: pwsh
         working-directory: _xbox-source/FrostLink.FrozenAI.XboxDev
         run: |
-          $metadataRoot = Join-Path ${env:ProgramFiles(x86)} "Windows Kits\10\UnionMetadata"
-          $sdkFolder = Get-ChildItem $metadataRoot -Directory | Where-Object { Test-Path (Join-Path $_.FullName "Windows.winmd") } | Sort-Object Name -Descending | Select-Object -First 1
-          if (-not $sdkFolder) { throw "Windows SDK metadata was not found under $metadataRoot" }
-          [xml]$project = Get-Content .\FrostLink.XboxUWP.csproj
-          $namespace = $project.DocumentElement.NamespaceURI
-          $group = $project.CreateElement("ItemGroup", $namespace)
-          $reference = $project.CreateElement("Reference", $namespace)
-          $reference.SetAttribute("Include", "Windows")
-          $hint = $project.CreateElement("HintPath", $namespace)
-          $hint.InnerText = Join-Path $sdkFolder.FullName "Windows.winmd"
-          [void]$reference.AppendChild($hint)
-          [void]$group.AppendChild($reference)
-          [void]$project.DocumentElement.AppendChild($group)
-          $project.Save((Resolve-Path .\FrostLink.XboxUWP.csproj))
+          $referencesRoot = Join-Path ${env:ProgramFiles(x86)} "Windows Kits\10\References"
+          $sdkFolder = Get-ChildItem $referencesRoot -Directory | Where-Object { Test-Path (Join-Path $_.FullName "Windows.Foundation.FoundationContract") } | Sort-Object Name -Descending | Select-Object -First 1
+          if (-not $sdkFolder) { throw "Windows SDK reference assemblies were not found under $referencesRoot" }
+          $projectPath = Resolve-Path .\FrostLink.XboxUWP.csproj
+          $projectText = Get-Content $projectPath -Raw
+          $projectText = [regex]::Replace($projectText, "<TargetPlatformVersion[^>]*>.*?</TargetPlatformVersion>", "<TargetPlatformVersion>$($sdkFolder.Name)</TargetPlatformVersion>")
+          if (-not $projectText.Contains("<TargetPlatformVersion>$($sdkFolder.Name)</TargetPlatformVersion>")) { throw "Could not set target SDK version" }
+          Set-Content -Path $projectPath -Value $projectText -NoNewline
       - name: Build sideloadable package
         shell: pwsh
         working-directory: _xbox-source/FrostLink.FrozenAI.XboxDev
