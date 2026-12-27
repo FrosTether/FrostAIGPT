@@ -70,9 +70,9 @@ jobs:
           if (-not $package) { throw "MSBuild did not produce the FrostLink package" }
           $appxPath = [System.IO.Path]::ChangeExtension($package.FullName, ".appx")
           Move-Item -LiteralPath $package.FullName -Destination $appxPath
-          $binRoot = Join-Path ${env:ProgramFiles(x86)} \"Windows Kits\\10\\bin\"
-          $signTool = Get-ChildItem $binRoot -Recurse -File -Filter \"signtool.exe\" | Where-Object { $_.FullName -match \"\\\\x64\\\\signtool\\.exe$\" } | Select-Object -First 1
-          if (-not $signTool) { throw \"x64 SignTool was not found under $binRoot\" }
+          $binRoot = Join-Path ${env:ProgramFiles(x86)} "Windows Kits\10\bin"
+          $signTool = Get-ChildItem $binRoot -Recurse -File -Filter "signtool.exe" | Where-Object { $_.Directory.Name -eq "x64" } | Select-Object -First 1
+          if (-not $signTool) { throw "x64 SignTool was not found under $binRoot" }
           & $signTool verify /pa /v $appxPath
           if ($LASTEXITCODE -ne 0) { throw \"APPX signature verification failed\" }
       - name: Upload APPX package and signing certificate
