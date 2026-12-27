@@ -61,6 +61,17 @@ jobs:
           Export-Certificate -Cert $cert -FilePath (Join-Path $outDir "FrostLink.cer") | Out-Null
           msbuild FrostLink.XboxUWP.csproj /p:Configuration=Release /p:Platform=x64 /p:AppxBundle=Never /p:UapAppxPackageBuildMode=SideloadOnly /p:AppxPackageFormat=appx /p:AppxPackageSigningEnabled=true "/p:AppxPackageDir=$outDir\" "/p:PackageCertificateKeyFile=$outDir\FrostLink.pfx" "/p:PackageCertificatePassword=$passwordText" /restore
           if ($LASTEXITCODE -ne 0) { throw "MSBuild failed with exit code $LASTEXITCODE" }
+      - name: Emit signed package as APPX
+        shell: pwsh
+        working-directory: _xbox-source/FrostLink.FrozenAI.XboxDev
+        run: |
+          $outDir = Join-Path $PWD "AppPackages"
+          $package = Get-ChildItem $outDir -Recurse -File -Filter "FrostLink.XboxUWP_*.msix" | Select-Object -First 1
+          if (-not $package) { throw "MSBuild did not produce the FrostLink package" }
+          $appxPath = [System.IO.Path]::ChangeExtension($package.FullName, ".appx")
+          Move-Item -LiteralPath $package.FullName -Destination $appxPath
+          signtool verify /pa /v $appxPath
+          if ($LASTEXITCODE -ne 0) { throw "APPX signature verification failed" }
       - name: Upload APPX package and signing certificate
         uses: actions/upload-artifact@v4
         with:
