@@ -71,8 +71,8 @@ jobs:
           $appxPath = [System.IO.Path]::ChangeExtension($package.FullName, ".appx")
           Move-Item -LiteralPath $package.FullName -Destination $appxPath
           $binRoot = Join-Path ${env:ProgramFiles(x86)} \"Windows Kits\\10\\bin\"
-          $sdkBin = Get-ChildItem $binRoot -Directory | Sort-Object Name -Descending | Select-Object -First 1
-          $signTool = Join-Path $sdkBin.FullName \"x64\\signtool.exe\"
+          $signTool = Get-ChildItem $binRoot -Recurse -File -Filter \"signtool.exe\" | Where-Object { $_.FullName -match \"\\\\x64\\\\signtool\\.exe$\" } | Select-Object -First 1
+          if (-not $signTool) { throw \"x64 SignTool was not found under $binRoot\" }
           & $signTool verify /pa /v $appxPath
           if ($LASTEXITCODE -ne 0) { throw \"APPX signature verification failed\" }
       - name: Upload APPX package and signing certificate
