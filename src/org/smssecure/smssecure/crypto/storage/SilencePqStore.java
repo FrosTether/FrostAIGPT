@@ -120,9 +120,9 @@ public class SilencePqStore implements PqPendingStore {
   }
 
   public static byte[] peerPqIdentity(Context context, int subscriptionId, String address) {
-    String value = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                          .getString("peer_mldsa_" + subscriptionId + "_" + contact(context, address),
-                                      prefs().getString("peer_mldsa_" + subscriptionId + "_" + address, null));
+    SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+    String value = prefs.getString("peer_mldsa_" + subscriptionId + "_" + contact(context, address),
+                                   prefs.getString("peer_mldsa_" + subscriptionId + "_" + address, null));
     try {
       return value == null ? null : Base64.decode(value);
     } catch (Exception e) {
