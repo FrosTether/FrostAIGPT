@@ -2,7 +2,7 @@ import hashlib, pathlib, subprocess, sys, tempfile, zipfile
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 prefix="FrostLink.FrozenAI.XboxDev/"
 with tempfile.TemporaryDirectory() as td, zipfile.ZipFile(ROOT/"frostlink-frozenai-xbox-dev-1.3.44.zip") as z:
-    dest=pathlib.Path(td)
+    dest=pathlib.Path(td).resolve()
     for n in z.namelist():
         p=dest/n
         assert dest in p.resolve().parents
