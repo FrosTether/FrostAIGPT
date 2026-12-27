@@ -59,7 +59,7 @@ jobs:
           $password = ConvertTo-SecureString $passwordText -AsPlainText -Force
           Export-PfxCertificate -Cert $cert -FilePath (Join-Path $outDir "FrostLink.pfx") -Password $password | Out-Null
           Export-Certificate -Cert $cert -FilePath (Join-Path $outDir "FrostLink.cer") | Out-Null
-          msbuild FrostLink.XboxUWP.csproj /p:Configuration=Release /p:Platform=x64 /p:AppxBundle=Never /p:UapAppxPackageBuildMode=SideloadOnly /p:AppxPackageSigningEnabled=true "/p:AppxPackageDir=$outDir\" "/p:PackageCertificateKeyFile=$outDir\FrostLink.pfx" "/p:PackageCertificatePassword=$passwordText" /restore
+          msbuild FrostLink.XboxUWP.csproj /p:Configuration=Release /p:Platform=x64 /p:AppxBundle=Never /p:UapAppxPackageBuildMode=SideloadOnly /p:AppxPackageFormat=appx /p:AppxPackageSigningEnabled=true "/p:AppxPackageDir=$outDir\" "/p:PackageCertificateKeyFile=$outDir\FrostLink.pfx" "/p:PackageCertificatePassword=$passwordText" /restore
           if ($LASTEXITCODE -ne 0) { throw "MSBuild failed with exit code $LASTEXITCODE" }
       - name: Upload APPX package and signing certificate
         uses: actions/upload-artifact@v4
