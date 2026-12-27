@@ -58,6 +58,14 @@ public class SessionBuilder {
     return this;
   }
 
+  // Off for FrostOpus invitations, which settle crossing requests themselves.
+  private boolean pickOneCrossing;
+
+  public SessionBuilder setPickOneCrossing(boolean pickOneCrossing) {
+    this.pickOneCrossing = pickOneCrossing;
+    return this;
+  }
+
   private static final int PQ_SIGNATURE_LENGTH = 64;
 
   // Frosted: key server blobs signed with the ML-DSA-87 identity ("FQ2"). Older builds sent bare blobs.
@@ -280,7 +288,19 @@ public class SessionBuilder {
 
     SymmetricSignalProtocolParameters.Builder builder = SymmetricSignalProtocolParameters.newBuilder();
 
-    if (!sessionRecord.getSessionState().hasPendingKeyExchange()) {
+    // Two requests that cross would leave a session without ML-KEM. Both phones pick the same one instead.
+    boolean pending = sessionRecord.getSessionState().hasPendingKeyExchange();
+    if (pending && pickOneCrossing && pqStore != null && message.picksOneCrossingRequest()) {
+      if (SessionLife.ourRequestWins(sessionRecord.getSessionState().getPendingKeyExchangeBaseKey().getPublicKey().serialize(),
+                                     message.getBaseKey().serialize(), pqStore.requestAge(remoteAddress.getName())))
+      {
+        return null; // They answer ours.
+      }
+      pqStore.removePending(remoteAddress.getName(), sessionRecord.getSessionState().getPendingKeyExchangeSequence());
+      pending = false;
+    }
+
+    if (!pending) {
       builder.setOurIdentityKey(identityKeyStore.getIdentityKeyPair())
              .setOurBaseKey(Curve.generateKeyPair())
              .setOurRatchetKey(Curve.generateKeyPair());
@@ -340,10 +360,11 @@ public class SessionBuilder {
       }
     }
 
+    refuseDowngrade(message.getIdentityKey(), pqSecret);
+
     if (!sessionRecord.isFresh()) sessionRecord.archiveCurrentState();
 
     FrostedRatchetingSession.initializeSession(sessionRecord.getSessionState(), parameters, pqSecret);
-    if (pqStore != null) pqStore.markQuantumResistant(remoteAddress.getName(), pqSecret != null);
 
     // Reply through the key server only if the starter used it too, so an offline starter can still finish.
     boolean starterUsedRelay  = message.getPqKey() == null && message.getPqKeyRef() != null;
@@ -366,6 +387,7 @@ public class SessionBuilder {
 
     identityKeyStore.saveIdentity(remoteAddress, message.getIdentityKey());
     sessionStore.storeSession(remoteAddress, sessionRecord);
+    started(parameters.getOurBaseKey().getPublicKey(), message, pqSecret);
 
     byte[] baseKeySignature = Curve.calculateSignature(parameters.getOurIdentityKey().getPrivateKey(),
                                                        parameters.getOurBaseKey().getPublicKey().serialize());
@@ -392,6 +414,14 @@ public class SessionBuilder {
       else                                 return;
     }
 
+    if (!Curve.verifySignature(message.getIdentityKey().getPublicKey(),
+                               message.getBaseKey().serialize(),
+                               message.getBaseKeySignature()))
+    {
+      throw new InvalidKeyException("Base key signature doesn't match!");
+    }
+
+    ECPublicKey ourBaseKey = sessionState.getPendingKeyExchangeBaseKey().getPublicKey();
     SymmetricSignalProtocolParameters.Builder parameters = SymmetricSignalProtocolParameters.newBuilder();
 
     parameters.setOurBaseKey(sessionRecord.getSessionState().getPendingKeyExchangeBaseKey())
@@ -433,23 +463,33 @@ public class SessionBuilder {
           throw new InvalidKeyException(e);
         }
       }
+      refuseDowngrade(message.getIdentityKey(), pqSecret);
       pqStore.removePending(remoteAddress.getName(), message.getSequence());
     }
 
     if (!sessionRecord.isFresh()) sessionRecord.archiveCurrentState();
 
     FrostedRatchetingSession.initializeSession(sessionRecord.getSessionState(), parameters.create(), pqSecret);
-    if (pqStore != null) pqStore.markQuantumResistant(remoteAddress.getName(), pqSecret != null);
-
-    if (!Curve.verifySignature(message.getIdentityKey().getPublicKey(),
-                               message.getBaseKey().serialize(),
-                               message.getBaseKeySignature()))
-    {
-      throw new InvalidKeyException("Base key signature doesn't match!");
-    }
 
     identityKeyStore.saveIdentity(remoteAddress, message.getIdentityKey());
     sessionStore.storeSession(remoteAddress, sessionRecord);
+    started(ourBaseKey, message, pqSecret);
+  }
+
+  /** A contact whose texts were quantum-resistant doesn't go back to classic keys unnoticed. The old session stays. */
+  private void refuseDowngrade(IdentityKey theirIdentity, byte[] pqSecret) throws InvalidKeyException {
+    if (pqSecret == null && pqStore != null &&
+        pqStore.wasQuantumResistant(remoteAddress.getName(), theirIdentity.serialize()))
+    {
+      throw new InvalidKeyException("Refused to replace a quantum-resistant session with a classic one");
+    }
+  }
+
+  private void started(ECPublicKey ourBaseKey, KeyExchangeMessage theirs, byte[] pqSecret) {
+    if (pqStore == null) return;
+    pqStore.sessionStarted(remoteAddress.getName(),
+                           SessionLife.sessionId(ourBaseKey.serialize(), theirs.getBaseKey().serialize()),
+                           theirs.getIdentityKey().serialize(), pqSecret != null);
   }
 
   /**
@@ -461,7 +501,7 @@ public class SessionBuilder {
     synchronized (SessionCipher.SESSION_LOCK) {
       try {
         int             sequence         = KeyHelper.getRandomSequence(65534) + 1;
-        int             flags            = KeyExchangeMessage.INITIATE_FLAG;
+        int             flags            = KeyExchangeMessage.INITIATE_FLAG | (pickOneCrossing ? KeyExchangeMessage.PICKS_ONE_FLAG : 0);
         ECKeyPair       baseKey          = Curve.generateKeyPair();
         ECKeyPair       ratchetKey       = Curve.generateKeyPair();
         IdentityKeyPair identityKey      = identityKeyStore.getIdentityKeyPair();

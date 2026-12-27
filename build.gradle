@@ -124,8 +124,8 @@ android {
     defaultConfig {
         // Frozen Messenger keeps the Frosted SMS app id, so it updates existing installs.
         applicationId "tech.finux.frosted.sms"
-        versionCode 232
-        versionName "0.15.26"
+        versionCode 235
+        versionName "0.15.29"
 
         minSdkVersion 19
         targetSdkVersion 26
@@ -145,6 +145,10 @@ android {
         exclude 'asm-license.txt'
         exclude 'META-INF/LICENSE'
         exclude 'META-INF/NOTICE'
+        // Tables for Picnic, a signature scheme nothing here uses, and libraries for MIPS phones, which Android dropped.
+        exclude 'org/bouncycastle/pqc/crypto/picnic/**'
+        exclude 'lib/mips/**'
+        exclude 'lib/mips64/**'
     }
 
     signingConfigs {

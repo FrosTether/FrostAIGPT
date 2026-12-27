@@ -28,7 +28,7 @@ import android.util.Log;
 
 import org.smssecure.smssecure.attachments.Attachment;
 import org.smssecure.smssecure.crypto.MasterSecret;
-import org.smssecure.smssecure.crypto.SessionUtil;
+import org.smssecure.smssecure.crypto.SessionClock;
 import org.smssecure.smssecure.database.DatabaseFactory;
 import org.smssecure.smssecure.database.MessagingDatabase;
 import org.smssecure.smssecure.database.RecipientPreferenceDatabase.RecipientsPreferences;
@@ -85,7 +85,9 @@ public class AndroidAutoReplyReceiver extends MasterSecretBroadcastReceiver {
             replyThreadId = MessageSender.send(context, masterSecret, reply, threadId, false);
           } else {
             Log.i(TAG, "Sending regular message");
-            boolean secure = SessionUtil.hasSession(context, masterSecret, recipients.getPrimaryRecipient().getNumber(), subscriptionId);
+            String  number = recipients.getPrimaryRecipient().getNumber();
+            subscriptionId = SessionClock.replySubscription(context, masterSecret, number, subscriptionId);
+            boolean secure = SessionClock.mustEncryptReply(context, masterSecret, number, subscriptionId);
 
             OutgoingTextMessage reply;
             if (!secure) {

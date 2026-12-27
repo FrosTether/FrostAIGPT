@@ -82,7 +82,10 @@ import org.smssecure.smssecure.contacts.ContactAccessor.ContactData;
 import org.smssecure.smssecure.crypto.KeyExchangeInitiator;
 import org.smssecure.smssecure.crypto.MasterCipher;
 import org.smssecure.smssecure.crypto.MasterSecret;
+import org.smssecure.smssecure.crypto.AutoEncrypt;
 import org.smssecure.smssecure.crypto.OpusExchange;
+import org.smssecure.smssecure.crypto.SessionClock;
+import org.smssecure.smssecure.crypto.SessionLife;
 import org.smssecure.smssecure.crypto.SecurityEvent;
 import org.smssecure.smssecure.crypto.SessionUtil;
 import org.smssecure.smssecure.database.DatabaseFactory;
@@ -748,6 +751,10 @@ public class ConversationActivity extends PassphraseRequiredActionBarActivity
       }
     });
     builder.setNegativeButton(R.string.no, null);
+    if (isMmsEnabled) {
+      builder.setNeutralButton("Send .destroy Wave", (dialog, which) ->
+          OpusExchange.destroy(ConversationActivity.this, masterSecret, getRecipients(), subscriptionId));
+    }
     builder.show();
   }
 
@@ -932,6 +939,7 @@ public class ConversationActivity extends PassphraseRequiredActionBarActivity
 
     if (isSecureSmsDestination) {
       this.isEncryptedConversation = true;
+      SessionClock.noteSecured(this, primaryRecipient.getNumber());
     } else {
       this.isEncryptedConversation = false;
     }
@@ -1382,6 +1390,27 @@ public class ConversationActivity extends PassphraseRequiredActionBarActivity
       boolean    forcePlaintext = sendButton.getSelectedTransport().isPlaintext();
       int        subscriptionId = sendButton.getSelectedTransport().getSimSubscriptionId().or(-1);
 
+      final String number = isSingleConversation() && !recipients.isEmailRecipient() ? recipients.getPrimaryRecipient().getNumber() : null;
+      boolean chosePlaintext = isEncryptedConversation && forcePlaintext && sendButton.isManualSelection();
+      if (!unencryptedConfirmed && number != null && !chosePlaintext && (forcePlaintext || !isEncryptedConversation) &&
+          SessionClock.wasSecured(this, number)) {
+        new AlertDialog.Builder(this)
+            .setTitle("This chat was encrypted")
+            .setMessage("There is no secure session with this contact right now. Anyone on the phone network could read this text. Send it without encryption?")
+            .setNegativeButton("Don’t send", null)
+            .setPositiveButton("Send unencrypted", (dialog, which) -> {
+              SessionClock.allowPlaintext(this, number);
+              sendMessage(true);
+            })
+            .show();
+        return;
+      }
+      if (number != null && isEncryptedConversation && !forcePlaintext &&
+          SessionClock.state(this, subscriptionId, number) == SessionLife.State.EXPIRED) {
+        AutoEncrypt.refresh(this, masterSecret, recipients, subscriptionId);
+        Toast.makeText(this, "This session’s keys are over a day old. Asking for new ones. Send again in a moment.", Toast.LENGTH_LONG).show();
+        return;
+      }
       if (!unencryptedConfirmed && (forcePlaintext || !isEncryptedConversation) && OpusExchange.waiting(this,threadId,subscriptionId)) {
         new AlertDialog.Builder(this)
             .setTitle("Not encrypted yet")

@@ -10,6 +10,8 @@ import android.telephony.SmsManager;
 import android.util.Log;
 
 import org.smssecure.smssecure.crypto.MasterSecret;
+import org.smssecure.smssecure.BuildConfig;
+import org.smssecure.smssecure.crypto.SessionClock;
 import org.smssecure.smssecure.crypto.SmsCipher;
 import org.smssecure.smssecure.crypto.storage.SilenceSignalProtocolStore;
 import org.smssecure.smssecure.database.DatabaseFactory;
@@ -111,6 +113,7 @@ public class SmsSendJob extends SendJob {
 
       if (!message.isKeyExchange()) {
         if (message.isSecure() && !message.isEndSession()) {
+          SessionClock.beforeSecureSend(context, masterSecret, message.getRecipients(), message.getSubscriptionId());
           frostTimer=org.smssecure.smssecure.database.FrostExpiry.timer(context,message.getThreadId());
           transportMessage=transportMessage.withBody(org.smssecure.smssecure.database.FrostExpiry.encode(frostTimer,transportMessage.getMessageBody()));
         }
@@ -132,8 +135,17 @@ public class SmsSendJob extends SendJob {
     // catching it and marking the message as a failure.  That way at least it doesn't
     // repeatedly crash every time you start the app.
     try {
+      if (BuildConfig.DEBUG && recipient.contains("555521555")) {
+        // Emulators can't text each other any more, so the two-phone test carries these over itself.
+        Log.i("FrozenWire", recipient + " " + android.util.Base64.encodeToString(android.text.TextUtils.join("", messages).getBytes("UTF-8"), android.util.Base64.NO_WRAP));
+      }
       getSmsManagerFor(deviceSubscriptionId).sendMultipartTextMessage(recipient, null, messages, sentIntents, deliveredIntents);
       if (frostTimer>0) org.smssecure.smssecure.database.FrostExpiry.schedule(context,message.getId(),frostTimer);
+      if (message.isSecure() && !message.isEndSession() && !message.isKeyExchange()) {
+        SessionClock.afterSecureSend(context, masterSecret, message.getRecipients(), message.getSubscriptionId());
+      }
+    } catch (java.io.UnsupportedEncodingException uee) {
+      throw new AssertionError(uee);
     } catch (NullPointerException npe) {
       Log.w(TAG, npe);
       Log.w(TAG, "Recipient: " + recipient);

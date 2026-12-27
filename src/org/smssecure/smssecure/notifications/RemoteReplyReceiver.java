@@ -26,7 +26,7 @@ import android.support.v4.app.RemoteInput;
 
 import org.smssecure.smssecure.attachments.Attachment;
 import org.smssecure.smssecure.crypto.MasterSecret;
-import org.smssecure.smssecure.crypto.SessionUtil;
+import org.smssecure.smssecure.crypto.SessionClock;
 import org.smssecure.smssecure.database.DatabaseFactory;
 import org.smssecure.smssecure.database.RecipientPreferenceDatabase.RecipientsPreferences;
 import org.smssecure.smssecure.mms.OutgoingMediaMessage;
@@ -75,7 +75,9 @@ public class RemoteReplyReceiver extends MasterSecretBroadcastReceiver {
             OutgoingMediaMessage reply = new OutgoingMediaMessage(recipients, responseText.toString(), new LinkedList<Attachment>(), System.currentTimeMillis(), subscriptionId, 0);
             threadId = MessageSender.send(context, masterSecret, reply, -1, false);
           } else {
-            boolean secure = SessionUtil.hasSession(context, masterSecret, recipients.getPrimaryRecipient().getNumber(), subscriptionId);
+            String  number = recipients.getPrimaryRecipient().getNumber();
+            subscriptionId = SessionClock.replySubscription(context, masterSecret, number, subscriptionId);
+            boolean secure = SessionClock.mustEncryptReply(context, masterSecret, number, subscriptionId);
 
             OutgoingTextMessage reply;
             if (!secure) {

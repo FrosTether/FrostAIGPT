@@ -22,6 +22,7 @@ public class KeyExchangeMessage {
   public static final int INITIATE_FLAG              = 0x01;
   public static final int RESPONSE_FLAG              = 0X02;
   public static final int SIMULTAENOUS_INITIATE_FLAG = 0x04;
+  public static final int PICKS_ONE_FLAG             = 0x08;
 
   private final int         version;
   private final int         supportedVersion;
@@ -189,6 +190,11 @@ public class KeyExchangeMessage {
 
   public boolean isResponseForSimultaneousInitiate() {
     return (flags & SIMULTAENOUS_INITIATE_FLAG) != 0;
+  }
+
+  /** The sender follows SessionLife's rule for two requests that cross. Older versions don't send this. */
+  public boolean picksOneCrossingRequest() {
+    return (flags & PICKS_ONE_FLAG) != 0;
   }
 
   public int getFlags() {

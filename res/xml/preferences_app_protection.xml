@@ -14,6 +14,14 @@
 
     <org.smssecure.smssecure.components.SwitchPreferenceCompat
                         android:defaultValue="false"
+                        android:persistent="false"
+                        android:key="pref_device_unlock"
+                        android:title="@string/preferences__device_unlock"
+                        android:summary="@string/preferences__device_unlock_summary"
+                        android:dependency="pref_enable_passphrase_temporary"/>
+
+    <org.smssecure.smssecure.components.SwitchPreferenceCompat
+                        android:defaultValue="false"
                         android:key="pref_timeout_passphrase"
                         android:title="@string/preferences__timeout_passphrase"
                         android:summary="@string/preferences__forget_passphrase_from_memory_after_some_interval"
@@ -34,6 +42,13 @@
         android:key="pref_incognito_keyboard"
         android:title="@string/preferences__incognito_keyboard"
         android:summary="@string/preferences__request_keyboard_to_disable_personalized_learning"/>
+
+    <android.support.v7.preference.ListPreference
+        android:key="pref_key_refresh_minutes"
+        android:defaultValue="15"
+        android:title="@string/preferences__key_refresh"
+        android:entries="@array/key_refresh_entries"
+        android:entryValues="@array/key_refresh_values"/>
 
     <Preference android:key="preference_category_blocked"
                 android:title="@string/preferences_app_protection__blocked_contacts" />

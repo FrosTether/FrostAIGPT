@@ -12,6 +12,8 @@ import org.smssecure.smssecure.crypto.KeyExchangeInitiator;
 import org.smssecure.smssecure.crypto.MasterSecret;
 import org.smssecure.smssecure.crypto.MasterSecretUtil;
 import org.smssecure.smssecure.crypto.SecurityEvent;
+import org.smssecure.smssecure.crypto.SessionClock;
+import org.smssecure.smssecure.crypto.SessionUtil;
 import org.smssecure.smssecure.crypto.SmsCipher;
 import org.smssecure.smssecure.crypto.storage.SilenceSignalProtocolStore;
 import org.smssecure.smssecure.database.DatabaseFactory;
@@ -143,7 +145,12 @@ public class SmsDecryptJob extends MasterSecretJob {
 
     org.smssecure.smssecure.database.FrostExpiry.receive(context,database,masterSecret,messageId,plaintext.getMessageBody());
 
-    if (message.isEndSession()) SecurityEvent.broadcastSecurityUpdateEvent(context, threadId);
+    if (message.isEndSession()) {
+      if (!SessionUtil.hasSession(context, masterSecret, message.getSender(), message.getSubscriptionId())) {
+        SessionClock.ended(context, message.getSubscriptionId(), message.getSender());
+      }
+      SecurityEvent.broadcastSecurityUpdateEvent(context, threadId);
+    }
   }
 
   private void handlePreKeySignalMessage(MasterSecret masterSecret, long messageId, long threadId,
@@ -175,10 +182,15 @@ public class SmsDecryptJob extends MasterSecretJob {
 
     try {
       SmsCipher                  cipher   = new SmsCipher(new SilenceSignalProtocolStore(context, masterSecret, message.getSubscriptionId()));
+      boolean                    refresh  = SessionUtil.hasSession(context, masterSecret, message.getSender(), message.getSubscriptionId());
       OutgoingKeyExchangeMessage response = cipher.process(context, message);
 
       if (shouldSend()) {
         database.markAsProcessedKeyExchange(messageId);
+        if (refresh) {
+          SessionClock.quiet(context, message.getSubscriptionId(), message.getSender());
+          DatabaseFactory.getSmsDatabase(context).deleteMessage(messageId);
+        }
         OpusExchange.forget(context, threadId, message.getSubscriptionId());
         SecurityEvent.broadcastSecurityUpdateEvent(context, threadId);
 

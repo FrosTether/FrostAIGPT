@@ -5,7 +5,7 @@ Installs the app the way an app store does it, and the way a browser does it, wh
 block SMS until restricted settings are allowed. Then a second emulator joins, and the two phones
 must start encrypting their texts without anyone tapping Encrypt.
 """
-import os, re, subprocess, sys, time, xml.etree.ElementTree as ET
+import base64, os, re, subprocess, sys, threading, time, xml.etree.ElementTree as ET
 P='tech.finux.frosted.sms'
 APK=sys.argv[1]
 STORE,BROWSER='0','4'  # PackageInstaller.PACKAGE_SOURCE_UNSPECIFIED and _DOWNLOADED_FILE
@@ -169,6 +169,28 @@ def second_phone():
     else:raise RuntimeError('Second phone did not start')
     for scale in ('window_animation_scale','transition_animation_scale','animator_duration_scale'):adb('shell','settings','put','global',scale,'0')
     time.sleep(10)
+# Emulators no longer deliver texts to each other, so this carries them. The debug app logs what it hands to
+# the carrier for these made-up numbers, and that goes to the other phone's modem as a real incoming SMS.
+# The sender is written +1555521xxxx, as carriers do, while the chats are opened without the plus.
+WIRE=[]
+def pdus(sender,body,ref):
+    digits=sender.lstrip('+');digits+='F'*(len(digits)%2)
+    address='%02X91'%len(sender.lstrip('+'))+''.join(digits[i+1]+digits[i] for i in range(0,len(digits),2))
+    parts=[body[i:i+66] for i in range(0,len(body),66)] or ['']
+    for n,part in enumerate(parts,1):
+        data=bytes([5,0,3,ref%256,len(parts),n])+part.encode('utf-16-be')
+        yield '0044'+address+'0008'+'62217221000000'+'%02X'%len(data)+data.hex().upper()
+def carry(port,other):
+    log=subprocess.Popen(['adb','-s','emulator-'+port,'logcat','-T','1','-v','raw','-s','FrozenWire:I'],text=True,stdout=subprocess.PIPE)
+    for line in log.stdout:
+        found=re.match(r'(\+?1555521\d{4}) ([A-Za-z0-9+/=]+)$',line.strip())
+        if not found:continue
+        body=base64.b64decode(found.group(2)).decode()
+        WIRE.append((port,body))
+        for pdu in pdus('+1555521'+port,body,len(WIRE)):
+            answer=subprocess.run(['adb','-s','emulator-'+other,'emu','sms','pdu',pdu],text=True,capture_output=True).stdout.strip()
+            if not answer.endswith('OK'):print('Text not carried to '+other+':',answer,flush=True)
+        print('Carried',port,'->',other,len(body),'characters',flush=True)
 def sim_state():
     return 'SIM '+adb('shell','getprop','gsm.sim.state').strip()+', network '+adb('shell','getprop','gsm.operator.alpha').strip()
 def wait_for_sim():
@@ -211,6 +233,7 @@ def encrypted(phone):
     print(adb('logcat','-d','-s','AutoEncrypt','FrostedKeyRelay','SmsDecryptJob')[-4000:])
     raise RuntimeError('Encryption did not turn on by itself on '+phone)
 second_phone()
+for a,b in (('5554','5556'),('5556','5554')):threading.Thread(target=carry,args=(a,b),daemon=True).start()
 turn_on_sms()
 use('5554');turn_on_sms()
 open_chat('5556')
@@ -227,5 +250,66 @@ send('secretreply')
 use('5554');wait_for(says('secretreply',P),'Encrypted reply did not arrive or open',90)
 screen('first phone at the end')
 check_crash();use('5556');check_crash()
-subprocess.run(['adb','emu','kill']);use('5554')
 print('Two phones turned encryption on by themselves and exchanged encrypted texts.')
+
+print('=== New keys, a day-old session, and no way back to plaintext')
+both=('5554','5556')
+def session():
+    """(id, quantum-resistant) for each phone, read from the app's files as root."""
+    found=[]
+    for port in both:
+        xml=subprocess.run(['adb','-s','emulator-'+port,'shell','cat','/data/data/'+P+'/shared_prefs/frosted_sessions.xml'],text=True,capture_output=True).stdout
+        id_=re.search(r'name="id_[^"]*">([^<]+)<',xml)
+        found.append((id_ and id_.group(1).strip(),'name="quantum_' in xml))
+    return found
+def agreed(old):
+    end=time.monotonic()+120
+    while time.monotonic()<end:
+        a,b=session()
+        if a==b and a[0] and a[0]!=old:
+            if not a[1]:raise RuntimeError('The session is not quantum-resistant')
+            return a[0]
+        time.sleep(2)
+    print(session());explain();raise RuntimeError('The phones did not agree on a new session')
+for port in both:
+    subprocess.run(['adb','-s','emulator-'+port,'root'],check=True);time.sleep(3)
+    subprocess.run(['adb','-s','emulator-'+port,'wait-for-device'],check=True)
+    for a,b in (('5554','5556'),('5556','5554')):
+        if a==port:threading.Thread(target=carry,args=(a,b),daemon=True).start()  # adb root ends the first log
+def later(minutes):
+    for port in both:
+        use(port);adb('shell','settings','put','global','auto_time','0')
+        now=int(adb('shell','date','+%s').strip())
+        adb('shell','date','@'+str(now+minutes*60))
+first=agreed(None)
+later(16)
+use('5554');send('refreshtext')
+use('5556');arrives('refreshtext','Text that starts a refresh did not arrive')
+second=agreed(first)
+send('afterrefresh')
+use('5554');arrives('afterrefresh','Text after the refresh did not arrive')
+if find(says('key exchange')) is not None:raise RuntimeError('A refresh left a line in the chat')
+print('Keys were refreshed after 15 minutes, both ways still open.')
+later(25*60)
+before=len(WIRE)
+send('dayoldtext')
+third=agreed(second)
+if any(n.get('resource-id','').endswith(':id/embedded_text_editor') and 'dayoldtext' in text(n) for n in nodes()) is False:raise RuntimeError('The unsent text was lost')
+click(wait_for(lambda n:n.get('resource-id','').endswith(':id/send_button'),'Send button missing'))
+use('5556');arrives('dayoldtext','Text after a day did not arrive')
+print('A day-old session was not used; new keys came first.')
+use('5554')
+click(wait_for(lambda n:n.get('content-desc','')=='Security','Security menu missing'))
+click(wait_for(says('end secure session'),'End session missing'))
+click(wait_for(is_text('Yes'),'Yes missing'))
+use('5556')
+wait_for(is_text('Not encrypted'),'The other phone did not notice the session ended',90)
+send('mustnotleak')
+wait_for(is_text('This chat was encrypted'),'No question before a plaintext text')
+click(wait_for(says('t send'),'Button to not send missing'))
+time.sleep(5)
+for word in ('secrettext','secretreply','refreshtext','afterrefresh','dayoldtext','mustnotleak'):
+    if any(word in body for _,body in WIRE):raise RuntimeError(word+' was sent readable')
+use('5554');check_crash();use('5556');check_crash()
+subprocess.run(['adb','emu','kill']);use('5554')
+print('None of the encrypted texts was readable on the wire.')

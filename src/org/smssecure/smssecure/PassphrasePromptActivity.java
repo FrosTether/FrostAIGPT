@@ -35,6 +35,7 @@ import android.widget.EditText;
 import android.widget.ImageButton;
 import android.widget.TextView;
 
+import org.smssecure.smssecure.crypto.DeviceUnlock;
 import org.smssecure.smssecure.crypto.InvalidPassphraseException;
 import org.smssecure.smssecure.crypto.MasterSecretUtil;
 import org.smssecure.smssecure.util.DynamicIntroTheme;
@@ -50,6 +51,8 @@ public class PassphrasePromptActivity extends PassphraseActivity {
 
   private DynamicIntroTheme dynamicTheme    = new DynamicIntroTheme();
   private DynamicLanguage   dynamicLanguage = new DynamicLanguage();
+
+  private static final int DEVICE_UNLOCK = 41;
 
   private EditText passphraseText;
 
@@ -68,6 +71,20 @@ public class PassphrasePromptActivity extends PassphraseActivity {
     super.onResume();
     dynamicTheme.onResume(this);
     dynamicLanguage.onResume(this);
+  }
+
+  private void askDevice() {
+    Intent question = DeviceUnlock.question(this, getString(R.string.app_name), getString(R.string.DeviceUnlock_unlock));
+    if (question != null) startActivityForResult(question, DEVICE_UNLOCK);
+  }
+
+  @Override
+  protected void onActivityResult(int request, int result, Intent data) {
+    super.onActivityResult(request, result, data);
+    if (request != DEVICE_UNLOCK || result != RESULT_OK) return;
+    MasterSecret masterSecret = DeviceUnlock.unlock(this);
+    if (masterSecret != null) setMasterSecret(masterSecret);
+    else passphraseText.setError(getString(R.string.DeviceUnlock_use_passphrase));
   }
 
   @Override
@@ -124,6 +141,10 @@ public class PassphrasePromptActivity extends PassphraseActivity {
     SpannableString hint = new SpannableString("  " + getString(R.string.PassphrasePromptActivity_enter_passphrase));
     hint.setSpan(new RelativeSizeSpan(0.9f), 0, hint.length(), Spanned.SPAN_INCLUSIVE_INCLUSIVE);
     hint.setSpan(new TypefaceSpan("sans-serif"), 0, hint.length(), Spanned.SPAN_INCLUSIVE_INCLUSIVE);
+
+    View deviceUnlock = findViewById(R.id.device_unlock);
+    deviceUnlock.setVisibility(DeviceUnlock.isEnabled(this) ? View.VISIBLE : View.GONE);
+    deviceUnlock.setOnClickListener(v -> askDevice());
 
     passphraseText.setHint(hint);
     okButton.setOnClickListener(new OkButtonClickListener());
