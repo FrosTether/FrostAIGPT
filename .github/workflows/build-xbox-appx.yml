@@ -16,14 +16,14 @@ jobs:
           python-version: "3.11"
       - name: Add MSBuild to PATH
         uses: microsoft/setup-msbuild@v2
-      - name: Install UWP build workload
+      - name: Install UWP build workload and target SDK
         shell: pwsh
         run: |
           $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
           $installPath = & $vswhere -latest -products * -property installationPath
           if (-not $installPath) { throw "Visual Studio installation not found" }
           $installer = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vs_installer.exe"
-          & $installer modify --installPath $installPath --add Microsoft.VisualStudio.Workload.Universal --includeRecommended --quiet --norestart --wait
+          & $installer modify --installPath $installPath --add Microsoft.VisualStudio.Workload.Universal --add Microsoft.VisualStudio.Component.Windows10SDK.22621 --includeRecommended --quiet --norestart --wait
           if ($LASTEXITCODE -ne 0) { throw "UWP workload installation failed with exit code $LASTEXITCODE" }
       - name: Install Pillow
         run: python -m pip install --disable-pip-version-check pillow
