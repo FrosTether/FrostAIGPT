@@ -54,7 +54,7 @@ jobs:
           $project.Save($projectPath)
           $outDir = Join-Path $PWD "AppPackages"
           New-Item -Path $outDir -ItemType Directory -Force | Out-Null
-          $cert = New-SelfSignedCertificate -Type Custom -Subject "CN=FinuxDev" -KeyAlgorithm RSA -KeyLength 2048 -KeyUsage DigitalSignature -KeyExportPolicy Exportable -HashAlgorithm SHA256 -CertStoreLocation "Cert:\CurrentUser\My" -NotAfter (Get-Date).AddYears(1)
+          $cert = New-SelfSignedCertificate -Type Custom -Subject "CN=FinuxDev" -KeyAlgorithm RSA -KeyLength 2048 -KeyUsage DigitalSignature -KeyExportPolicy Exportable -HashAlgorithm SHA256 -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3") -CertStoreLocation "Cert:\CurrentUser\My" -NotAfter (Get-Date).AddYears(1)
           $passwordText = [guid]::NewGuid().ToString("N")
           $password = ConvertTo-SecureString $passwordText -AsPlainText -Force
           Export-PfxCertificate -Cert $cert -FilePath (Join-Path $outDir "FrostLink.pfx") -Password $password | Out-Null
