@@ -1,0 +1,46 @@
+name: tmp emulator sms probe
+on:
+  push:
+    branches: [claude/project-thread-3wrdis]
+    paths: ['.github/workflows/tmp-emulator-sms-probe.yml']
+permissions: {contents: read}
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: default, flags: '', token: keep}
+          - {name: default-notoken, flags: '', token: empty}
+          - {name: legacy-notoken, flags: '-feature -ModemSimulator', token: empty}
+    name: ${{ matrix.name }}
+    steps:
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17'}
+      - name: kvm
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+      - name: probe
+        run: |
+          set -x
+          S="$ANDROID_HOME/cmdline-tools/latest/bin"; I='system-images;android-35;google_apis;x86_64'
+          yes | "$S/sdkmanager" --licenses >/dev/null || true
+          "$S/sdkmanager" --install emulator platform-tools "$I" >/dev/null
+          export PATH="$ANDROID_HOME/platform-tools:$PATH" ANDROID_AVD_HOME="$HOME/.android/avd"; mkdir -p "$ANDROID_AVD_HOME"
+          [ '${{ matrix.token }}' = empty ] && : > "$HOME/.emulator_console_auth_token"
+          for p in 5554 5556; do echo no | "$S/avdmanager" create avd --force -n a$p -k "$I" -d pixel >/dev/null
+            "$ANDROID_HOME/emulator/emulator" -avd a$p -port $p -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim ${{ matrix.flags }} -verbose > emu$p.log 2>&1 & done
+          for p in 5554 5556; do timeout 400 adb -s emulator-$p wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ] || [ "$(getprop gsm.sim.state)" != LOADED ]; do sleep 2; done'; done
+          sleep 20
+          for p in 5554 5556; do adb -s emulator-$p root; sleep 3; adb -s emulator-$p shell getprop gsm.sim.state; adb -s emulator-$p shell service call iphonesubinfo 15 | head -3; done
+          for to in 5556 15555215556 +15555215556; do
+            adb -s emulator-5554 shell "service call isms 5 i32 1 s16 com.android.shell s16 null s16 $to s16 null s16 probe$to s16 null s16 null i32 0 i64 0"
+            sleep 8
+          done
+          adb -s emulator-5554 emu sms send 5551234 injected
+          sleep 5
+          for p in 5554 5556; do echo "== $p"; adb -s emulator-$p shell content query --uri content://sms --projection address:type:body; adb -s emulator-$p logcat -b radio -d | grep -E 'SMS' | tail -15; grep -iE 'sms|modem|remote|console|auth' emu$p.log | tail -25; done
+          ss -ltnp | grep -E 'qemu|emulator' || true
