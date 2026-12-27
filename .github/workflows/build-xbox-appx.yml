@@ -30,7 +30,7 @@ jobs:
       - name: Extract app source
         shell: pwsh
         run: Expand-Archive -LiteralPath .\frostlink-frozenai-xbox-dev-1.3.44.zip -DestinationPath .\_xbox-source
-      - name: Target an installed Windows SDK
+      - name: Package signed Xbox APPX
         shell: pwsh
         working-directory: _xbox-source/FrostLink.FrozenAI.XboxDev
         run: |
@@ -42,10 +42,25 @@ jobs:
           $projectText = [regex]::Replace($projectText, "<TargetPlatformVersion[^>]*>.*?</TargetPlatformVersion>", "<TargetPlatformVersion>$($sdkFolder.Name)</TargetPlatformVersion>")
           if (-not $projectText.Contains("<TargetPlatformVersion>$($sdkFolder.Name)</TargetPlatformVersion>")) { throw "Could not set target SDK version" }
           Set-Content -Path $projectPath -Value $projectText -NoNewline
-      - name: Build sideloadable package
-        shell: pwsh
-        working-directory: _xbox-source/FrostLink.FrozenAI.XboxDev
-        run: .\build-appx.ps1 -Configuration Release -Platform x64 -OutDir AppPackages
+          [xml]$project = Get-Content $projectPath
+          $namespace = $project.DocumentElement.NamespaceURI
+          $group = $project.CreateElement("ItemGroup", $namespace)
+          foreach ($pattern in @("Assets\*.png", "Web\**\*")) {
+            $item = $project.CreateElement("Content", $namespace)
+            $item.SetAttribute("Include", $pattern)
+            [void]$group.AppendChild($item)
+          }
+          [void]$project.DocumentElement.AppendChild($group)
+          $project.Save($projectPath)
+          $outDir = Join-Path $PWD "AppPackages"
+          New-Item -Path $outDir -ItemType Directory -Force | Out-Null
+          $cert = New-SelfSignedCertificate -Type Custom -Subject "CN=FinuxDev" -KeyAlgorithm RSA -KeyLength 2048 -KeyUsage DigitalSignature -KeyExportPolicy Exportable -HashAlgorithm SHA256 -CertStoreLocation "Cert:\CurrentUser\My" -NotAfter (Get-Date).AddYears(1)
+          $passwordText = [guid]::NewGuid().ToString("N")
+          $password = ConvertTo-SecureString $passwordText -AsPlainText -Force
+          Export-PfxCertificate -Cert $cert -FilePath (Join-Path $outDir "FrostLink.pfx") -Password $password | Out-Null
+          Export-Certificate -Cert $cert -FilePath (Join-Path $outDir "FrostLink.cer") | Out-Null
+          msbuild FrostLink.XboxUWP.csproj /p:Configuration=Release /p:Platform=x64 /p:AppxBundle=Never /p:UapAppxPackageBuildMode=SideloadOnly /p:AppxPackageSigningEnabled=true "/p:AppxPackageDir=$outDir\" "/p:PackageCertificateKeyFile=$outDir\FrostLink.pfx" "/p:PackageCertificatePassword=$passwordText" /restore
+          if ($LASTEXITCODE -ne 0) { throw "MSBuild failed with exit code $LASTEXITCODE" }
       - name: Upload APPX package and signing certificate
         uses: actions/upload-artifact@v4
         with:
