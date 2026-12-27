@@ -18,6 +18,8 @@
 //
 // Only standard Web Crypto primitives are used. This has NOT been audited.
 
+import { identifyWireProfile } from "./fotr-wire.ts";
+
 export const SAMPLE_RATE = 48000;
 export const SAMPLES_PER_BIT = 48;
 export const AMPLITUDE = 16000;
@@ -74,16 +76,24 @@ export function decodeWave(buf: ArrayBuffer): Uint8Array {
   const v = new DataView(buf);
   const tag = (p: number) => String.fromCharCode(v.getUint8(p), v.getUint8(p + 1), v.getUint8(p + 2), v.getUint8(p + 3));
   if (tag(0) !== "RIFF" || tag(8) !== "WAVE") throw new SoundKeyError("That file isn't a WAV file.");
-  let fmtOk = false, dataOff = -1, dataLen = 0;
-  for (let p = 12; p + 8 <= buf.byteLength;) {
+  if (v.getUint32(4, true) !== buf.byteLength - 8) throw new SoundKeyError("This WAV container is cut short or damaged.");
+  let fmtSeen = false, fmtOk = false, dataOff = -1, dataLen = 0;
+  for (let p = 12; p < buf.byteLength;) {
+    if (buf.byteLength - p < 8) throw new SoundKeyError("This WAV has a truncated chunk header.");
     const id = tag(p), len = v.getUint32(p + 4, true);
+    const next = p + 8 + len + (len & 1);
+    if (next > buf.byteLength) throw new SoundKeyError("This WAV has a truncated chunk.");
     if (id === "fmt ") {
+      if (fmtSeen || dataOff >= 0) throw new SoundKeyError("This WAV has an ambiguous format chunk.");
+      fmtSeen = true;
       fmtOk = len >= 16 && v.getUint16(p + 8, true) === 1 && v.getUint16(p + 10, true) === 1 &&
-        v.getUint32(p + 12, true) === SAMPLE_RATE && v.getUint16(p + 22, true) === 16;
+        v.getUint32(p + 12, true) === SAMPLE_RATE && v.getUint32(p + 16, true) === SAMPLE_RATE * 2 &&
+        v.getUint16(p + 20, true) === 2 && v.getUint16(p + 22, true) === 16;
     } else if (id === "data") {
-      dataOff = p + 8; dataLen = Math.min(len, buf.byteLength - dataOff); break;
+      if (!fmtSeen || dataOff >= 0) throw new SoundKeyError("This WAV has an ambiguous data chunk.");
+      dataOff = p + 8; dataLen = len;
     }
-    p += 8 + len + (len & 1);
+    p = next;
   }
   if (!fmtOk) throw new SoundKeyError("This WAV isn't in fOTR format (16-bit mono 48 kHz). Use the original file, not a re-recording.");
   const bitBytes = SAMPLES_PER_BIT * 2;
@@ -134,7 +144,7 @@ export async function lockKey(pkcs8: Uint8Array, passphrase: string, iterations 
 export async function unlockKey(packet: Uint8Array, passphrase: string): Promise<Uint8Array> {
   if (packet.length < HEADER_LEN + NONCE_LEN + 17) throw new SoundKeyError("This sound key is cut short or damaged.");
   for (let i = 0; i < 4; i++) if (packet[i] !== MAGIC[i]) throw new SoundKeyError("That audio isn't an fOTR sound key.");
-  if (packet[4] !== VERSION || packet[5] !== KDF_PBKDF2_SHA256 || packet[6] !== ALG_ECDSA_P256) {
+  if (identifyWireProfile(packet) !== "fotr1-key-container") {
     throw new SoundKeyError("This sound key was made by a newer version. Update the page and try again.");
   }
   const iterations = new DataView(packet.buffer, packet.byteOffset).getUint32(7, false);
