@@ -39,17 +39,14 @@ jobs:
           if (-not $sdkFolder) { throw "Windows SDK metadata was not found under $metadataRoot" }
           [xml]$project = Get-Content .\FrostLink.XboxUWP.csproj
           $namespace = $project.DocumentElement.NamespaceURI
-          $targetVersion = $project.SelectSingleNode("//*[local-name()=TargetPlatformVersion]")
-          if (-not $targetVersion) { throw "TargetPlatformVersion is missing from the project" }
-          $targetVersion.InnerText = $sdkFolder.Name
-          $referenceGroup = $project.CreateElement("ItemGroup", $namespace)
+          $group = $project.CreateElement("ItemGroup", $namespace)
           $reference = $project.CreateElement("Reference", $namespace)
           $reference.SetAttribute("Include", "Windows")
           $hint = $project.CreateElement("HintPath", $namespace)
           $hint.InnerText = Join-Path $sdkFolder.FullName "Windows.winmd"
           [void]$reference.AppendChild($hint)
-          [void]$referenceGroup.AppendChild($reference)
-          [void]$project.DocumentElement.AppendChild($referenceGroup)
+          [void]$group.AppendChild($reference)
+          [void]$project.DocumentElement.AppendChild($group)
           $project.Save((Resolve-Path .\FrostLink.XboxUWP.csproj))
       - name: Build sideloadable package
         shell: pwsh
