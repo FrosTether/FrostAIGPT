@@ -38,7 +38,7 @@ async function signedManifest(id: typeof one, now: number) {
 async function receipt(id:typeof one, nonce:string, now:number, overrides:Record<string,unknown>={}) {
   return id.sign({kind:"frozen-inference-receipt-v1",proof_level:"self_attested",receipt_id:"rcpt-"+nonce.slice(0,16),
     worker_id:await workerId(id.pin),pubkey_hex:id.pin.pubkey_hex,model_name:id.pin.model_name,model_sha256:id.pin.model_sha256,
-    network:"OM-REHEARSAL",node_tip:null,request_id:nonce,input_tokens:24,output_tokens:18,count_method:"estimated_input_chars_and_output_stream_pieces",
+    network:"OM-REHEARSAL",node_tip:null,request_id:nonce,input_tokens:Math.floor(samplePrompt(nonce).length/4),output_tokens:18,count_method:"estimated_input_chars_and_output_stream_pieces",
     prompt_sha256:await sha256Hex(samplePrompt(nonce)),output_sha256:await sha256Hex(nonce),timestamp:Math.floor(now/1000),...overrides});
 }
 
@@ -55,6 +55,8 @@ test("Python signed v1 float manifest and signed receipt verify using exact upst
   assert.equal(await verifySample({...vector.receipt,extra:"chat plaintext"},one.pin,vector.nonce,NOW,NOW+100),false);
   const wrong = await receipt(one,vector.nonce,NOW,{output_sha256:"b".repeat(64)});
   assert.equal(await verifySample(wrong,one.pin,vector.nonce,NOW,NOW+100),false);
+  assert.equal(await verifySample(await receipt(one,vector.nonce,NOW,{input_tokens:999}),one.pin,vector.nonce,NOW,NOW+100),false);
+  assert.equal(await verifySample(await receipt(one,vector.nonce,NOW,{output_tokens:65}),one.pin,vector.nonce,NOW,NOW+100),false);
 });
 test("Pinning is strict and disabled by default, no redirects, duplicates or literal/private hosts",()=>{
   assert.equal(workerPins(undefined).length,0);
@@ -93,6 +95,8 @@ test("Real signatures, gateway-observed latency, exploration and degradation, re
   assert.equal(state.trainingEnabled,false);
   assert.equal(state.privateStatus,"Unverified — disabled");
   assert.equal(state.candidates[0].nodeHealth,"unverified");
+  assert.ok(state.candidates[0].reportedPiecesPerSecond! > 0);
+  assert.equal(state.candidates[0].claimedTip,null);
   corrupt=true;
   const failed=await probeWorker(db,cfg,f,()=>now);
   assert.equal(failed.status,"failed");
@@ -105,7 +109,7 @@ test("Real signatures, gateway-observed latency, exploration and degradation, re
   assert.equal((await workerPool(db,JSON.stringify([{...one.pin,model_sha256:"b".repeat(64)}]),now)).candidates[0].samples,0);
   assert.equal((await workerPool(db,cfg,now+86_400_001)).candidates[0].samples,0);
   const columns=raw.prepare("PRAGMA table_info(frozen_worker_sample)").all().map(c=>c.name);
-  assert.deepEqual(columns,["worker","nonce","started","finished","passed","latency_ms"]);
+  assert.deepEqual(columns,["worker","nonce","started","finished","passed","latency_ms","reported_pieces","claimed_tip"]);
 });
 test("Redirect, oversize or wrong pin prevents sample dispatch",async()=>{
   for (const wrong of [new Response(null,{status:302,headers:{location:"https://untrusted.example.com"}}),Response.json({padding:"x".repeat(20_000)}),Response.json(await signedManifest(two,NOW))]){
@@ -138,4 +142,26 @@ test("Scheduled public compute stays disabled absent exact owner enable flag",as
   assert.equal(calls,0);
   assert.equal((await scheduledWorkerProbe(db,cfg,"yes",f)).status,"failed");
   assert.equal(calls,1);
+});
+
+
+test("Signed consistent node tip claim is not promoted to verified chain health or training",async()=>{
+  const {db}=database(), tip="c".repeat(64); let now=NOW;
+  const f=(async(url:string,init?:RequestInit)=>{
+    if(url.endsWith("/manifest")){
+      const m=await signedManifest(one,now), {signature,...body}=m;
+      return Response.json(one.sign({...body,node_tip:tip}));
+    }
+    const nonce=JSON.parse(String(init?.body)).nonce;
+    const r=await receipt(one,nonce,now,{node_tip:tip});
+    now+=50;
+    return Response.json({receipt:r});
+  }) as typeof fetch;
+  const c=JSON.stringify([one.pin]);
+  assert.equal((await probeWorker(db,c,f,()=>now)).status,"passed");
+  const status=await workerPool(db,c,now);
+  assert.equal(status.candidates[0].claimedTip,tip);
+  assert.equal(status.candidates[0].nodeHealth,"unverified");
+  assert.equal(status.trainingEnabled,false);
+  assert.equal(status.candidates[0].ready,false);
 });

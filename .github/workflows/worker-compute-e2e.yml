@@ -18,8 +18,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: FrosTether/frozen-ai
-          ref: f2a62256c314a1a06c937759f9ce9638d332e503
+          ref: 118701a3d758ecae851f47c67f21fea09344ff5f
           path: sample-worker
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: FrosTether/frost-qore
+          ref: d6fb8cb9fc5c5897a7de8ac40826ff6c0b8e7e11
+          path: qore-rehearsal
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -28,6 +34,19 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install ./sample-worker
+      - name: Compile exact rehearsal node without starting or mining
+        working-directory: qore-rehearsal
+        env:
+          CARGO_BUILD_JOBS: '1'
+        run: |
+          rustup toolchain install 1.88.0 --profile minimal
+          rustup override set 1.88.0
+          cargo build --locked --release -p qoin-node
+      - name: Python worker tests against compiled rehearsal status
+        working-directory: sample-worker
+        env:
+          FROZEN_TEST_QOIN_NODE: ${{ github.workspace }}/qore-rehearsal/target/release/qoin-node
+        run: python -m unittest discover -s tests -v
       - name: Verify public open model and CPU runtime artifacts
         shell: bash
         run: |
@@ -45,15 +64,19 @@ jobs:
           set -euo pipefail
           d="$RUNNER_TEMP/frozen-public-model"
           export FROZEN_HOME="$d/isolated-worker-home"
+          mkdir -p "$d/empty-rehearsal"
+          env -u QOIN_PUBLIC_ADDR -u QOIN_PEERS "$GITHUB_WORKSPACE/qore-rehearsal/target/release/qoin-node" "$d/empty-rehearsal" 18883 OM-REHEARSAL > "$d/node.log" 2>&1 &
+          np=$!
           "$d/llama-b13729/llama-server" -m "$d/qwen.gguf" --host 127.0.0.1 --port 18884 --threads 2 --threads-batch 2 --ctx-size 1024 --n-gpu-layers 0 --parallel 1 --alias Qwen2.5-0.5B-Instruct > "$d/llama.log" 2>&1 &
           lp=$!
-          trap 'kill "$lp" ${wp:-} 2>/dev/null || true; grep -E "eval time =|total time =" "$d/llama.log" || true' EXIT
+          trap 'kill "$np" "$lp" ${wp:-} 2>/dev/null || true; grep -E "eval time =|total time =" "$d/llama.log" || true; tail -n 5 "$d/node.log" || true' EXIT
           for i in $(seq 1 30); do curl -fsS --noproxy "*" http://127.0.0.1:18884/health >/dev/null 2>&1 && break; sleep 1; done
           curl -fsS --noproxy "*" http://127.0.0.1:18884/health
           python -m frozen_ai.cli pin "$d/qwen.gguf"
-          python -m frozen_ai.cli serve --worker --worker-sample --model-file "$d/qwen.gguf" --model-name Qwen2.5-0.5B-Instruct --local http://127.0.0.1:18884/v1 --host 127.0.0.1 --port 18885 > "$d/worker.log" 2>&1 &
+          python -m frozen_ai.cli serve --worker --worker-sample --worker-node-port 18883 --model-file "$d/qwen.gguf" --model-name Qwen2.5-0.5B-Instruct --local http://127.0.0.1:18884/v1 --host 127.0.0.1 --port 18885 > "$d/worker.log" 2>&1 &
           wp=$!
           for i in $(seq 1 30); do curl -fsS --noproxy "*" http://127.0.0.1:18885/health >/dev/null 2>&1 && break; sleep 1; done
           curl -fsS --noproxy "*" http://127.0.0.1:18885/health
-          node --experimental-strip-types --no-warnings scripts/check-worker-loopback.mjs 18885 74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db
+          node --experimental-strip-types --no-warnings scripts/check-worker-loopback.mjs 18885 74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db 51f0fe8daeb58d7b664a95bb287f79a7e9476bb2d11a80ac19f491773a4809ed
           test ! -e "$FROZEN_HOME/vaults"
+          test -z "$(find "$d/empty-rehearsal" -type f -print -quit)"

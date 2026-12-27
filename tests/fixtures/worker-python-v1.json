@@ -18,20 +18,20 @@
     "proof_level": "self_attested"
   },
   "receipt": {
-    "receipt_id": "rcpt-0897e620cb6445ae",
+    "receipt_id": "rcpt-8786f7bb319640d9",
     "worker_id": "a3c761e56d55f45e06a31c3c",
     "pubkey_hex": "af06a3e3291714e4f356c19c9b15cd1951ec6e6662aa77be07547f289383341d",
     "request_id": "0123456789abcdef0123456789abcdef",
     "model_name": "Qwen3.5-9B",
     "model_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-    "input_tokens": 24,
+    "input_tokens": 23,
     "output_tokens": 18,
     "prompt_sha256": "267abb39d88d03dccc3b30b5d889f119af5695473235a16e9a281368ef4cfb3a",
     "output_sha256": "3eb1bd439947eb762998e566ccc2e099c791118b2f40579cc4f7da2b5061b7f9",
     "network": "OM-REHEARSAL",
     "node_tip": null,
     "timestamp": 1798370400,
-    "signature": "a17d71ef9fe954ed788170da7e762c90928294a68ef80653d714fd2555e5b8fb2cdf2128f30b4812642376fc7d037be207b1a92dafa4a31cb5445dc5e925cb02",
+    "signature": "4d71c8a819604af857664c6c1dfb949dbf5d4b84177b7ea38ec44e9bb35eb71a674a69a4996dc8c222a287d9c15874825a17be7ec1e3811c8f78c9fda6f33a0a",
     "kind": "frozen-inference-receipt-v1",
     "proof_level": "self_attested",
     "count_method": "estimated_input_chars_and_output_stream_pieces"

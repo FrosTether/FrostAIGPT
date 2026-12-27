@@ -1542,7 +1542,7 @@ async function invitesModal(roomId?: string, roomName?: string) {
 
 interface ComputePoolStatus {
   enabled: boolean; privateStatus: string; trainingEnabled: boolean;
-  candidates: { id: string; model: string; samples: number; passed: number; latencyMs: number | null; verifiedCharsPerSecond: number | null; score: number; busy: boolean; ready: boolean }[];
+  candidates: { id: string; model: string; samples: number; passed: number; latencyMs: number | null; verifiedCharsPerSecond: number | null; reportedPiecesPerSecond: number | null; claimedTip: string | null; score: number; busy: boolean; ready: boolean }[];
 }
 async function computeModal() {
   const box = h("div", {}, h("p", { className: "muted" }, "Checking configured workers…"));
@@ -1565,6 +1565,8 @@ async function computeModal() {
         h("h3", {}, c.model), h("div", { className: "mono small muted" }, c.id.slice(0, 12)),
         h("p", {}, `${c.passed}/${c.samples} samples passed · ${c.latencyMs === null ? "no latency yet" : c.latencyMs + " ms"}`),
         c.verifiedCharsPerSecond === null ? null : h("p", { className: "small muted" }, `${c.verifiedCharsPerSecond} verified sample characters/s (not model tokens/s)`),
+        c.reportedPiecesPerSecond === null ? null : h("p", { className: "small muted" }, `${c.reportedPiecesPerSecond} reported stream pieces/s (self-attested estimate)`),
+        c.claimedTip === null ? null : h("p", { className: "small muted" }, `Signed node tip claim: ${c.claimedTip.slice(0,16)}… · sync not independently verified`),
         h("p", { className: "small muted" }, c.ready ? `Rank score ${c.score} · self-attested` : "Insufficient recent signed samples")));
       run.disabled = inFlight || !pool.enabled || pool.candidates.every(c => c.busy);
     } catch (e: any) { box.replaceChildren(h("p", { className: "warn" }, e.message)); run.disabled = true; }

@@ -26,7 +26,7 @@ export interface WorkerPin {
 export interface WorkerCandidate {
   id: string; origin: string; model: string; key: string;
   samples: number; passed: number; passRate: number;
-  latencyMs: number | null; verifiedCharsPerSecond: number | null; lastAt: number | null;
+  latencyMs: number | null; verifiedCharsPerSecond: number | null; reportedPiecesPerSecond: number | null; claimedTip: string | null; lastAt: number | null;
   score: number; busy: boolean; ready: boolean;
   privateStatus: "Unverified — disabled";
   nodeHealth: "unverified";
@@ -115,13 +115,13 @@ export async function verifySample(x: unknown, pin: WorkerPin, nonce: string, st
     !obj(x) || !exact(x, RECEIPT) || x.kind !== "frozen-inference-receipt-v1" ||
     x.count_method !== "estimated_input_chars_and_output_stream_pieces" ||
     !str(x.receipt_id, /^rcpt-[a-f0-9]{16}$/) || x.request_id !== nonce ||
-    !validTip(x.node_tip) || !int(x.input_tokens, 0, 256) || !int(x.output_tokens, 1, 128) ||
+    !validTip(x.node_tip) || x.input_tokens !== Math.floor(samplePrompt(nonce).length / 4) || !int(x.output_tokens, 1, 64) ||
     !int(x.timestamp, Math.floor(started / 1000) - 30, Math.floor(finished / 1000) + 30) ||
     x.prompt_sha256 !== await sha256Hex(samplePrompt(nonce)) ||
     x.output_sha256 !== await sha256Hex(nonce)) return false;
   return signed(x, pin);
 }
-type Row = { worker: string; nonce: string; started: number; finished: number | null; passed: number | null; latency_ms: number | null };
+type Row = { worker: string; nonce: string; started: number; finished: number | null; passed: number | null; latency_ms: number | null; reported_pieces: number | null; claimed_tip: string | null };
 async function poolID(pin: WorkerPin) {
   // A changed pin or model is a new candidate, not inherited reputation.
   return sha256Hex(JSON.stringify([pin.origin, pin.pubkey_hex, pin.model_name, pin.model_sha256]));
@@ -130,7 +130,7 @@ async function ranked(db: D1Like, pins: WorkerPin[], now: number): Promise<Worke
   const candidates: WorkerCandidate[] = [];
   for (const pin of pins) {
     const id = await poolID(pin);
-    const rows = (await db.prepare("SELECT worker, nonce, started, finished, passed, latency_ms FROM frozen_worker_sample WHERE worker=? AND started>=? ORDER BY started DESC, nonce DESC LIMIT ?")
+    const rows = (await db.prepare("SELECT worker, nonce, started, finished, passed, latency_ms, reported_pieces, claimed_tip FROM frozen_worker_sample WHERE worker=? AND started>=? ORDER BY started DESC, nonce DESC LIMIT ?")
       .bind(id, now - STALE_MS, KEEP_PER_WORKER).all<Row>()).results;
     const completed = rows.filter(r => r.finished !== null || now - r.started > SAMPLE_MS * 2);
     const busy = rows.some(r => now - r.started < MIN_INTERVAL_MS || (r.finished === null && now - r.started <= SAMPLE_MS * 2));
@@ -145,11 +145,15 @@ async function ranked(db: D1Like, pins: WorkerPin[], now: number): Promise<Worke
     }
     const lastAt = completed[0]?.finished ?? completed[0]?.started ?? null;
     const measured = passed.length ? Math.round(passed.reduce((n,r)=>n+(r.latency_ms ?? 0),0)/passed.length) : null;
+    const acceptedPieces = passed.filter(r=>r.reported_pieces !== null);
+    const elapsedPieces = acceptedPieces.reduce((n,r)=>n+Math.max(1,r.latency_ms ?? 0),0);
+    const reportedPiecesPerSecond = elapsedPieces ? Math.round(1000*acceptedPieces.reduce((n,r)=>n+r.reported_pieces!,0)/elapsedPieces) : null;
+    const claimedTip = completed[0]?.passed === 1 ? completed[0]?.claimed_tip ?? null : null;
     const isReady = passed.length >= 3 && completed[0]?.passed === 1 && successEMA >= 0.65;
     candidates.push({
       id, origin: pin.origin, key: pin.pubkey_hex, model: pin.model_name, samples: completed.length, passed: passed.length,
       passRate: completed.length ? passed.length / completed.length : 0,
-      latencyMs: measured, verifiedCharsPerSecond: measured !== null ? Math.round(32_000 / Math.max(1, measured)) : null, lastAt,
+      latencyMs: measured, verifiedCharsPerSecond: measured !== null ? Math.round(32_000 / Math.max(1, measured)) : null, reportedPiecesPerSecond, claimedTip, lastAt,
       score: isReady ? Math.round(1000 * successEMA * 1000 / (1000 + latencyEMA)) : 0,
       busy, ready: isReady, privateStatus: "Unverified — disabled", nodeHealth: "unverified", proofLevel: "self_attested",
     });
@@ -213,7 +217,7 @@ export async function probeWorker(db: D1Like, config: unknown, fetchImpl: typeof
     .bind(choice.id, nonce, started, choice.id, started - MIN_INTERVAL_MS, started - SAMPLE_MS * 2).run();
   if (claim.meta.changes !== 1) return { status: "busy" };
   const pin = pins.find(p => p.origin === choice.origin)!;
-  let passed = false;
+  let passed = false; let pieces: number | null = null; let claimedTip: string | null = null;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), SAMPLE_MS);
   try {
@@ -221,6 +225,12 @@ export async function probeWorker(db: D1Like, config: unknown, fetchImpl: typeof
     if (await verifyManifest(manifest, pin, clock())) {
       const sample = await fetchJson(fetchImpl, pin.origin + "/v1/worker/sample", controller.signal, { nonce });
       passed = obj(sample) && exact(sample, ["receipt"]) && await verifySample(sample.receipt, pin, nonce, started, clock());
+      if (passed && obj(sample) && obj(sample.receipt) && obj(manifest)) {
+        pieces = sample.receipt.output_tokens as number;
+        // Not sync verification. Only retain a consistent signed claim; a
+        // changing/unknown tip doesn't affect inference or worker score.
+        if (str(sample.receipt.node_tip, H64) && sample.receipt.node_tip === manifest.node_tip) claimedTip = sample.receipt.node_tip;
+      }
     }
   } catch { /* no untrusted error, response content or identifying data logged */ }
   finally { clearTimeout(timer); }
@@ -228,8 +238,8 @@ export async function probeWorker(db: D1Like, config: unknown, fetchImpl: typeof
   passed = passed && finished - started <= SAMPLE_MS;
   const elapsed = Math.min(2 * SAMPLE_MS, finished - started);
   await db.batch([
-    db.prepare("UPDATE frozen_worker_sample SET finished=?, passed=?, latency_ms=? WHERE worker=? AND nonce=? AND finished IS NULL")
-      .bind(finished, passed ? 1 : 0, elapsed, choice.id, nonce),
+    db.prepare("UPDATE frozen_worker_sample SET finished=?, passed=?, latency_ms=?, reported_pieces=?, claimed_tip=? WHERE worker=? AND nonce=? AND finished IS NULL")
+      .bind(finished, passed ? 1 : 0, elapsed, passed ? pieces : null, passed ? claimedTip : null, choice.id, nonce),
     db.prepare("DELETE FROM frozen_worker_sample WHERE started<?").bind(finished - STALE_MS),
     db.prepare("DELETE FROM frozen_worker_sample WHERE worker=? AND nonce NOT IN (SELECT nonce FROM frozen_worker_sample WHERE worker=? ORDER BY started DESC, nonce DESC LIMIT ?)")
       .bind(choice.id, choice.id, KEEP_PER_WORKER),

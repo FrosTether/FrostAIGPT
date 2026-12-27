@@ -49,13 +49,27 @@ fresh reputation. The gateway uses its own round-trip clock and an EWMA
 failure/latency penalty to compare operators, explores under-sampled workers,
 then selects the highest-scoring eligible worker with oldest-first refresh.
 Latency shown is the mean of recent successful attempts; verified sample
-characters per second is **not** actual model tokens/s. Token-count estimates
-in receipts are bounded and not trusted for compensation or scoring.
+characters per second is **not** actual model tokens/s. Signed stream-piece throughput is displayed as a self-attested estimate,
+not an actual token rate. These counts are bounded and never used for scoring or compensation.
 
-No network reward or minting calls. A signed worker's node tip is self-reported;
+No network reward or minting calls. A consistent signed worker node-tip claim can be displayed to the owner; it is self-reported;
 chain sync/PoW health remains unverified unless separately observed against an
 independent trusted chain source. No private or training jobs are dispatched;
 they need an independently designed, audited attestation and useful-work
 verification policy. Existing LibreTY user roles, billing and private feedback
 are untouched. Do not deploy until the operator relay, D1 migration and pinned
 worker are independently verified. Existing `FROZEN_AI_URL` behavior is unchanged.
+
+For internal integration verification only, the two loopback check scripts under
+`scripts/` exercise one pinned public model, or two separately started local
+worker identities, without a production URL. The two-worker harness measures
+three fresh samples each and injects a controlled transport outage to confirm
+that the unhealthy candidate is down-ranked and another runs. The loopback
+test adapter is never part of the production Worker.
+
+An operator may optionally start the sample worker with `--worker-node-port`
+pointing at an existing loopback OM-REHEARSAL node. This reads only the fixed
+status RPC against the pinned v3 rehearsal network. A wrong/missing/malformed
+node status produces no signed claim. Matching signed manifest and receipt
+tips may be shown to the owner as a **self-attested tip claim**, never a
+verified peer, nonempty chain, PoW result, stake, or reward.

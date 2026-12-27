@@ -152,7 +152,7 @@ test("Owner opens compute panel and runs a bounded public signed probe on bundle
     if(url.endsWith("/manifest"))return Response.json(signed({...common,kind:"frozen-worker-manifest-v1",endpoint:"http://127.0.0.1:8723",tier:"public",price_qoin_per_1k_tokens:0,issued_at:Math.floor(Date.now()/1000)}));
     const b=JSON.parse(init.body); assert.deepEqual(Object.keys(b),["nonce"]);
     const prompt="Repeat exactly the following string, without quotes or spaces:\n"+b.nonce;
-    return Response.json({receipt:signed({...common,kind:"frozen-inference-receipt-v1",count_method:"estimated_input_chars_and_output_stream_pieces",receipt_id:"rcpt-"+b.nonce.slice(0,16),request_id:b.nonce,input_tokens:24,output_tokens:18,prompt_sha256:await sha256Hex(prompt),output_sha256:await sha256Hex(b.nonce),timestamp:Math.floor(Date.now()/1000)})});
+    return Response.json({receipt:signed({...common,kind:"frozen-inference-receipt-v1",count_method:"estimated_input_chars_and_output_stream_pieces",receipt_id:"rcpt-"+b.nonce.slice(0,16),request_id:b.nonce,input_tokens:Math.floor(prompt.length/4),output_tokens:18,prompt_sha256:await sha256Hex(prompt),output_sha256:await sha256Hex(b.nonce),timestamp:Math.floor(Date.now()/1000)})});
   };
   t.after(()=>{globalThis.fetch=originalFetch;});
   const ctx=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,serviceWorkers:"block"});
