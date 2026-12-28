@@ -363,7 +363,7 @@ function listsView() {
 
 // ---------- FINP restaurant operator panel (locally reviewed, no dispatch) ----------
 type Tracking = {ticket_id:string; provider:string; delivery_id:string; event_name:string|null; happened:number|null};
-type FinpStatus = {menu: Snapshot|null; tickets: Ticket[]; tracking: Tracking[]; webhooks:boolean; dispatchEnabled:false};
+type FinpStatus = {menu: Snapshot|null; tickets: Ticket[]; tracking: Tracking[]; webhooks:boolean; webhookProviders:("doordash"|"uber")[]; dispatchEnabled:false};
 const money = (c:number) => "$"+(c/100).toFixed(2);
 let stopOrderCapture: (()=>void)|null = null;
 let captureGeneration=0;
@@ -419,7 +419,7 @@ async function restaurantView(){
     };
     review.append(dl);
     if(status.webhooks){
-      const p=h("select",{"aria-label":"Sandbox delivery provider"},h("option",{value:"doordash"},"DoorDash Drive"),h("option",{value:"uber"},"Uber Direct"));
+      const p=h("select",{"aria-label":"Sandbox delivery provider"},...status.webhookProviders.map(v=>h("option",{value:v},v==="doordash"?"DoorDash Drive":"Uber Direct")));
       const id=h("input",{type:"text",maxLength:100,"aria-label":"Existing sandbox delivery ID",placeholder:"Existing sandbox delivery ID"});
       const link=h("button",{type:"button"},"Track existing sandbox delivery");
       link.onclick=async()=>{
@@ -437,7 +437,7 @@ async function restaurantView(){
       confirm.disabled=true;
       try{
         const r=await api<{ticket:Ticket;envelope:unknown}>("/api/cookie/finp/confirm",{body:{id:ticket.id,revision:ticket.revision,subtotalCents:ticket.subtotalCents,confirm:"reviewed-local-only"}});
-        if(review.isConnected&&tab==="restaurant")confirmState(r.ticket,r.envelope);
+        if(review.isConnected&&confirm.isConnected&&tab==="restaurant")confirmState(r.ticket,r.envelope);
       }catch(e:any){feedback.textContent=e.message;confirm.disabled=false;}
     };
     if(ticket.confirmed!==null){confirmState(ticket,{schema:"finp.reviewed-order.v1",state:"reviewed_not_submitted",...ticket});return;}
@@ -482,7 +482,8 @@ async function restaurantView(){
     b.onclick=()=>{stopRestaurantMic();feedback.textContent="";showTicket(t);review.scrollIntoView({block:"nearest"});};history.append(b);
   }
   if(!status.tickets.length)history.append(h("p",{className:"muted"},"No recent local tickets."));
-  const tracking=h("section",{className:"finp-panel"},h("h2",{},"Sandbox courier observations"));
+  const refresh=h("button",{type:"button",className:"ghost"},"Refresh observations");refresh.onclick=()=>void restaurantView();
+  const tracking=h("section",{className:"finp-panel"},h("h2",{},"Sandbox courier observations"),h("p",{className:"small muted"},"Bounded status observations, not authoritative current delivery state."),refresh);
   for(const e of status.tracking)tracking.append(h("p",{className:"small"},e.provider+" · "+e.delivery_id+" · "+(e.event_name??"Awaiting event")+(e.happened?" · "+when(e.happened):"")));
   if(!status.tracking.length)tracking.append(h("p",{className:"muted"},"No linked sandbox courier events."));
   content.replaceChildren(h("h2",{},"Order from a menu"),importArea,
