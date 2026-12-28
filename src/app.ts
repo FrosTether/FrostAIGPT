@@ -24,6 +24,7 @@ import { cleanKey, detectProvider, explainKeyCheck, KEY_GUIDE } from "../lib/key
 import { verify, challengeMessage, userIdFromSpki, unb64, b64 } from "../lib/fotr.ts";
 import { APP_PATHS, isFrostItHost, frostItManifest } from "../lib/portal.ts";
 import { isCookieHost, COOKIE_PATHS, COOKIE_KINDS, COOKIE_ORDER, MAX_ITEMS, cleanBody, cleanDue, cleanZone, cookiePrompt, cookieManifest, parseActions, type CookieItem, type CookieKind } from "../lib/cookie.ts";
+import { handleFinp, handleFinpWebhook } from "../lib/finp-restaurant.ts";
 import { GitHub, SourceError, sourceConfig, checkChanges, status as sourceStatus, tree as sourceTree, readFile as sourceFile, propose, merge, closePull, unlockToken, checkUnlock, UNLOCK_MS } from "../lib/source.ts";
 
 export interface Env extends PayEnv {
@@ -46,6 +47,10 @@ export interface Env extends PayEnv {
   CHAIN_URL?: string; // Frost.it chain explorer JSON, default https://see.finux.tech/api/chain
   FROZEN_AI_URL?: string; // optional: https base of the real Frozen AI server (OpenAI-compatible); unset = local stand-in router
   FROZEN_AI_KEY?: string; // optional secret for that server
+  FINP_SANDBOX_WEBHOOKS?: string; // explicit opt-in; sandbox credentials only
+  FINP_WEBHOOK_OWNER?: string; // configured operator account ID
+  FINP_DD_BASIC_AUTH?: string; // full Basic authorization header, secret
+  FINP_UBER_SIGNING_KEY?: string; // webhook signing key, secret
   FROZEN_AI_MODEL?: string; // optional, default frozen-ai
   [k: string]: unknown;
 }
@@ -1026,6 +1031,12 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
   }
   if (!path.startsWith("/api/")) return new Response("Not found", { status: 404 });
 
+  // Only exact sandbox delivery webhook paths bypass session/X-Finux; they authenticate provider credentials.
+  if (path === "/api/finp/webhooks/doordash" || path === "/api/finp/webhooks/uber") {
+    const allowed = typeof env.FINP_WEBHOOK_OWNER === "string" && ownerIds(env).has(env.FINP_WEBHOOK_OWNER);
+    return handleFinpWebhook(req, db, env, allowed, now);
+  }
+
   // Payment webhooks authenticate by signature, not by session or header.
   if (path.startsWith("/api/billing/webhook/")) return handleBilling(req, env, db, null, deps.fetchImpl ?? fetch);
 
@@ -1170,6 +1181,10 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
     if (!(await siteAccess(db, env, user.id))) return err(403, "Your access request is waiting for the owner's approval.", { code: "pending" });
 
     if (req.method === "POST" && path === "/api/ask") return handleAsk(req, env, db, user, deps, now);
+    if (path === "/api/cookie/finp" || path.startsWith("/api/cookie/finp/")) {
+      if (!isOwner) return err(403, "The FINP pilot is available to the operator account only.");
+      return handleFinp(req, db, user.id, env, now);
+    }
     if (path.startsWith("/api/cookie/")) return handleCookie(req, env, db, user, url, deps, now);
     if (req.method === "POST" && path === "/api/images") return handleImage(req, env, db, user, deps, now);
 
