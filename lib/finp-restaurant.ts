@@ -99,6 +99,13 @@ const ticketFor = (db: D1Like, owner: string, id: string) => db.prepare("SELECT 
 export type FinpEnv = { FINP_SANDBOX_WEBHOOKS?: unknown; FINP_WEBHOOK_OWNER?: unknown; FINP_DD_BASIC_AUTH?: unknown; FINP_UBER_SIGNING_KEY?: unknown };
 type DeliveryProvider = "doordash" | "uber";
 const provider = (p: unknown): p is DeliveryProvider => p === "doordash" || p === "uber";
+const webhookProviders = (env:FinpEnv,owner:string):DeliveryProvider[] => {
+  if(env.FINP_SANDBOX_WEBHOOKS!=="yes" || env.FINP_WEBHOOK_OWNER!==owner) return [];
+  return (["doordash","uber"] as const).filter(p=>{
+    const secret=p==="doordash"?env.FINP_DD_BASIC_AUTH:env.FINP_UBER_SIGNING_KEY;
+    return typeof secret==="string" && secret.length>=24 && secret.length<=512 && (p!=="doordash" || secret.startsWith("Basic "));
+  });
+};
 
 export async function handleFinp(req: Request, db: D1Like, owner: string, env: FinpEnv, now: number): Promise<Response> {
   const path = new URL(req.url).pathname;
@@ -108,7 +115,7 @@ export async function handleFinp(req: Request, db: D1Like, owner: string, env: F
     const links = await db.prepare("SELECT l.ticket_id, l.provider, l.delivery_id, e.event_name, e.happened FROM finp_delivery_links l LEFT JOIN finp_delivery_events e ON e.provider=l.provider AND e.delivery_id=l.delivery_id WHERE l.owner=? ORDER BY e.happened DESC, e.event_id DESC, l.provider, l.delivery_id LIMIT 100").bind(owner).all();
     return response(200, {
       menu: mr ? {...JSON.parse(mr.menu), revision:mr.revision, importedAt:mr.imported_at} : null, tickets:tickets.results.map(toTicket),
-      tracking:links.results, webhooks:env.FINP_SANDBOX_WEBHOOKS === "yes" && env.FINP_WEBHOOK_OWNER === owner,
+      tracking:links.results, webhooks:webhookProviders(env,owner).length>0, webhookProviders:webhookProviders(env,owner),
       dispatchEnabled:false
     });
   }
@@ -160,6 +167,7 @@ export async function handleFinp(req: Request, db: D1Like, owner: string, env: F
     if (env.FINP_SANDBOX_WEBHOOKS !== "yes" || env.FINP_WEBHOOK_OWNER !== owner) return error(403,"Sandbox delivery tracking has not been configured for this operator.");
     const b=await payload(req,4096);
     if (!b || !uuid(b.id) || !provider(b.provider) || !validId(b.deliveryId)) return error(400,"Use a confirmed ticket and provider sandbox delivery ID.");
+    if(!webhookProviders(env,owner).includes(b.provider)) return error(403,"This sandbox provider is not configured.");
     const t=await ticketFor(db,owner,b.id);
     if (!t || t.confirmed===null) return error(404,"Confirmed local ticket not found.");
     // Manual sandbox correlation only. Never creates a delivery, and can't reassign one.
