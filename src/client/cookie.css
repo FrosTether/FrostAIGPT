@@ -75,3 +75,11 @@ input:focus, select:focus, textarea:focus, button:focus-visible { outline: 2px s
 @keyframes rise { from { transform: translateY(40px); opacity: 0; } }
 @keyframes fade { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .shade, .sheet, .msg.thinking p { animation: none; } }
+
+/* Restaurant ordering stays inside the existing thumb-friendly Cookie layout. */
+.finp-panel,.finp-review,.finp-panel details[open]{display:flex;flex-direction:column;gap:10px;overflow-wrap:anywhere;min-width:0}
+.finp-panel textarea,.finp-panel input,.finp-panel select{width:100%;max-width:100%;min-width:0}
+.finp-panel .row>*{min-width:0;padding-inline:8px}
+.finp-review:empty{display:none}
+.finp-review:not(:empty){border:1px solid var(--accent);border-radius:12px;padding:12px}
+.tabs button[hidden]{display:none}
