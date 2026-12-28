@@ -16,15 +16,17 @@ Losing the WAV or the passphrase means losing the account. The owner can let the
 
 ## Plans (lib/plans.ts)
 
-| | Free | Pro ($13/mo) | Owner |
-|---|---|---|---|
-| Models per question | 2 | 5 | 5 |
-| Own API keys | ✓ | ✓ | ✓ |
-| Included usage (server keys) | none | none, bring your own keys | unlimited |
-| Cross-review | – | ✓ | ✓ |
-| Create team rooms | join only | 10 | unlimited |
-| Questions/hour | 30 | 300 | unlimited |
-| History | 30 days | forever | forever |
+| | Free | Light ($5/mo) | Pro ($13/mo) | Owner |
+|---|---|---|---|---|
+| Models per question | 2 | 3 | 5 | 5 |
+| Own API keys | ✓ | ✓ | ✓ | ✓ |
+| Included usage on the owner's keys | none | $2.50 a month | $6.50 a month | unlimited |
+| Cross-review | – | ✓ | ✓ | ✓ |
+| Create team rooms | join only | 1 | 10 | unlimited |
+| Questions/hour | 30 | 100 | 300 | unlimited |
+| History | 30 days | 90 days | forever | forever |
+
+Included usage is half of each plan's price, so every paid plan keeps a margin. It is off until the Worker has `INCLUDED_USAGE=on`, and it only covers models listed in `MODEL_PRICES`; anything else needs the person's own key. A person's own key is always used first.
 
 Each model call runs `siteAccess → roomAccess → resolvePlan → checkAsk → open → chooseKey → claim → ask → save → settle`, with providers in `Promise.allSettled`. One request UUID per question, reused on retries, so nothing is paid twice.
 
@@ -50,6 +52,7 @@ FrozenGPT is an installable web app: it has a manifest, icons, a service worker 
 | `FINUX_VAULT` | secret | 32-byte hex; encrypts saved API keys. Never regenerate it. |
 | `OWNER_USER_IDS` | var | comma-separated `fk_…` account IDs |
 | `MODEL_PRICES` | var | JSON, cents per million tokens: `{"openai:<model>":[in,out]}` |
+| `INCLUDED_USAGE` | var, optional | `on` lets Light and Pro spend their included usage on the owner's keys (priced models only) |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `XAI_API_KEY`, `GEMINI_API_KEY`, `META_API_KEY` | secrets, optional | owner only; customers always use their own keys |
 | `STRIPE_WEBHOOK_SECRET` | secret | required for either Stripe mode |
 | `STRIPE_PAYMENT_LINK`, `STRIPE_PAYMENT_LINK_ID` | vars | Pro buy.stripe.com URL and its matching plink_ identifier |
@@ -134,11 +137,9 @@ Then run `/mcp`, pick `finux` and sign in with your sound key. The plugin (`plug
 
 See [Frost.it Local](node/README.md) for the standalone open-weight model recipe and optional direct-message Signal bridge. The Worker serves the guide and client files under `/local`. It has no access to your Signal account or local model.
 
-## API governor and Amber
+## API governor
 
 Open the drawer to select Auto, Save or Full. Auto uses 18,000 characters of prior history for chat and 48,000 for heavier requests. Save, or Auto at 80% of the hourly limit, uses 6,000. The prior history allowance scales down with the square root of the provider count. The current question, its attachments and the current chain or review are added outside that allowance. Provider-specific context limits still apply. Full restores the previous 60-post window and 2,000 output-token cap. These settings manage request size, not a guaranteed monetary limit. History remains in D1.
-
-Amber Instant Messenger at /amber is a local draft and Signal handoff page. A Signal username fragment can be supplied after /amber and is removed from the address bar on load. Copying puts text on the system clipboard. Confirm the recipient and send in Signal. No LibreSignal client or Signal account is bundled.
 
 ## License
 

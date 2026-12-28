@@ -60,6 +60,14 @@ export async function chooseKey(args: {
 
   const key = plan.id === "owner" && ownerIds(env).has(userId) && env[ENV_KEY[provider]];
   if (key) return { ok: true, key, sponsored: true, reserveCents: 0 };
+  // Included usage (Jacob, Dec 28): Light and Pro may spend the owner's server key up to
+  // their monthly budget, only on priced models, and only once INCLUDED_USAGE is "on".
+  const server = env[ENV_KEY[provider]];
+  if (env.INCLUDED_USAGE === "on" && plan.id !== "owner" && plan.sponsoredCentsPerMonth > 0 && server) {
+    const b = await estimateBudget(args);
+    if (b.ok) return { ok: true, key: server, sponsored: true, reserveCents: b.reserveCents ?? 0 };
+    return { ok: false, code: b.code as "budget_exhausted" | "unpriced_model", message: b.message as string };
+  }
   return { ok: false, code: "no_key", message: `Add your own ${provider} API key in Settings to use this model.` };
 }
 
