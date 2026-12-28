@@ -15,7 +15,6 @@ import { ADAPTERS, ask, listModels, explainFailure, generateImage, imageModels, 
 import { seal, open } from "../lib/vault.ts";
 import { FROZEN_ID, FROZEN_LABEL, MERGE_PROMPT, loadLearned, recordVote, forgetLearned, mergeWithFrozen, route as frozenRoute, type Route as FrozenRoute } from "../lib/frozen.ts";
 import { intentOf } from "./client/waiv-route.ts";
-import { QOINME_HTML } from "../lib/qoinme.ts";
 import { signBlob, openBlob, pkceS256, allowedRedirect, SCOPE, CODE_MS, ACCESS_MS, REFRESH_MS, REQUEST_MS, VERIFIER_RE, CHALLENGE_RE } from "../lib/oauth.ts";
 import { connectorName, connectorUrl, CONNECTOR_PREFIX, MAX_CONNECTORS, MCP_PROVIDERS, PRESETS, type Connector } from "../lib/connectors.ts";
 import { siteAccess, roomAccess, redeemInvite, sha256Hex } from "../lib/access.ts";
@@ -39,11 +38,9 @@ export interface Env extends PayEnv {
   XAI_API_KEY?: string;
   GEMINI_API_KEY?: string;
   META_API_KEY?: string;
-  FROST_WALLET_URL?: string; // Frost.wav wallet link shown next to API keys
   GITHUB_TOKEN?: string; // owner source panel: fine-grained token for this repo only
   SOURCE_REPO?: string; // default FrosTether/FrostAIGPT
   SOURCE_BRANCH?: string; // default main
-  CHAIN_URL?: string; // Frost.it chain explorer JSON, default https://see.finux.tech/api/chain
   FROZEN_AI_URL?: string; // optional: https base of the real Frozen AI server (OpenAI-compatible); unset = local stand-in router
   FROZEN_AI_KEY?: string; // optional secret for that server
   FROZEN_AI_MODEL?: string; // optional, default frozen-ai
@@ -182,10 +179,6 @@ async function userConnectors(db: D1Like, env: Env, userId: string): Promise<Con
   return out;
 }
 
-function walletUrl(env: Env): string {
-  const u = typeof env.FROST_WALLET_URL === "string" ? env.FROST_WALLET_URL.trim() : "";
-  return /^https:\/\/[^\s]+$/.test(u) ? u : "/qoinme";
-}
 
 async function userKey(db: D1Like, env: Env, userId: string, provider: ProviderId): Promise<string | null> {
   const row = await db.prepare(`SELECT sealed FROM provider_keys WHERE owner=? AND service=?`).bind(userId, provider).first<{ sealed: string }>();
@@ -939,11 +932,6 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
       ...(!html && path !== "/local/LICENSE" ? { "content-disposition": `attachment; filename="${path.split("/").pop()}"` } : {}),
     } });
   }
-  if (req.method === "GET" && ["/amber", "/amber.js"].includes(path) && assets.local?.[path]) {
-    return new Response(assets.local[path], { headers: { ...SECURITY_HEADERS, "cache-control": "no-store",
-      "content-type": path === "/amber" ? "text/html; charset=utf-8" : "text/javascript; charset=utf-8",
-      "content-security-policy": "default-src 'none'; style-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'" } });
-  }
   // Cookie, the personal assistant: /cookie everywhere, and / on Cookie's own address.
   const cookiePage = assets.cookie && req.method === "GET" && (COOKIE_PATHS.includes(path) || (isCookieHost(url.hostname) && path === "/"));
   if (cookiePage) return new Response(assets.cookie!.html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": APP_CSP, ...SECURITY_HEADERS } });
@@ -980,14 +968,6 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
     } });
   }
 
-  // Qoin.me: the Frost.wav wallet home page (the wallet itself stays on the person's device).
-  if (req.method === "GET" && (path === "/qoinme" || path === "/wallet")) {
-    return new Response(QOINME_HTML, { headers: {
-      "content-type": "text/html; charset=utf-8", "cache-control": "no-cache",
-      "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
-      ...SECURITY_HEADERS,
-    } });
-  }
 
   // Installable app (PWA) and the Android app link.
   if (req.method === "GET" && path === "/sw.js" && assets.sw) {
@@ -1121,7 +1101,6 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
         serverKeys: isOwner ? PROVIDERS.filter((p) => !!env[ENV_KEY[p]]) : [],
         processors: enabledProcessors(env),
         stripePlans: enabledProcessors(env).includes("stripe") ? stripePlans(env) : [],
-        wallet: walletUrl(env),
         plans: { free: PLANS.free, light: PLANS.light, pro: PLANS.pro },
       });
     }
@@ -1341,10 +1320,6 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
       return json(200, { name: row!.name, since: row!.created, cardId: row!.card_id, checkUrl: `${base}/card/${row!.card_id}` });
     }
 
-    if (req.method === "GET" && path === "/api/chain") {
-      // The QoreChain view in Frost.it: the explorer's own replayed, verified chain, read-only.
-      return json(200, await chainView(env, deps, now));
-    }
 
     if (req.method === "GET" && path === "/api/waiv") {
       const r = await db.prepare(`SELECT count, updated FROM waiv_pack WHERE id=1`).bind().first<{ count: number; updated: number }>();
@@ -1740,37 +1715,3 @@ function cardPage(u: { name: string; created: number } | null, valid: boolean): 
 </head><body><main><div class="band">PRESS</div>${body}<small>Issued by wav.finux.tech, an independent media outlet. Checked just now.</small></main></body></html>`;
 }
 
-// ---------- QoreChain view (Frost.it explorer, read-only) ----------
-let chainCache: { at: number; body: unknown } | null = null;
-async function chainView(env: Env, deps: Deps, now: number): Promise<unknown> {
-  if (chainCache && now - chainCache.at < 15_000) return chainCache.body;
-  const src = typeof env.CHAIN_URL === "string" && /^https:\/\/[^\s]+$/.test(env.CHAIN_URL) ? env.CHAIN_URL : "https://see.finux.tech/api/chain";
-  let body: unknown;
-  try {
-    const r = await (deps.fetchImpl ?? fetch)(src, { redirect: "manual", signal: AbortSignal.timeout(8_000), headers: { accept: "application/json" } });
-    const text = r.ok ? await r.text() : "";
-    const j = text && text.length < 2_000_000 ? JSON.parse(text) : null;
-    const hex = (v: unknown) => (typeof v === "string" && /^[0-9a-f]{64}$/.test(v) ? v : "");
-    const amt = (v: unknown) => (typeof v === "string" && /^[0-9.]{1,32}$/.test(v) ? v : "");
-    if (!j || !Array.isArray(j.blocks)) throw new Error("bad");
-    body = {
-      ok: true,
-      network: typeof j.network === "string" ? j.network.replace(/[^\w-]/g, "").slice(0, 24) : "",
-      height: Number.isSafeInteger(j.height) ? j.height : 0,
-      issued: amt(j.issued),
-      tip: hex(j.tip),
-      verified: j.verified === true,
-      blocks: j.blocks.slice(-30).reverse().map((b: any) => ({
-        height: Number.isSafeInteger(b?.height) ? b.height : 0,
-        id: hex(b?.id),
-        time: Number.isSafeInteger(b?.time) ? b.time : 0,
-        miner: hex(b?.miner),
-        payout: amt(b?.payout),
-      })),
-    };
-  } catch {
-    body = { ok: false, message: "The QoreChain explorer isn't answering right now. Try again in a minute." };
-  }
-  chainCache = { at: now, body };
-  return body;
-}

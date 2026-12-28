@@ -500,7 +500,7 @@ test("private chats: separate conversations, listed newest first, private to the
 });
 
 test("connectors: sealed, token never returned, sent to Claude and GPT as remote MCP, not to Grok", async () => {
-  const s = await setup({ XAI_API_KEY: "xai-owner-key-123", FROST_WALLET_URL: "https://wallet.example.com/frost" });
+  const s = await setup({ XAI_API_KEY: "xai-owner-key-123" });
   const ob = s.ob;
   assert.equal((await ob.req("/api/connectors/stripe", { method: "PUT", body: { url: "http://mcp.stripe.com" } })).status, 400);
   assert.equal((await ob.req("/api/connectors/stripe", { method: "PUT", body: { url: "https://127.0.0.1/mcp" } })).status, 400);
@@ -512,7 +512,7 @@ test("connectors: sealed, token never returned, sent to Claude and GPT as remote
   assert.doesNotMatch(JSON.stringify(list.json), /rk_agent_secret/);
   const me = (await ob.req("/api/me")).json;
   assert.ok(!me.keys.some((k: string) => k.startsWith("mcp:")));
-  assert.equal(me.wallet, "https://wallet.example.com/frost");
+  assert.equal(me.wallet, undefined);
 
   await ob.req("/api/ask", { body: { room: "private", prompt: "my balance?", requestId: uuid(), providers: [{ id: "openai", model: "m1" }, { id: "anthropic", model: "m1" }, { id: "xai", model: "m1" }] } });
   const gpt = s.calls.find((c) => c.url.includes("/v1/responses"))!.body;
@@ -525,14 +525,6 @@ test("connectors: sealed, token never returned, sent to Claude and GPT as remote
 
   assert.equal((await ob.req("/api/connectors/stripe", { method: "DELETE" })).status, 200);
   assert.deepEqual((await ob.req("/api/connectors")).json.connectors.map((c: any) => c.name), ["deepwiki"]);
-});
-
-test("Qoin.me wallet page is served and the Frost.wav button points to it by default", async () => {
-  const s = await setup();
-  const page = await s.ob.req("/qoinme");
-  assert.equal(page.status, 200);
-  assert.match(page.res.headers.get("content-security-policy") ?? "", /default-src 'none'/);
-  assert.equal((await s.ob.req("/api/me")).json.wallet, "/qoinme");
 });
 
 test("ChatGPT app: OAuth (DCR + PKCE, approve in app) then MCP tools ask the person's own AIs", async () => {
@@ -926,33 +918,6 @@ test("side by side: one AI can answer with two or three of its models, each name
   assert.equal((await ask([{ id: "openai", model: "m1" }, { id: "openai", model: "m2" }], "chain")).status, 400);
   // It's still one question toward the hourly limit.
   assert.equal((await s.ob.req("/api/me")).json.usage.asksLastHour, 1);
-});
-
-test("Frost.it's QoreChain view reads the explorer, keeps only plain fields, and says when it's down", async () => {
-  const s = await setup({ CHAIN_URL: "https://chain.example/api/chain" });
-  const inner = s.deps.fetchImpl!;
-  const id = "ab".repeat(32);
-  let up = true;
-  s.ob.deps.fetchImpl = async (url: any, init: any) => {
-    if (String(url) === "https://chain.example/api/chain") {
-      if (!up) return new Response("down", { status: 503 });
-      return Response.json({ network: "OM-SHARED", height: 2, tip: id, issued: "26.74026740", verified: true, blocks: [
-        { height: 0, id, time: 1798761600, miner: id, payout: "13.37013370", seed: "x" },
-        { height: 1, id, time: 1798761900, miner: "<script>", payout: "13.37013370" },
-      ] });
-    }
-    return inner(url, init);
-  };
-  const r = (await s.ob.req("/api/chain")).json;
-  assert.equal(r.ok, true);
-  assert.deepEqual([r.network, r.height, r.issued, r.verified], ["OM-SHARED", 2, "26.74026740", true]);
-  assert.deepEqual(r.blocks.map((b: any) => b.height), [1, 0]); // newest first
-  assert.equal(r.blocks[0].miner, ""); // anything odd is dropped
-  assert.equal(r.blocks[1].seed, undefined);
-  up = false;
-  s.ob.deps.now = () => Date.now() + 60_000; // past the 15-second cache
-  const down = (await s.ob.req("/api/chain")).json;
-  assert.equal(down.ok, false);
 });
 
 test("invites carry the name of who they're for, shown in the invite list", async () => {

@@ -62,7 +62,8 @@ export const PLANS: Record<PlanId, Plan> = {
     id: "light",
     label: "Light",
     priceCents: ubiPriceCents("light"), // $5.00: 0.5% of the UBI
-    sponsoredCentsPerMonth: 0,
+    // Included usage on the owner's keys: half the price, so each plan keeps a margin.
+    sponsoredCentsPerMonth: 250,
     maxProvidersPerAsk: 3,
     crossReview: true,
     maxOwnedTeamRooms: 1,
@@ -78,8 +79,9 @@ export const PLANS: Record<PlanId, Plan> = {
     id: "pro",
     label: "Pro",
     priceCents: ubiPriceCents("pro"), // $13.00: 1.3% of the UBI; must match the Stripe Payment Link
-    // Bring your own keys: the owner's server keys are never spent on customers (Jacob, Dec 19).
-    sponsoredCentsPerMonth: 0,
+    // Included usage on the owner's keys (Jacob, Dec 28): half the price, so Pro keeps a margin.
+    // Only spent when INCLUDED_USAGE is "on" and the model has a MODEL_PRICES entry.
+    sponsoredCentsPerMonth: 650,
     maxProvidersPerAsk: 5,
     crossReview: true,
     maxOwnedTeamRooms: 10,

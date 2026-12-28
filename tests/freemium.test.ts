@@ -235,3 +235,20 @@ test("plan prices follow the UBI formula", async () => {
   assert.equal(PLANS.pro.priceCents, 1300);
   assert.equal(ubiPriceCents("pro", 120_000), 1560);
 });
+
+test("included usage: only with INCLUDED_USAGE on, only priced models, only within the plan budget", async () => {
+  const db = d1();
+  const on = { ...ENV, INCLUDED_USAGE: "on" };
+  const base = { db, userId: "bob", userKey: null, promptChars: 3000, maxOutputTokens: 1000 };
+  const pro = await chooseKey({ ...base, env: on, plan: PLANS.pro, provider: "openai", model: "m1" });
+  assert.ok(pro.ok && pro.sponsored && pro.key === ENV.OPENAI_API_KEY && pro.reserveCents > 0);
+  const free = await chooseKey({ ...base, env: on, plan: PLANS.free, provider: "openai", model: "m1" });
+  assert.equal(!free.ok && free.code, "no_key");
+  const unpriced = await chooseKey({ ...base, env: on, plan: PLANS.pro, provider: "openai", model: "not-priced" });
+  assert.equal(!unpriced.ok && unpriced.code, "unpriced_model");
+  await db.prepare(`INSERT INTO usage_ledger (user_id, request_id, provider, model, sponsored, cost_cents, status, created) VALUES ('bob','spent','openai','m1',1,650,'done',?)`).bind(Date.now()).run();
+  const over = await chooseKey({ ...base, env: on, plan: PLANS.pro, provider: "openai", model: "m1" });
+  assert.equal(!over.ok && over.code, "budget_exhausted");
+  const own = await chooseKey({ ...base, env: on, plan: PLANS.pro, userKey: "sk-bob", provider: "openai", model: "m1" });
+  assert.deepEqual(own, { ok: true, key: "sk-bob", sponsored: false, reserveCents: 0 });
+});
