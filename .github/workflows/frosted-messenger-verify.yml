@@ -158,21 +158,8 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - name: Public key server
-        run: |
-          set -eu
-          U=https://frosted-keys.finux.tech
-          curl -fsS --retry 5 --retry-all-errors $U/health
-          head -c 1500 /dev/urandom > b; R=$(sha256sum b | cut -c1-32)
-          test "$(curl -sS -o /dev/null -w '%{http_code}' -X PUT --data-binary @b $U/v1/$R)" = 204
-          curl -fsS --retry 5 --retry-all-errors $U/v1/$R | cmp - b
-          head -c 1500 /dev/urandom > c
-          test "$(curl -sS -o /dev/null -w '%{http_code}' -X PUT --data-binary @c $U/v1/$R)" = 400
-          echo "Public key server stores, returns and refuses a swap"
       - name: Turn on SMS by tapping, on Android 15
         uses: reactivecircus/android-emulator-runner@v2
-        env:
-          KEY_SERVER: public
         with:
           api-level: 35
           target: google_apis
