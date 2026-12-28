@@ -105,7 +105,7 @@ export async function handleFinp(req: Request, db: D1Like, owner: string, env: F
   if (req.method === "GET" && path === "/api/cookie/finp") {
     const mr = await menuFor(db, owner);
     const tickets = await db.prepare("SELECT "+TICKET_FIELDS+" FROM finp_tickets WHERE owner=? AND (confirmed IS NOT NULL OR expires>?) ORDER BY created DESC LIMIT 30").bind(owner,now).all<TicketRow>();
-    const links = await db.prepare("SELECT l.ticket_id, l.provider, l.delivery_id, e.event_name, e.happened FROM finp_delivery_links l LEFT JOIN finp_delivery_events e ON e.provider=l.provider AND e.delivery_id=l.delivery_id WHERE l.owner=? ORDER BY e.happened DESC LIMIT 100").bind(owner).all();
+    const links = await db.prepare("SELECT l.ticket_id, l.provider, l.delivery_id, e.event_name, e.happened FROM finp_delivery_links l LEFT JOIN finp_delivery_events e ON e.provider=l.provider AND e.delivery_id=l.delivery_id WHERE l.owner=? ORDER BY e.happened DESC, e.event_id DESC, l.provider, l.delivery_id LIMIT 100").bind(owner).all();
     return response(200, {
       menu: mr ? {...JSON.parse(mr.menu), revision:mr.revision, importedAt:mr.imported_at} : null, tickets:tickets.results.map(toTicket),
       tracking:links.results, webhooks:env.FINP_SANDBOX_WEBHOOKS === "yes" && env.FINP_WEBHOOK_OWNER === owner,
@@ -203,16 +203,18 @@ export async function handleFinpWebhook(req:Request, db:D1Like, env:FinpEnv, own
     delivery=b.external_delivery_id; event=b.event_name; happened=b.created_at;
     if(typeof event!=="string" || !ddEvents.has(event)) return response(200,{ignored:true});
     if(typeof happened!=="string") return error(400,"Invalid event.");
-    eventId=hex(await sha(encoder.encode(JSON.stringify([delivery,event,happened]))));
+    if(b.live_mode===true) return error(403,"Sandbox events only.");
   }else{
     if(b.kind!=="event.delivery_status") return response(200,{ignored:true});
     if(b.live_mode!==false) return error(403,"Sandbox events only.");
     delivery=b.delivery_id; event=b.status; happened=b.created; eventId=b.id;
     if(typeof event!=="string" || !uberStatuses.has(event)) return response(200,{ignored:true});
   }
-  if(!validId(delivery)||!validId(eventId)||typeof event!=="string"||typeof happened!=="string"||!/^\d{4}-\d\d-\d\dT/.test(happened)) return error(400,"Invalid event.");
+  if(!validId(delivery)||typeof event!=="string"||typeof happened!=="string"||!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?(?:Z|[+-]\d\d:\d\d)$/.test(happened)) return error(400,"Invalid event.");
   const timestamp=Date.parse(happened);
   if(!Number.isSafeInteger(timestamp)||timestamp>now+300000||timestamp<now-7*86400000) return error(400,"Invalid event timestamp.");
+  if(p==="doordash") eventId=hex(await sha(encoder.encode(JSON.stringify([delivery,event,timestamp]))));
+  if(!validId(eventId)) return error(400,"Invalid event ID.");
   await db.prepare("INSERT OR IGNORE INTO finp_delivery_events (provider,event_id,delivery_id,event_name,happened) SELECT ?,?,?,?,? WHERE EXISTS (SELECT 1 FROM finp_delivery_links WHERE provider=? AND delivery_id=? AND owner=?) AND (SELECT COUNT(*) FROM finp_delivery_events WHERE provider=? AND delivery_id=?)<100")
     .bind(p,eventId,delivery,event,timestamp,p,delivery,owner,p,delivery).run();
   // Unknown IDs, duplicates and capped histories all return a non-disclosing acknowledgement.
