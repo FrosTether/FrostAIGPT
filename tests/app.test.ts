@@ -1018,3 +1018,19 @@ test("Frozen AI (real server): routes and merges when FROZEN_AI_URL is set, and 
   assert.equal(fallback.json.frozen.by, "stand-in");
   assert.match(fallback.json.reviews[0].label, /^Frozen AI · via /);
 });
+
+test("Frozen Intelligence compute panel is owner-only and never accepts chat input", async () => {
+  const s = await setup();
+  const alice = await member(s, 5, "worker-member");
+  assert.equal((await alice.req("/api/frozen/workers")).status, 403);
+  assert.equal((await alice.req("/api/frozen/workers", { body: { action: "probe" } })).status,403);
+  const status = await s.ob.req("/api/frozen/workers");
+  assert.equal(status.status, 200);
+  assert.equal(status.json.enabled,false);
+  assert.equal(status.json.trainingEnabled,false);
+  assert.equal(status.json.privateStatus,"Unverified — disabled");
+  assert.equal((await s.ob.req("/api/frozen/workers", { body: { action: "probe", prompt: "private note" } })).status,400);
+  assert.equal((await s.ob.req("/api/frozen/workers", { body: { action: "probe", origin: "https://attacker.example.com" } })).status,400);
+  assert.equal((await s.ob.req("/api/frozen/workers", { body: { action: "probe" } })).status,503);
+  assert.equal(s.calls.length,0);
+});
