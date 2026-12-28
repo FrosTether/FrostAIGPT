@@ -1,10 +1,11 @@
 // Cookie: the personal assistant page. Same sign-in, keys and AIs as LibreTY.
 import { stripActions, reminderIcs, type CookieItem, type CookieKind } from "../../lib/cookie.ts";
 import { Wave } from "./cookie-wave.ts";
+import type { Snapshot, Ticket } from "../../lib/finp-restaurant.ts";
 
 type Me = { user: { id: string; name: string }; member: boolean; owner: boolean };
 type Post = { id: number; author: string; body: string; kind: string; request_id: string | null; sent: number };
-type Tab = "today" | "chat" | "lists";
+type Tab = "today" | "chat" | "lists" | "restaurant";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string, any> = {}, ...kids: (Node | string | null | false | undefined)[]): HTMLElementTagNameMap[K] {
@@ -27,7 +28,7 @@ class ApiError extends Error { status = 0; code?: string }
 async function api<T>(path: string, opts: { method?: string; body?: unknown } = {}): Promise<T> {
   const r = await fetch(path, {
     method: opts.method ?? (opts.body !== undefined ? "POST" : "GET"),
-    headers: { "x-finux": "build", ...(opts.body !== undefined ? { "content-type": "application/json" } : {}) },
+    headers: { "x-finux": "build", ...(me ? { "x-frozen-account": me.user.id } : {}), ...(opts.body !== undefined ? { "content-type": "application/json" } : {}) },
     body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined, credentials: "same-origin",
   });
   const j = await r.json().catch(() => ({}));
@@ -39,7 +40,7 @@ const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 const params = new URLSearchParams(location.search);
 let me: Me | null = null;
 let items: CookieItem[] = [];
-let tab: Tab = (["today", "chat", "lists"] as const).find((t) => t === params.get("view")) ?? "today";
+let tab: Tab = (["today", "chat", "lists", "restaurant"] as const).find((t) => t === params.get("view")) ?? "today";
 let speak = localStorage.getItem("cookie_speak") === "1";
 let busy = false;
 
@@ -213,8 +214,9 @@ function savedLine(saved: CookieItem[], finished: number[]) {
 
 // ---------- views ----------
 function render() {
+  if (tab !== "restaurant") stopRestaurantMic();
   for (const b of document.querySelectorAll<HTMLButtonElement>("#tabs button")) b.setAttribute("aria-current", String(b.dataset.tab === tab));
-  if (tab === "today") { todayView(); hero?.wave.start(); } else { hero?.wave.stop(); if (tab === "chat") chatView(); else listsView(); }
+  if (tab === "today") { todayView(); hero?.wave.start(); } else { hero?.wave.stop(); if (tab === "chat") chatView(); else if (tab === "restaurant" && me?.owner) void restaurantView(); else listsView(); }
 }
 
 function itemRow(i: CookieItem, after: () => void) {
@@ -358,6 +360,137 @@ function listsView() {
   );
 }
 
+
+// ---------- FINP restaurant operator panel (locally reviewed, no dispatch) ----------
+type Tracking = {ticket_id:string; provider:string; delivery_id:string; event_name:string|null; happened:number|null};
+type FinpStatus = {menu: Snapshot|null; tickets: Ticket[]; tracking: Tracking[]; webhooks:boolean; dispatchEnabled:false};
+const money = (c:number) => "$"+(c/100).toFixed(2);
+let stopOrderCapture: (()=>void)|null = null;
+let captureGeneration=0;
+function stopRestaurantMic(){
+  captureGeneration++;
+  const stop=stopOrderCapture;
+  stopOrderCapture=null;
+  stop?.();
+}
+async function restaurantView(){
+  stopRestaurantMic();
+  const panel=h("section",{className:"card finp-panel"},h("h1",{},"FINP restaurant"),h("p",{className:"muted"},"Voice order review • POS and courier dispatch disconnected."),
+    h("p",{className:"small"},"Import the restaurant’s own snapshot. Cookie records a reviewed local order envelope; it does not send orders, charge customers or request drivers."));
+  const content=h("section",{className:"card finp-panel"},h("p",{},"Loading restaurant tools…"));
+  $("view").replaceChildren(panel,content);
+  let status:FinpStatus;
+  try{status=await api<FinpStatus>("/api/cookie/finp");}catch(e:any){content.replaceChildren(h("p",{className:"bad"},e.message));return;}
+  if(tab!=="restaurant"||!content.isConnected)return;
+  const menu=status.menu;
+  const importBox=h("textarea",{rows:6,maxLength:65000,"aria-label":"Restaurant menu JSON",placeholder:JSON.stringify({
+    locationId:"YOUR_STORE_ID",locationName:"Your restaurant",items:[{id:"POS_ITEM_ID",name:"Example item",aliases:["example items"],priceCents:500,active:true,requiresModifiers:false}]
+  },null,2)});
+  if(menu)importBox.value=JSON.stringify({locationId:menu.locationId,locationName:menu.locationName,items:menu.items},null,2);
+  const importButton=h("button",{type:"button"},"Import menu snapshot");
+  const importInfo=h("p",{className:"small muted"},"USD cents only. Required modifiers and unavailable items are blocked. Snapshot expires in 24 hours.");
+  const errLine=h("p",{className:"bad",role:"status"});
+  importButton.onclick=async()=>{
+    importButton.disabled=true;errLine.textContent="";
+    try{
+      const parsed=JSON.parse(importBox.value);
+      await api("/api/cookie/finp/menu",{body:{menu:parsed,expectedRevision:menu?.revision??null}});
+      if(content.isConnected&&tab==="restaurant")void restaurantView();
+    }catch(e:any){errLine.textContent=e.message;}
+    finally{importButton.disabled=false;}
+  };
+  const importArea=h("details",{open:!menu},h("summary",{},"Restaurant menu settings"),importInfo,importBox,importButton,errLine);
+  const review=h("section",{className:"finp-review"});
+  const transcript=h("textarea",{rows:3,maxLength:500,"aria-label":"Order transcript",placeholder:"Two classic burgers and one iced tea"});
+  const build=h("button",{type:"button",disabled:!menu},"Review order");
+  const mic=h("button",{type:"button",className:"alt",disabled:!menu||!Recognition},"Dictate order");
+  const note=h("p",{className:"small muted"},"Speech recognition uses your browser’s speech service and may use its network. Cookie does not save the recording or transcript. Type instead if preferred.");
+  const feedback=h("p",{role:"status"});
+  const confirmState=(ticket:Ticket,envelope:unknown)=>{
+    review.replaceChildren(h("h2",{},"Reviewed locally — not submitted"),
+      h("p",{},ticket.lines.map(x=>String(x.quantity)+" × "+x.name).join(" · ")),
+      h("p",{},"Snapshot subtotal: "+money(ticket.subtotalCents)),
+      h("p",{className:"muted small"},"No POS order, payment, delivery quote or courier dispatch occurred."));
+    const dl=h("button",{type:"button",className:"alt"},"Download reviewed order");
+    dl.onclick=()=>{
+      const url=URL.createObjectURL(new Blob([JSON.stringify(envelope,null,2)],{type:"application/json"}));
+      const link=h("a",{href:url,download:"finp-order-"+ticket.id+".json"});
+      document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+    };
+    review.append(dl);
+    if(status.webhooks){
+      const p=h("select",{"aria-label":"Sandbox delivery provider"},h("option",{value:"doordash"},"DoorDash Drive"),h("option",{value:"uber"},"Uber Direct"));
+      const id=h("input",{type:"text",maxLength:100,"aria-label":"Existing sandbox delivery ID",placeholder:"Existing sandbox delivery ID"});
+      const link=h("button",{type:"button"},"Track existing sandbox delivery");
+      link.onclick=async()=>{
+        link.disabled=true;
+        try{await api("/api/cookie/finp/link",{body:{id:ticket.id,provider:p.value,deliveryId:id.value.trim()}});toast("Linked for tracking only.");}
+        catch(e:any){toast(e.message,true);}finally{link.disabled=false;}
+      };
+      review.append(h("p",{className:"small muted"},"For an already-created sandbox delivery only. This never requests a driver."),p,id,link);
+    }
+  };
+  const showTicket=(ticket:Ticket)=>{
+    const list=h("ul",{className:"items"},...ticket.lines.map(line=>h("li",{className:"item"},h("div",{className:"body"},line.quantity+" × "+line.name,h("span",{className:"when"},"POS item ID "+line.id+" · "+money(line.priceCents)+" each")),h("span",{},money(line.priceCents*line.quantity)))));
+    const confirm=h("button",{type:"button"},"Confirm reviewed order locally");
+    confirm.onclick=async()=>{
+      confirm.disabled=true;
+      try{
+        const r=await api<{ticket:Ticket;envelope:unknown}>("/api/cookie/finp/confirm",{body:{id:ticket.id,revision:ticket.revision,subtotalCents:ticket.subtotalCents,confirm:"reviewed-local-only"}});
+        if(review.isConnected&&tab==="restaurant")confirmState(r.ticket,r.envelope);
+      }catch(e:any){feedback.textContent=e.message;confirm.disabled=false;}
+    };
+    if(ticket.confirmed!==null){confirmState(ticket,{schema:"finp.reviewed-order.v1",state:"reviewed_not_submitted",...ticket});return;}
+    review.replaceChildren(h("h2",{},"Review your exact items"),list,h("p",{},"Snapshot subtotal: "+money(ticket.subtotalCents)),
+      h("p",{className:"small muted"},"Before tax, fees, tip and discounts. Not a price calculated by the POS. Changes require a new draft. Expires after 10 minutes."),confirm);
+  };
+  const invalidate=()=>review.replaceChildren();
+  transcript.oninput=()=>{stopRestaurantMic();invalidate();feedback.textContent="";};
+  mic.onclick=()=>{
+    stopRestaurantMic();
+    const generation=++captureGeneration;
+    invalidate();feedback.textContent="Listening…";
+    stopOrderCapture=listen(t=>{if(generation===captureGeneration&&transcript.isConnected)transcript.value=t;},t=>{
+      if(generation!==captureGeneration||!transcript.isConnected||tab!=="restaurant")return;
+      stopOrderCapture=null;
+      if(t)transcript.value=t;
+      feedback.textContent=t?"Check the transcript, then tap Review order.":"No speech captured. You can type.";
+      mic.disabled=!menu||!Recognition;
+      build.disabled=!menu;
+    });
+    if(stopOrderCapture){build.disabled=true;mic.textContent="Restart dictation";}
+    else feedback.textContent="Speech unavailable. Type your order.";
+  };
+  build.onclick=async()=>{
+    stopRestaurantMic();
+    if(!menu||!transcript.value.trim())return;
+    invalidate();feedback.textContent="";
+    const input=transcript.value;
+    build.disabled=true;
+    try{
+      const r=await api<{ticket:Ticket}>("/api/cookie/finp/draft",{body:{transcript:input,revision:menu.revision}});
+      if(transcript.isConnected&&transcript.value===input&&tab==="restaurant")showTicket(r.ticket);
+    }catch(e:any){feedback.textContent=e.message;}
+    finally{build.disabled=!menu;}
+  };
+  // Editing while the browser is listening must always re-enable typed review.
+  transcript.addEventListener("input",()=>{build.disabled=!menu;mic.textContent="Dictate order";});
+  const history=h("section",{className:"finp-panel"},h("h2",{},"Recent local tickets"),
+    h("p",{className:"small muted"},"Saved envelopes stay tied to their original menu revision."));
+  for(const t of status.tickets){
+    const b=h("button",{type:"button",className:"ghost"},(t.confirmed!==null?"Reviewed":"Draft")+" · "+money(t.subtotalCents)+" · "+when(t.created));
+    b.onclick=()=>{stopRestaurantMic();feedback.textContent="";showTicket(t);review.scrollIntoView({block:"nearest"});};history.append(b);
+  }
+  if(!status.tickets.length)history.append(h("p",{className:"muted"},"No recent local tickets."));
+  const tracking=h("section",{className:"finp-panel"},h("h2",{},"Sandbox courier observations"));
+  for(const e of status.tracking)tracking.append(h("p",{className:"small"},e.provider+" · "+e.delivery_id+" · "+(e.event_name??"Awaiting event")+(e.happened?" · "+when(e.happened):"")));
+  if(!status.tracking.length)tracking.append(h("p",{className:"muted"},"No linked sandbox courier events."));
+  content.replaceChildren(h("h2",{},"Order from a menu"),importArea,
+    menu?h("p",{},menu.locationName+" · imported "+when(menu.importedAt)):h("p",{className:"muted"},"No restaurant menu imported."),
+    ...(menu?menu.items.map(i=>h("p",{className:"small"},i.name+" · "+money(i.priceCents)+(i.active&&!i.requiresModifiers?"":" · not available for voice order"))):[]),
+    transcript,h("div",{className:"row"},mic,build),note,feedback,review,history,tracking);
+}
+
 function signInView(pending = false) {
   $("tabs").hidden = true;
   $("view").replaceChildren(h("section", { className: "hello center" },
@@ -374,12 +507,14 @@ async function boot() {
   catch (e: any) { if (e.status === 401) return signInView(); $("view").replaceChildren(h("p", { className: "bad" }, e.message)); return; }
   if (!me.member) return signInView(true);
   try { await loadItems(); } catch (e: any) { toast(e.message, true); }
+  if (!me.owner && tab === "restaurant") tab = "today";
+  $("restaurant-tab").hidden = !me.owner;
   $("tabs").hidden = false;
   for (const b of document.querySelectorAll<HTMLButtonElement>("#tabs button")) b.onclick = () => { tab = b.dataset.tab as Tab; history.replaceState(null, "", location.pathname + `?view=${tab}`); render(); };
   render();
   if (params.get("assist")) { history.replaceState(null, "", location.pathname + `?view=${tab}`); voiceSheet(() => render()); }
   checkDue();
   setInterval(checkDue, 30_000);
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) loadItems().then(() => { checkDue(); if (tab !== "chat") render(); }).catch(() => {}); });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) loadItems().then(() => { checkDue(); if (tab !== "chat" && tab !== "restaurant") render(); }).catch(() => {}); });
 }
 boot();
