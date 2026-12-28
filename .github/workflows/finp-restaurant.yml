@@ -1,0 +1,37 @@
+name: FINP restaurant connector verification
+on:
+  pull_request:
+    paths:
+      - "lib/finp-restaurant.ts"
+      - "db/0090_finp_restaurant.sql"
+      - "src/app.ts"
+      - "src/client/cookie*"
+      - "tests/finp*"
+      - ".github/workflows/finp-restaurant.yml"
+permissions:
+  contents: read
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+  mobile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci
+      - run: npx playwright-core install --with-deps chromium
+      - run: npm run build
+      - run: node --experimental-strip-types --test tests/finp-mobile.mjs
