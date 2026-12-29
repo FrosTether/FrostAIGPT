@@ -1,0 +1,80 @@
+name: Build Xbox x64 APPX
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build-appx:
+    name: Build FrostLink Xbox x64 APPX
+    runs-on: windows-latest
+    steps:
+      - name: Check out source archive
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Add MSBuild to PATH
+        uses: microsoft/setup-msbuild@v2
+      - name: Install UWP build workload
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+          $installPath = & $vswhere -latest -products * -property installationPath
+          if (-not $installPath) { throw "Visual Studio installation not found" }
+          $installer = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vs_installer.exe"
+          & $installer modify --installPath $installPath --add Microsoft.VisualStudio.Workload.Universal --includeRecommended --quiet --norestart --wait
+          if ($LASTEXITCODE -ne 0) { throw "UWP workload installation failed with exit code $LASTEXITCODE" }
+      - name: Install Pillow
+        run: python -m pip install --disable-pip-version-check pillow
+      - name: Extract app source
+        shell: pwsh
+        run: Expand-Archive -LiteralPath .\frostlink-frozenai-xbox-dev-1.3.44.zip -DestinationPath .\_xbox-source
+      - name: Package signed Xbox APPX
+        shell: pwsh
+        working-directory: _xbox-source/FrostLink.FrozenAI.XboxDev
+        run: |
+          $referencesRoot = Join-Path ${env:ProgramFiles(x86)} "Windows Kits\10\References"
+          $sdkFolder = Get-ChildItem $referencesRoot -Directory | Where-Object { Test-Path (Join-Path $_.FullName "Windows.Foundation.FoundationContract") } | Sort-Object Name -Descending | Select-Object -First 1
+          if (-not $sdkFolder) { throw "Windows SDK reference assemblies were not found under $referencesRoot" }
+          $projectPath = Resolve-Path .\FrostLink.XboxUWP.csproj
+          $projectText = Get-Content $projectPath -Raw
+          $projectText = [regex]::Replace($projectText, "<TargetPlatformVersion[^>]*>.*?</TargetPlatformVersion>", "<TargetPlatformVersion>$($sdkFolder.Name)</TargetPlatformVersion>")
+          if (-not $projectText.Contains("<TargetPlatformVersion>$($sdkFolder.Name)</TargetPlatformVersion>")) { throw "Could not set target SDK version" }
+          Set-Content -Path $projectPath -Value $projectText -NoNewline
+          [xml]$project = Get-Content $projectPath
+          $namespace = $project.DocumentElement.NamespaceURI
+          $group = $project.CreateElement("ItemGroup", $namespace)
+          foreach ($pattern in @("Assets\*.png", "Web\**\*")) {
+            $item = $project.CreateElement("Content", $namespace)
+            $item.SetAttribute("Include", $pattern)
+            [void]$group.AppendChild($item)
+          }
+          [void]$project.DocumentElement.AppendChild($group)
+          $project.Save($projectPath)
+          $outDir = Join-Path $PWD "AppPackages"
+          New-Item -Path $outDir -ItemType Directory -Force | Out-Null
+          $cert = New-SelfSignedCertificate -Type Custom -Subject "CN=FinuxDev" -KeyAlgorithm RSA -KeyLength 2048 -KeyUsage DigitalSignature -KeyExportPolicy Exportable -HashAlgorithm SHA256 -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3") -CertStoreLocation "Cert:\CurrentUser\My" -NotAfter (Get-Date).AddYears(1)
+          $passwordText = [guid]::NewGuid().ToString("N")
+          $password = ConvertTo-SecureString $passwordText -AsPlainText -Force
+          Export-PfxCertificate -Cert $cert -FilePath (Join-Path $outDir "FrostLink.pfx") -Password $password | Out-Null
+          Export-Certificate -Cert $cert -FilePath (Join-Path $outDir "FrostLink.cer") | Out-Null
+          msbuild FrostLink.XboxUWP.csproj /p:Configuration=Release /p:Platform=x64 /p:AppxBundle=Never /p:UapAppxPackageBuildMode=SideloadOnly /p:AppxPackageFormat=appx /p:AppxPackageSigningEnabled=true "/p:AppxPackageDir=$outDir\" "/p:PackageCertificateKeyFile=$outDir\FrostLink.pfx" "/p:PackageCertificatePassword=$passwordText" /restore
+          if ($LASTEXITCODE -ne 0) { throw "MSBuild failed with exit code $LASTEXITCODE" }
+      - name: Emit signed package as APPX
+        shell: pwsh
+        working-directory: _xbox-source/FrostLink.FrozenAI.XboxDev
+        run: |
+          $outDir = Join-Path $PWD "AppPackages"
+          $package = Get-ChildItem $outDir -Recurse -File -Filter "FrostLink.XboxUWP_*.msix" | Select-Object -First 1
+          if (-not $package) { throw "MSBuild did not produce the FrostLink package" }
+          $appxPath = [System.IO.Path]::ChangeExtension($package.FullName, ".appx")
+          Move-Item -LiteralPath $package.FullName -Destination $appxPath
+      - name: Upload APPX package and signing certificate
+        uses: actions/upload-artifact@v4
+        with:
+          name: FrostLink-Xbox-x64-APPX
+          path: |
+            _xbox-source/FrostLink.FrozenAI.XboxDev/AppPackages/**/*.appx
+            _xbox-source/FrostLink.FrozenAI.XboxDev/AppPackages/**/*.cer
+          if-no-files-found: error

@@ -14,8 +14,6 @@ const local = await build({ entryPoints: [root + "node/main.ts"], platform: "nod
   target: "node24", write: false, bundle: true, banner: { js: "/*\n" + nodeFile("LICENSE") + "\n*/" } });
 const virtuals = {
   "virtual:local": JSON.stringify({
-    "/amber": readFileSync(root + "src/client/amber.html", "utf8"),
-    "/amber.js": readFileSync(root + "src/client/amber.js", "utf8"),
     "/qoinweaver": readFileSync(root + "src/client/qoinweaver.html", "utf8"),
     "/qoinweaver.css": readFileSync(root + "src/client/qoinweaver.css", "utf8"),
     "/qoinweaver.js": readFileSync(root + "src/client/qoinweaver.js", "utf8"),

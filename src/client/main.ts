@@ -103,7 +103,7 @@ interface Me {
   plan: { id: string; label: string; pickModels?: boolean; maxProvidersPerAsk: number; crossReview: boolean; maxOwnedTeamRooms: number | null; asksPerHour: number | null; historyDays: number | null; sponsoredCentsPerMonth: number | null; images?: boolean };
   subscription: { status: string; current_period_end: number; provider: string } | null;
   usage: { sponsoredSpentCents: number; sponsoredLimitCents: number | null; asksLastHour: number };
-  keys: string[]; serverKeys: string[]; processors: string[]; stripePlans?: ("light" | "pro")[]; wallet?: string | null;
+  keys: string[]; serverKeys: string[]; processors: string[]; stripePlans?: ("light" | "pro")[];
   plans: { free: any; light: any; pro: any };
 }
 let me: Me | null = null;
@@ -134,7 +134,6 @@ if (FROSTIT) {
   for (const el of document.querySelectorAll(".logo")) el.innerHTML = "Frost<b>.It</b>";
   document.querySelector('meta[name="apple-mobile-web-app-title"]')?.setAttribute("content", "Frost.It");
   document.getElementById("libre-link")?.removeAttribute("hidden");
-  document.getElementById("btn-chain")?.removeAttribute("hidden");
 }
 // Auto first: everyone starts on it once, then their own choice sticks (Free stays on Auto).
 if (localStorage.getItem("fz_mode_v") !== "2") { localStorage.setItem("fz_mode", "auto"); localStorage.setItem("fz_mode_v", "2"); }
@@ -289,7 +288,7 @@ function authView() {
         ? "Ask Frost.it anything, by typing or talking. It picks the best AI for each question, from Gemini, Claude, GPT, Grok and Muse. Same account as LibreTY. You sign in"
         : "LibreTY puts GPT, Claude, Grok, Gemini and Muse in one workspace. You sign in with an fOTR sound key: a small audio file that holds your identity, locked with your passphrase. There's no password on our server to steal, because the server only ever sees your public key."),
       h("div", { className: "card" }, h("div", { className: "tabs-auth", role: "tablist" }, tabIn, tabNew), pane),
-      h("a", { className: "local-link", href: "/local" }, "Run Frost.it locally or connect Signal ↗"),
+      h("a", { className: "local-link", href: "/local" }, "Run Frost.it locally ↗"),
       h("p", { className: "small muted" }, "fOTR sound keys use your browser's built-in encryption (ECDSA P-256, AES-256-GCM, PBKDF2). The design hasn't had an independent security audit yet."),
     ),
   );
@@ -1369,12 +1368,6 @@ function settingsModal() {
       h("div", { style: "margin:6px 0" }, open), steps, input,
       h("div", { className: "row", style: "margin-top:8px;align-items:center;flex-wrap:wrap" }, save, del), msg);
   });
-  const wallet = me!.wallet
-    ? h("div", { className: "prov wallet", style: "--c:var(--ice);margin-bottom:14px" },
-        h("header", {}, "Frost.wav wallet"),
-        h("p", { className: "small muted", style: "margin:4px 0 8px" }, "Your FrostQoin wallet. It stays on your device; Qoin.me shows how to get it, claim your name and run a QoinWeaver."),
-        Object.assign(h("button", { type: "button", className: "primary" }, "Open Frost.wav ↗"), { onclick: () => window.open(me!.wallet!, "_blank", "noopener") }))
-    : null;
   const conn = h("div", { id: "connectors" }, h("p", { className: "small muted" }, "Loading connectors…"));
   const first = !me!.keys.length && !me!.serverKeys.length;
   if (first) {
@@ -1396,7 +1389,7 @@ function settingsModal() {
   modal(h("h2", {}, "Connect your AIs"),
     h("p", { className: "small muted" }, `You only need one key to start. Each AI bills you directly, never ${APP}. Keys are checked with the AI, then locked on the server (AES-256-GCM) and never shown again.`),
     h("div", { className: "prov", style: "--c:var(--cyan);margin-bottom:14px" }, h("header", {}, "Quick connect"), quick, hint, h("div", { style: "margin-top:8px" }, quickSave)),
-    ...(wallet ? [wallet] : []), ...rows, conn);
+    ...rows, conn);
   renderConnectors(conn);
 }
 
@@ -2018,7 +2011,6 @@ for (const id of ["btn-settings", "btn-costs", "btn-card", "btn-easy", "btn-room
 $("btn-settings").onclick = settingsModal;
 $("btn-costs").onclick = () => costsModal();
 $("btn-card").onclick = () => cardModal();
-$("btn-chain").onclick = () => { closeDrawer(); chainModal(); };
 $("btn-easy").onclick = () => { setEasy(!easy); workspace(); };
 setEasy(easy);
 $("btn-upgrade").onclick = planModal;
@@ -2092,20 +2084,3 @@ async function cardModal() {
   modal(h("h2", {}, "Membership card"), pic, h("div", { className: "row" }, save), h("p", { className: "small muted" }, "Anyone who scans the code sees whether your card is valid."));
 }
 
-/** Frost.it's QoreChain view: the newest blocks from the Frost.it explorer, which replays and checks every block. */
-async function chainModal() {
-  type Chain = { ok: true; network: string; height: number; issued: string; tip: string; verified: boolean; blocks: { height: number; id: string; time: number; miner: string; payout: string }[] } | { ok: false; message: string };
-  let c: Chain;
-  try { c = await api<Chain>("/api/chain"); } catch (e: any) { return toast(e.message, true); }
-  if (!c.ok) return modal(h("h2", {}, "QoreChain"), h("p", {}, c.message));
-  const short = (x: string) => (x ? `${x.slice(0, 8)}…${x.slice(-4)}` : "");
-  const when = (t: number) => (t ? new Date(t * 1000).toLocaleString() : "");
-  modal(
-    h("h2", {}, "QoreChain"),
-    h("p", { className: "small muted" }, `${c.network} · ${c.height} blocks · ${c.issued} QOIN issued · ${c.verified ? "every block checked" : "not checked"}`),
-    h("table", { className: "chain" },
-      h("tr", {}, h("th", {}, "Block"), h("th", {}, "Time"), h("th", {}, "Miner"), h("th", {}, "Reward")),
-      ...c.blocks.map((b) => h("tr", {}, h("td", { className: "mono" }, `#${b.height}`), h("td", { className: "small" }, when(b.time)), h("td", { className: "mono small", title: b.miner }, short(b.miner)), h("td", {}, b.payout)))),
-    h("p", { className: "small muted" }, "From the Frost.it chain explorer. A new block comes about every 5 minutes."),
-  );
-}

@@ -13,9 +13,9 @@ import { PLANS, resolvePlan, checkAsk, checkFeature, ownerIds, type Plan, type P
 import { chooseKey, claim, settle, priceOf, costCents, monthStart, usageReport, ENV_KEY, type D1Like } from "../lib/billing.ts";
 import { ADAPTERS, ask, listModels, explainFailure, generateImage, imageModels, IMAGE_PROVIDERS, type ImageProvider, type Turn, type Img } from "../lib/providers.ts";
 import { seal, open } from "../lib/vault.ts";
+import { CONTEXT_CHARS, PLANNER_LABEL, briefLine, planWithGemini, plannerModel, type GeminiPlan } from "../lib/gemini-plan.ts";
 import { FROZEN_ID, FROZEN_LABEL, MERGE_PROMPT, loadLearned, recordVote, forgetLearned, mergeWithFrozen, route as frozenRoute, type Route as FrozenRoute } from "../lib/frozen.ts";
 import { intentOf } from "./client/waiv-route.ts";
-import { QOINME_HTML } from "../lib/qoinme.ts";
 import { signBlob, openBlob, pkceS256, allowedRedirect, SCOPE, CODE_MS, ACCESS_MS, REFRESH_MS, REQUEST_MS, VERIFIER_RE, CHALLENGE_RE } from "../lib/oauth.ts";
 import { connectorName, connectorUrl, CONNECTOR_PREFIX, MAX_CONNECTORS, MCP_PROVIDERS, PRESETS, type Connector } from "../lib/connectors.ts";
 import { siteAccess, roomAccess, redeemInvite, sha256Hex } from "../lib/access.ts";
@@ -38,12 +38,14 @@ export interface Env extends PayEnv {
   ANTHROPIC_API_KEY?: string;
   XAI_API_KEY?: string;
   GEMINI_API_KEY?: string;
+  /** Optional: a Gemini key that plans Auto for everyone without their own Gemini key (the owner pays). */
+  GEMINI_PLANNER_KEY?: string;
+  /** Optional: the Gemini model that plans, when the person hasn't picked one. Default gemini-2.5-flash. */
+  GEMINI_PLANNER_MODEL?: string;
   META_API_KEY?: string;
-  FROST_WALLET_URL?: string; // Frost.wav wallet link shown next to API keys
   GITHUB_TOKEN?: string; // owner source panel: fine-grained token for this repo only
   SOURCE_REPO?: string; // default FrosTether/FrostAIGPT
   SOURCE_BRANCH?: string; // default main
-  CHAIN_URL?: string; // Frost.it chain explorer JSON, default https://see.finux.tech/api/chain
   FROZEN_AI_URL?: string; // optional: https base of the real Frozen AI server (OpenAI-compatible); unset = local stand-in router
   FROZEN_AI_KEY?: string; // optional secret for that server
   FROZEN_AI_MODEL?: string; // optional, default frozen-ai
@@ -197,10 +199,6 @@ async function userConnectors(db: D1Like, env: Env, userId: string): Promise<Con
   return out;
 }
 
-function walletUrl(env: Env): string {
-  const u = typeof env.FROST_WALLET_URL === "string" ? env.FROST_WALLET_URL.trim() : "";
-  return /^https:\/\/[^\s]+$/.test(u) ? u : "/qoinme";
-}
 
 async function userKey(db: D1Like, env: Env, userId: string, provider: ProviderId): Promise<string | null> {
   const row = await db.prepare(`SELECT sealed FROM provider_keys WHERE owner=? AND service=?`).bind(userId, provider).first<{ sealed: string }>();
@@ -523,6 +521,7 @@ async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: D
     return err(402, "On Free, Frozen AI picks the AIs for each question. Choosing them yourself, side by side, chains and Runner are part of Light and Pro.", { code: "upgrade_required" });
   }
   let routed: FrozenRoute | null = null;
+  let geminiPlan: GeminiPlan | null = null;
   if (frozen) {
     if (!picks.length) return err(400, "Connect an AI first, then Frozen AI can pick one for each question.", { code: "no_key" });
     if (!already && recent >= plan.asksPerHour) return err(429, "Hourly question limit reached. Try again later.", { code: "limit_reached" });
@@ -534,9 +533,22 @@ async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: D
     // The same question asked again (a double tap, a dropped connection) goes to the same AIs.
     const before = already ? (await db.prepare(`SELECT provider FROM usage_ledger WHERE user_id=? AND request_id=?`).bind(user.id, requestId).all<{ provider: string }>()).results.map((r) => r.provider) : [];
     const learned = await loadLearned(db, env.FINUX_VAULT, user.id);
-    routed = before.length && candidates.some((c) => before.includes(c.id))
-      ? { picks: candidates.filter((c) => before.includes(c.id)), intent: intentOf(prompt, parsed.files.some((f) => f.kind === "image"), b.intent === "build"), by: "stand-in", reason: "same question" }
-      : await frozenRoute({ env, owner: user.id, prompt, candidates, maxProviders: plan.maxProvidersPerAsk, picture: parsed.files.some((f) => f.kind === "image"), build: b.intent === "build", learned, fetchImpl: deps.fetchImpl });
+    const picture = parsed.files.some((f) => f.kind === "image"), build = b.intent === "build";
+    const intent = intentOf(prompt, picture, build);
+    if (before.length && candidates.some((c) => before.includes(c.id))) {
+      routed = { picks: candidates.filter((c) => before.includes(c.id)), intent, by: "stand-in", reason: "same question" };
+    } else {
+      // Gemini is the planner (Jacob, Dec 29): it picks the AIs and sets the token budget.
+      // Its key: the person's own, the owner's server key on the owner plan, or GEMINI_PLANNER_KEY if set.
+      const gkey = (await userKey(db, env, user.id, "gemini")) ?? (plan.id === "owner" ? (env.GEMINI_API_KEY ?? null) : null) ?? (env.GEMINI_PLANNER_KEY || null);
+      if (gkey) {
+        const turns = (await db.prepare(`SELECT COUNT(*) AS n FROM posts WHERE owner=? AND room=?`).bind(user.id, room).first<{ n: number }>().catch(() => null))?.n ?? 0;
+        geminiPlan = await planWithGemini({ key: gkey, model: plannerModel(env, candidates), prompt, intent, candidates, cap: plan.maxProvidersPerAsk, learned, build, picture, turns, fetchImpl: deps.fetchImpl });
+      }
+      routed = geminiPlan
+        ? { picks: geminiPlan.use.map((id) => candidates.find((c) => c.id === id)!), intent, by: "gemini", reason: geminiPlan.reason || intent }
+        : await frozenRoute({ env, owner: user.id, prompt, candidates, maxProviders: plan.maxProvidersPerAsk, picture, build, learned, fetchImpl: deps.fetchImpl });
+    }
     picks.splice(0, picks.length, ...routed.picks);
     roles.splice(0, roles.length, ...routed.picks.map(() => ""));
   }
@@ -570,6 +582,7 @@ async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: D
   const { history, stats } = govern(toTurns(kept, names, atts, requestId), {
     mode: b.governor, build: b.intent === "build", providers: picks.length,
     files: atts.some(a => a.request_id === requestId), pressure: recent / plan.asksPerHour,
+    ...(geminiPlan ? { plan: { output: geminiPlan.output, allowance: CONTEXT_CHARS[geminiPlan.context] } } : {}),
   });
   const output = stats.output;
   const askedNames = runner ? "Claude → GPT → Claude" : picks.map((p) => ADAPTERS[p.id].label).join(chain ? " → " : ", ");
@@ -577,7 +590,7 @@ async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: D
     ? `${SYSTEM_PROMPT} This is a FrostAIGPT runner: Claude plans, GPT carries out the plan, then Claude checks the work and gives the final answer.`
     : chain
     ? `${SYSTEM_PROMPT} This is a FrostAIGPT pass-off chain: ${askedNames}. Each model builds on the work before it and hands a better version to the next.`
-    : `${SYSTEM_PROMPT} This question was sent to: ${askedNames}.`;
+    : `${SYSTEM_PROMPT} This question was sent to: ${askedNames}.${geminiPlan ? briefLine(geminiPlan) : ""}`;
   const promptChars = history.reduce((n, t) => n + t.text.length + (t.images?.length ?? 0) * 1500 * 3, system.length);
 
   const sys = b.intent === "build" ? `${system} ${BUILD_PROMPT}` : system;
@@ -599,10 +612,11 @@ async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: D
   // Only models that answered can review. GPT contributes its answer to the team.
   let reviews: ProviderOutcome[] = [];
   const answered = results.filter((r): r is Extract<ProviderOutcome, { ok: true }> => r.ok);
-  if (frozen && answered.length >= 2) {
+  // Gemini's plan says whether two answers are worth merging (a merge is one more call).
+  if (frozen && answered.length >= 2 && (!geminiPlan || geminiPlan.merge)) {
     const merged = await mergeAnswers({ db, env, plan, user, room, requestId, prompt, answered, history, output, system: sys, deps, now });
     const mine = await waivP;
-    return json(200, { requestId, governor: stats, results: mine ? [...results, mine] : results, reviews: merged ? [merged] : [], frozen: routed && frozenInfo(routed) });
+    return json(200, { requestId, governor: stats, results: mine ? [...results, mine] : results, reviews: merged ? [merged] : [], frozen: routed && frozenInfo(routed, geminiPlan) });
   }
   if (b.crossReview && answered.length >= 2 && !frozen) {
     const { ids, adminReview } = teamReviewers(answered.map(a => a.provider), b.admins);
@@ -629,10 +643,11 @@ async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: D
       s.status === "fulfilled" ? s.value : { provider: reviewers[i].provider, model: reviewers[i].model, ok: false, code: "internal", message: "Review failed." });
   }
   const mine = await waivP;
-  return json(200, { requestId, governor: stats, results: mine ? [...results, mine] : results, reviews, ...(routed ? { frozen: frozenInfo(routed) } : {}) });
+  return json(200, { requestId, governor: stats, results: mine ? [...results, mine] : results, reviews, ...(routed ? { frozen: frozenInfo(routed, geminiPlan) } : {}) });
 }
 
-const frozenInfo = (r: FrozenRoute) => ({ by: r.by, intent: r.intent, reason: r.reason, picked: r.picks.map((p) => p.id) });
+const frozenInfo = (r: FrozenRoute, g?: GeminiPlan | null) => ({ by: r.by, intent: r.intent, reason: r.reason, picked: r.picks.map((p) => p.id),
+  ...(g ? { planner: PLANNER_LABEL, tokens: g.output, context: g.context, merge: g.merge } : {}) });
 
 /**
  * Frozen AI's merged answer: one answer built from the best parts of the others, saved as the
@@ -968,11 +983,6 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
       ...(!html && path !== "/local/LICENSE" ? { "content-disposition": `attachment; filename="${path.split("/").pop()}"` } : {}),
     } });
   }
-  if (req.method === "GET" && ["/amber", "/amber.js"].includes(path) && assets.local?.[path]) {
-    return new Response(assets.local[path], { headers: { ...SECURITY_HEADERS, "cache-control": "no-store",
-      "content-type": path === "/amber" ? "text/html; charset=utf-8" : "text/javascript; charset=utf-8",
-      "content-security-policy": "default-src 'none'; style-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'" } });
-  }
   // QoinWeaver: FrostQoin's block-sound weaver, a page of its own. Runs only in the browser.
   if (req.method === "GET" && QOINWEAVER_TYPES[path] && assets.local?.[path]) {
     return new Response(assets.local[path], { headers: { ...SECURITY_HEADERS, "cache-control": "no-cache", "content-type": QOINWEAVER_TYPES[path],
@@ -1014,14 +1024,6 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
     } });
   }
 
-  // Qoin.me: the Frost.wav wallet home page (the wallet itself stays on the person's device).
-  if (req.method === "GET" && (path === "/qoinme" || path === "/wallet")) {
-    return new Response(QOINME_HTML, { headers: {
-      "content-type": "text/html; charset=utf-8", "cache-control": "no-cache",
-      "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
-      ...SECURITY_HEADERS,
-    } });
-  }
 
   // Installable app (PWA) and the Android app link.
   if (req.method === "GET" && path === "/sw.js" && assets.sw) {
@@ -1155,7 +1157,6 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
         serverKeys: isOwner ? PROVIDERS.filter((p) => !!env[ENV_KEY[p]]) : [],
         processors: enabledProcessors(env),
         stripePlans: enabledProcessors(env).includes("stripe") ? stripePlans(env) : [],
-        wallet: walletUrl(env),
         plans: { free: PLANS.free, light: PLANS.light, pro: PLANS.pro },
       });
     }
@@ -1376,10 +1377,6 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
       return json(200, { name: row!.name, since: row!.created, cardId: row!.card_id, checkUrl: `${base}/card/${row!.card_id}` });
     }
 
-    if (req.method === "GET" && path === "/api/chain") {
-      // The QoreChain view in Frost.it: the explorer's own replayed, verified chain, read-only.
-      return json(200, await chainView(env, deps, now));
-    }
 
     if (req.method === "GET" && path === "/api/waiv") {
       const r = await db.prepare(`SELECT count, updated FROM waiv_pack WHERE id=1`).bind().first<{ count: number; updated: number }>();
@@ -1823,7 +1820,7 @@ export function chainLessons(view: any): { q: string; a: string }[] {
   return out;
 }
 
-// ---------- QoreChain view (Frost.it explorer, read-only) ----------
+// ---------- QoreChain reader for Amber's chain lessons (the public view was removed in PR 69) ----------
 let chainCache: { at: number; body: unknown } | null = null;
 async function chainView(env: Env, deps: Deps, now: number): Promise<unknown> {
   if (chainCache && now - chainCache.at < 15_000) return chainCache.body;

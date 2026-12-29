@@ -30,7 +30,7 @@ export interface FrozenEnv {
 }
 
 export interface Candidate { id: ProviderId; model: string }
-export interface Route { picks: Candidate[]; intent: string; by: "frozen-ai" | "stand-in"; reason: string }
+export interface Route { picks: Candidate[]; intent: string; by: "gemini" | "frozen-ai" | "stand-in"; reason: string }
 
 /** Per-person learning: for each kind of question, 👍 and 👎 counts per AI. */
 export interface Learned { v: 1; s: Record<string, Partial<Record<ProviderId, [number, number]>>>; votes: Record<string, 1 | -1> }
