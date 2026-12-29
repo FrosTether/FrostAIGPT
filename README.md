@@ -65,8 +65,14 @@ FrozenGPT is an installable web app: it has a manifest, icons, a service worker 
 | `SOURCE_REPO`, `SOURCE_BRANCH` | vars, optional | default `FrosTether/FrostAIGPT` and `main` |
 | `FROZEN_AI_URL` | var, optional | https base of the real Frozen AI server (OpenAI-compatible, e.g. `https://ai.finux.tech/v1`). Unset: the stand-in router |
 | `FROZEN_AI_KEY`, `FROZEN_AI_MODEL` | secret and var, optional | that server's secret, and its model name (default `frozen-ai`) |
+| `GEMINI_PLANNER_KEY` | secret, optional | a Gemini key that plans Auto for people who haven't connected their own Gemini key. The owner pays for those planning calls. Unset: only people with their own Gemini key get Gemini's plan |
+| `GEMINI_PLANNER_MODEL` | var, optional | Gemini model that plans when the person hasn't picked one (default `gemini-2.5-flash`) |
 
 Send `checkout.session.completed`, `checkout.session.async_payment_succeeded` and `customer.subscription.*` events to `POST /api/billing/webhook/stripe`. Use the same Stripe mode for all settings. The Payment Link flow requires a paid USD subscription at the plan price in `lib/plans.ts` (UBI formula: Light $5, Pro $13 a month) with the account reference and a signed subscription period. Coupons and free trials are unsupported in this flow. Configure the customer portal before collecting payments. Apply migration 0006 before releasing the Worker.
+
+## Gemini, the planner
+
+In **Auto**, Gemini decides the plan and the token budget for each question (`lib/gemini-plan.ts`). It doesn't answer. It picks which connected AIs answer (within the plan's limit), how many reply tokens each gets (128 to 4,096), how much of the earlier chat is sent (none, short, normal or long), whether two answers get merged, and a short plan the answering AIs follow. Gemini runs on the person's own Gemini key, the owner's `GEMINI_API_KEY` on the owner plan, or `GEMINI_PLANNER_KEY` when set. With no key, or if Gemini fails or takes over 8 seconds, Auto falls back to Frozen AI's routing below.
 
 ## Frozen AI, the engine
 
