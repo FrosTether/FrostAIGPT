@@ -22,7 +22,10 @@ function fakeFetch() {
     calls.push({ url, key, body: init.body ? JSON.parse(init.body) : null });
     if (key === "bad-key-000000") return new Response(JSON.stringify({ error: { message: "invalid key" } }), { status: 401 });
     if (url.endsWith("/models")) return Response.json({ data: [{ id: "m1" }, { id: "m2" }] });
+    if (url.startsWith("https://generativelanguage.googleapis.com/v1beta/models?")) return Response.json({ models: [{ name: "models/m1", supportedGenerationMethods: ["generateContent"] }] });
     if (url.startsWith("https://generativelanguage.googleapis.com/") && url.endsWith(":generateContent")) {
+      const plan = JSON.parse(init.body ?? "{}")?.systemInstruction?.parts?.[0]?.text?.includes("planner for Liberty");
+      if (plan && globalThis.__plannerReply !== undefined) return Response.json({ candidates: [{ content: { parts: [{ text: globalThis.__plannerReply }] } }] });
       return Response.json({ candidates: [{ content: { parts: [{ text: "gemini says hi" }] } }],
         usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 50 } });
     }
@@ -39,7 +42,7 @@ function fakeFetch() {
   }) as unknown as typeof fetch;
   return { f, calls };
 }
-declare global { var __failOpenAI: boolean | undefined; var __credits429: boolean | undefined; var __labelled: boolean | undefined; }
+declare global { var __plannerReply: string | undefined; var __failOpenAI: boolean | undefined; var __credits429: boolean | undefined; var __labelled: boolean | undefined; }
 
 class Browser {
   cookie = "";
@@ -1017,4 +1020,68 @@ test("Frozen AI (real server): routes and merges when FROZEN_AI_URL is set, and 
   const fallback = await s.ob.req("/api/ask", { body: { room: "private", prompt: "debug this python code", requestId: uuid(), providers: all, mode: "frozen" } });
   assert.equal(fallback.json.frozen.by, "stand-in");
   assert.match(fallback.json.reviews[0].label, /^Frozen AI · via /);
+});
+
+test("Auto: Gemini plans which AIs answer and sets their reply tokens, on the person's own Gemini key", async () => {
+  const s = await setup();
+  const alice = await member(s, 2, "Alice");
+  await alice.req("/api/keys/openai", { method: "PUT", body: { key: "sk-alice-openai-123456" } });
+  await alice.req("/api/keys/anthropic", { method: "PUT", body: { key: "sk-ant-alice-1234567" } });
+  assert.equal((await alice.req("/api/keys/gemini", { method: "PUT", body: { key: "AIza-alice-gemini-12345" } })).status, 200);
+  const providers = [{ id: "openai", model: "m1" }, { id: "anthropic", model: "m1" }, { id: "gemini", model: "m1" }];
+  try {
+    globalThis.__plannerReply = JSON.stringify({ use: ["anthropic", "ghost"], output: 300, context: "none", merge: false, brief: "Find the bug, then show the fix.", reason: "one coder is enough" });
+    const r = await alice.req("/api/ask", { body: { room: "private", prompt: "debug this python code", requestId: uuid(), providers, mode: "frozen" } });
+    assert.equal(r.status, 200);
+    assert.equal(r.json.frozen.by, "gemini");
+    assert.deepEqual(r.json.frozen.picked, ["anthropic"]);
+    assert.equal(r.json.frozen.tokens, 300);
+    assert.equal(r.json.governor.output, 300);
+    const plannerCall = s.calls.find((c) => c.url.includes(":generateContent") && c.body?.systemInstruction?.parts?.[0]?.text?.includes("planner for Liberty"));
+    assert.equal(plannerCall?.key, "AIza-alice-gemini-12345");
+    const claude = s.calls.filter((c) => c.url.includes("api.anthropic.com")).at(-1);
+    assert.equal(claude?.body.max_tokens, 300);
+    assert.match(claude?.body.system ?? "", /Plan from Gemini, the planner: Find the bug/);
+    assert.equal(s.calls.filter((c) => c.url.includes("api.openai.com/v1/responses")).length, 0);
+
+    // Two AIs, but Gemini says no merge: no third call.
+    globalThis.__plannerReply = JSON.stringify({ use: ["openai", "anthropic"], output: 5000, context: "long", merge: false });
+    const two = await alice.req("/api/ask", { body: { room: "private", prompt: "compare these two ideas", requestId: uuid(), providers, mode: "frozen" } });
+    assert.deepEqual(two.json.frozen.picked, ["openai", "anthropic"]);
+    assert.equal(two.json.frozen.tokens, 4096); // clamped
+    assert.equal(two.json.reviews.length, 0);
+
+    // A broken plan falls back to the Frozen AI router.
+    globalThis.__plannerReply = "not json";
+    const fb = await alice.req("/api/ask", { body: { room: "private", prompt: "hello there", requestId: uuid(), providers, mode: "frozen" } });
+    assert.equal(fb.status, 200);
+    assert.equal(fb.json.frozen.by, "stand-in");
+  } finally { globalThis.__plannerReply = undefined; }
+  // Never on the owner's keys for a Free account.
+  assert.equal(s.calls.filter((c) => c.key === "sk-owner-openai-key" || c.key === "sk-ant-owner-key").length, 0);
+});
+
+test("Auto: with no Gemini key and no GEMINI_PLANNER_KEY, Gemini isn't called", async () => {
+  const s = await setup();
+  const alice = await member(s, 2, "Alice");
+  await alice.req("/api/keys/openai", { method: "PUT", body: { key: "sk-alice-openai-123456" } });
+  globalThis.__plannerReply = JSON.stringify({ use: ["openai"], output: 200 });
+  try {
+    const r = await alice.req("/api/ask", { body: { room: "private", prompt: "hi", requestId: uuid(), providers: [{ id: "openai", model: "m1" }], mode: "frozen" } });
+    assert.equal(r.json.frozen.by, "stand-in");
+    assert.equal(s.calls.filter((c) => c.url.includes(":generateContent")).length, 0);
+  } finally { globalThis.__plannerReply = undefined; }
+});
+
+test("Auto: GEMINI_PLANNER_KEY plans for people without their own Gemini key", async () => {
+  const s = await setup({ GEMINI_PLANNER_KEY: "AIza-planner-key-000" } as any);
+  const alice = await member(s, 2, "Alice");
+  await alice.req("/api/keys/openai", { method: "PUT", body: { key: "sk-alice-openai-123456" } });
+  globalThis.__plannerReply = JSON.stringify({ use: ["openai"], output: 200, context: "short" });
+  try {
+    const r = await alice.req("/api/ask", { body: { room: "private", prompt: "hi", requestId: uuid(), providers: [{ id: "openai", model: "m1" }], mode: "frozen" } });
+    assert.equal(r.json.frozen.by, "gemini");
+    assert.equal(s.calls.find((c) => c.url.includes(":generateContent"))?.key, "AIza-planner-key-000");
+    assert.equal(s.calls.filter((c) => c.url.includes("api.openai.com/v1/responses")).at(-1)?.body.max_output_tokens, 200);
+  } finally { globalThis.__plannerReply = undefined; }
 });
