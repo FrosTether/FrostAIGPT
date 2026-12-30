@@ -18,7 +18,7 @@ const PROVIDERS: { id: ProviderId; label: string; color: string }[] = [
   { id: "github", label: "Copilot", color: "var(--github)" },
   { id: "mistral", label: "Mistral", color: "var(--mistral)" },
 ];
-const LABEL_COLOR: Record<string, string> = { ...Object.fromEntries(PROVIDERS.map((p) => [p.label, p.color])), Amber: "var(--waiv)", FrostWAIV: "var(--waiv)", "Frozen AI": "#9fe8ff" };
+const LABEL_COLOR: Record<string, string> = { ...Object.fromEntries(PROVIDERS.map((p) => [p.label, p.color])), Amber: "var(--waiv)", FrostWAIV: "var(--waiv)", "Frozen AI": "#0b6fa8" };
 /** Frozen AI's merged answer: the question's final word, built from the other AIs' answers. */
 const isFrozenLabel = (label: string) => label.split(" · ")[0] === "Frozen AI";
 // Amber, Jacob's own model, is the sixth AI: it answers from the owner's lesson pack, free.
@@ -130,7 +130,7 @@ type AskMode = "auto" | "solo" | "team" | "chain" | "runner";
 // Frost.It (the companion app on its own address) always opens on Auto.
 const FROSTIT = isFrostItHost(location.host);
 /** The app's name as people see it: Frost.It on its own address, LibreTY everywhere else. */
-const APP = FROSTIT ? "Frost.It" : "LibreTY";
+const APP = FROSTIT ? "Frost.It" : "Virgo";
 if (FROSTIT && !sessionStorage.getItem("fz_frostit")) { localStorage.setItem("fz_mode", "auto"); sessionStorage.setItem("fz_frostit", "1"); }
 if (FROSTIT) {
   document.title = "Frost.It";
@@ -294,8 +294,8 @@ function authView() {
     h("section", { className: "hero" },
       FROSTIT ? h("h1", {}, "Frost.It. ", h("span", {}, "Your AI companion.")) : h("h1", {}, "Five AIs. ", h("span", {}, "One frozen chat.")),
       h("p", { className: "muted" }, FROSTIT
-        ? "Ask Frost.it anything, by typing or talking. It picks the best AI for each question, from Gemini, Claude, GPT, Grok and Muse. Same account as LibreTY. You sign in"
-        : "LibreTY puts GPT, Claude, Grok, Gemini and Muse in one workspace. You sign in with an fOTR sound key: a small audio file that holds your identity, locked with your passphrase. There's no password on our server to steal, because the server only ever sees your public key."),
+        ? "Ask Frost.it anything, by typing or talking. It picks the best AI for each question, from Gemini, Claude, GPT, Grok, Muse and more. Same account as Virgo. You sign in"
+        : "Virgo puts GPT, Claude, Gemini, Grok, Muse, Groq, DeepSeek, Copilot and Mistral in one workspace. You sign in with an fOTR sound key: a small audio file that holds your identity, locked with your passphrase. There's no password on our server to steal, because the server only ever sees your public key."),
       h("div", { className: "card" }, h("div", { className: "tabs-auth", role: "tablist" }, tabIn, tabNew), pane),
       h("a", { className: "local-link", href: "/local" }, "Run Frost.it locally ↗"),
       h("p", { className: "small muted" }, "fOTR sound keys use your browser's built-in encryption (ECDSA P-256, AES-256-GCM, PBKDF2). The design hasn't had an independent security audit yet."),
@@ -488,7 +488,8 @@ function renderNav() {
   const plan = $("plan");
   plan.textContent = me.owner ? "Owner · no limits" : `${me.plan.label} plan · ${me.usage.asksLastHour}/${me.plan.asksPerHour} this hour`;
   $("btn-upgrade").hidden = me.owner || me.plan.id !== "free";
-  $("btn-admin").hidden = !me.owner;
+  $("btn-chain").onclick = () => { closeDrawer(); chainModal(); };
+$("btn-admin").hidden = !me.owner;
   $("model-names").textContent = modelSummary();
 }
 
@@ -2093,3 +2094,20 @@ async function cardModal() {
   modal(h("h2", {}, "Membership card"), pic, h("div", { className: "row" }, save), h("p", { className: "small muted" }, "Anyone who scans the code sees whether your card is valid."));
 }
 
+/** Virgo's FrostQore node view: the newest blocks from the Frost.it explorer, which replays and checks every block. */
+async function chainModal() {
+  type Chain = { ok: true; network: string; height: number; issued: string; tip: string; verified: boolean; blocks: { height: number; id: string; time: number; miner: string; payout: string }[] } | { ok: false; message: string };
+  let c: Chain;
+  try { c = await api<Chain>("/api/chain"); } catch (e: any) { return toast(e.message, true); }
+  if (!c.ok) return modal(h("h2", {}, "FrostQore node"), h("p", {}, c.message));
+  const short = (x: string) => (x ? `${x.slice(0, 8)}…${x.slice(-4)}` : "");
+  const when = (t: number) => (t ? new Date(t * 1000).toLocaleString() : "");
+  modal(
+    h("h2", {}, "FrostQore node"),
+    h("p", { className: "small muted" }, `${c.network} · ${c.height} blocks · ${c.issued} QOIN issued · ${c.verified ? "every block checked" : "not checked"}`),
+    h("table", { className: "chain" },
+      h("tr", {}, h("th", {}, "Block"), h("th", {}, "Time"), h("th", {}, "Miner"), h("th", {}, "Reward")),
+      ...c.blocks.map((b) => h("tr", {}, h("td", { className: "mono" }, `#${b.height}`), h("td", { className: "small" }, when(b.time)), h("td", { className: "mono small", title: b.miner }, short(b.miner)), h("td", {}, b.payout)))),
+    h("p", { className: "small muted" }, "From the Frost.it chain explorer. A new block comes about every 5 minutes."),
+  );
+}

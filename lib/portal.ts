@@ -20,7 +20,7 @@ export function frostItManifest(base: string): string {
   const m = JSON.parse(base);
   return JSON.stringify({
     ...m, id: "/frostit", name: "Frost.It", short_name: "Frost.It",
-    description: "Frost.it, your AI companion from LibreTY. Ask anything, by typing or talking.",
+    description: "Frost.it, your AI companion from Virgo. Ask anything, by typing or talking.",
     start_url: "/?source=frostit", categories: ["productivity", "utilities"],
   }, null, 2);
 }

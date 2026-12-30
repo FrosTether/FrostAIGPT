@@ -33,6 +33,7 @@ export interface Env extends PayEnv {
   MODEL_PRICES?: string;
   ANDROID_PACKAGE?: string; // e.g. tech.finux.frozengpt
   ANDROID_CERT_SHA256?: string; // signing certificate fingerprint(s), comma-separated
+  CHAIN_URL?: string; // FrostQore explorer JSON, default https://see.finux.tech/api/chain
   ANDROID_COOKIE_CERT_SHA256?: string; // Cookie's Android app (tech.finux.cookie): its signing fingerprint(s)
   OPENAI_API_KEY?: string;
   ANTHROPIC_API_KEY?: string;
@@ -1380,6 +1381,11 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
     }
 
 
+    if (req.method === "GET" && path === "/api/chain") {
+      // Virgo folds in the FrostQore node (Jacob, Dec 30): the explorer's own replayed, verified chain, read-only.
+      return json(200, await chainView(env, deps, now));
+    }
+
     if (req.method === "GET" && path === "/api/waiv") {
       const r = await db.prepare(`SELECT count, updated FROM waiv_pack WHERE id=1`).bind().first<{ count: number; updated: number }>();
       return json(200, { lessons: r?.count ?? 0, updated: r?.updated ?? null });
@@ -1759,7 +1765,7 @@ async function handleCookie(req: Request, env: Env, db: D1Like, user: User, url:
       if (!key) continue;
       try { const model = await cookieModel(p, key, deps, now); if (model) { pick = { id: p, model }; break; } } catch { /* try the next AI */ }
     }
-    if (!pick) return err(400, "Connect an AI in LibreTY first (Settings, then Connect your AIs). Cookie uses the same keys.", { code: "no_keys" });
+    if (!pick) return err(400, "Connect an AI in Virgo first (Settings, then Connect your AIs). Cookie uses the same keys.", { code: "no_keys" });
     const items = await cookieItems(db, user.id, now);
     const system = cookiePrompt({ name: user.name || "you", now, zone, items });
     const r = await handleAsk(new Request("https://internal/api/ask", { method: "POST", body: JSON.stringify({ room: "cookie", prompt, requestId, providers: [pick], crossReview: false, retry: !!b.retry }) }),
