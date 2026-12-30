@@ -252,3 +252,20 @@ test("included usage: only with INCLUDED_USAGE on, only priced models, only with
   const own = await chooseKey({ ...base, env: on, plan: PLANS.pro, userKey: "sk-bob", provider: "openai", model: "m1" });
   assert.deepEqual(own, { ok: true, key: "sk-bob", sponsored: false, reserveCents: 0 });
 });
+
+test("fair use: included usage is paced across the month and unused share carries forward", async () => {
+  const { pacedBudgetCents } = await import("../lib/billing.ts");
+  const jan1 = Date.UTC(2027, 0, 1, 12), jan15 = Date.UTC(2027, 0, 15, 12), jan31 = Date.UTC(2027, 0, 31, 12);
+  assert.equal(pacedBudgetCents(620, jan1), 20);
+  assert.equal(pacedBudgetCents(620, jan15), 300);
+  assert.equal(pacedBudgetCents(620, jan31), 620);
+  assert.equal(pacedBudgetCents(Number.POSITIVE_INFINITY, jan1), Number.POSITIVE_INFINITY);
+  const db = d1();
+  const on = { ...ENV, INCLUDED_USAGE: "on" };
+  const base = { db, env: on, userId: "bob", plan: PLANS.pro, userKey: null, provider: "openai" as const, model: "m1", promptChars: 3000, maxOutputTokens: 1000 };
+  await db.prepare(`INSERT INTO usage_ledger (user_id, request_id, provider, model, sponsored, cost_cents, status, created) VALUES ('bob','early','openai','m1',1,21,'done',?)`).bind(jan1).run();
+  const day1 = await chooseKey({ ...base, now: jan1 + 1000 });
+  assert.equal(!day1.ok && day1.code, "budget_exhausted"); // day 1's share is used up
+  const later = await chooseKey({ ...base, now: jan15 });
+  assert.ok(later.ok && later.sponsored); // more opens up as the month goes on
+});

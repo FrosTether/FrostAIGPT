@@ -26,7 +26,7 @@ Losing the WAV or the passphrase means losing the account. The owner can let the
 | Questions/hour | 30 | 100 | 300 | unlimited |
 | History | 30 days | 90 days | forever | forever |
 
-Included usage is half of each plan's price, so every paid plan keeps a margin. It is off until the Worker has `INCLUDED_USAGE=on`, and it only covers models listed in `MODEL_PRICES`; anything else needs the person's own key. A person's own key is always used first.
+Included usage is half of each plan's price, so every paid plan keeps a margin. It is off until the Worker has `INCLUDED_USAGE=on`, and it only covers models listed in `MODEL_PRICES`; anything else needs the person's own key. A person's own key is always used first. Included usage is paced fairly: by any day of the month a person can have used at most that day's share of their monthly amount, and any share they skip carries forward.
 
 Each model call runs `siteAccess → roomAccess → resolvePlan → checkAsk → open → chooseKey → claim → ask → save → settle`, with providers in `Promise.allSettled`. One request UUID per question, reused on retries, so nothing is paid twice.
 
