@@ -1192,6 +1192,8 @@ test("Groq keys: the key and model routes accept Groq, and model lists come back
   const models = await s.ob.req("/api/models/groq");
   assert.equal(models.status, 200);
   assert.ok(Array.isArray(models.json.models));
+});
+
 test("Virgo's FrostQore node view reads the explorer, keeps only plain fields, and says when it's down", async () => {
   const s = await setup({ CHAIN_URL: "https://chain.example/api/chain" });
   const inner = s.deps.fetchImpl!;
