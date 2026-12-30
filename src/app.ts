@@ -10,7 +10,7 @@ import { fit as waivFit, parse as waivParse, validate as waivValidate, MAX as WA
 //   siteAccess → roomAccess → resolvePlan → checkAsk → open → chooseKey → claim → ask → save → settle
 
 import { PLANS, resolvePlan, checkAsk, checkFeature, ownerIds, type Plan, type ProviderId, type Subscription } from "../lib/plans.ts";
-import { chooseKey, claim, settle, priceOf, costCents, monthStart, usageReport, ENV_KEY, type D1Like } from "../lib/billing.ts";
+import { chooseKey, pacedBudgetCents, claim, settle, priceOf, costCents, monthStart, usageReport, ENV_KEY, type D1Like } from "../lib/billing.ts";
 import { ADAPTERS, ask, listModels, explainFailure, generateImage, imageModels, IMAGE_PROVIDERS, type ImageProvider, type Turn, type Img } from "../lib/providers.ts";
 import { seal, open } from "../lib/vault.ts";
 import { CONTEXT_CHARS, PLANNER_LABEL, briefLine, planWithGemini, plannerModel, type GeminiPlan } from "../lib/gemini-plan.ts";
@@ -307,7 +307,7 @@ async function runProvider(args: {
   // claim (idempotent per user+request+provider; budget re-checked atomically)
   const claimArgs = {
     userId: user.id, requestId, provider: pick.id, model: pick.model, sponsored: choice.sponsored,
-    reserveCents: choice.reserveCents, budgetCents: plan.sponsoredCentsPerMonth, now,
+    reserveCents: choice.reserveCents, budgetCents: pacedBudgetCents(plan.sponsoredCentsPerMonth, now), now,
   };
   let c = await claim(db, claimArgs);
   if (!c.claimed && c.existing?.status === "failed" && args.retryFailed) {

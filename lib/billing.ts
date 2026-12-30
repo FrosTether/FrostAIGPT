@@ -43,6 +43,18 @@ export function monthStart(now = Date.now()): number {
   return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1);
 }
 
+/**
+ * Fair use (Jacob, Dec 29): included usage is paced across the month, so by any day
+ * a person may have spent at most that day's share of their monthly budget. What they
+ * don't use carries forward, and nobody can use up a month on day one.
+ */
+export function pacedBudgetCents(monthlyCents: number, now = Date.now()): number {
+  if (!Number.isFinite(monthlyCents)) return monthlyCents;
+  const d = new Date(now);
+  const days = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
+  return Math.ceil((monthlyCents * d.getUTCDate()) / days);
+}
+
 export async function chooseKey(args: {
   db: D1Like;
   env: Record<string, string | undefined>;
@@ -86,8 +98,8 @@ export async function estimateBudget(args: Parameters<typeof chooseKey>[0]) {
     )
     .bind(userId, monthStart(args.now))
     .first<{ c: number }>();
-  if ((spent?.c ?? 0) + reserve > plan.sponsoredCentsPerMonth) {
-    return { ok: false, code: "budget_exhausted", message: "Included usage for this month is used up. Add your own key to keep going." };
+  if ((spent?.c ?? 0) + reserve > pacedBudgetCents(plan.sponsoredCentsPerMonth, args.now)) {
+    return { ok: false, code: "budget_exhausted", message: "You've used today's fair share of included usage. More opens up tomorrow, or add your own key to keep going." };
   }
   return { ok: true, reserveCents: reserve };
 }
