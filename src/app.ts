@@ -55,7 +55,7 @@ export interface Env extends PayEnv {
 export interface Assets { local?: Record<string, string>; html: string; js: string; css: string; sw?: string; manifest?: string; icons?: Record<string, string>; cookie?: { html: string; js: string; css: string } }
 export interface Deps { fetchImpl?: typeof fetch; now?: () => number }
 
-const PROVIDERS: ProviderId[] = ["openai", "anthropic", "xai", "gemini", "meta"];
+const PROVIDERS: ProviderId[] = ["openai", "anthropic", "xai", "gemini", "meta", "groq", "deepseek", "github", "mistral"];
 const SESSION_DAYS = 30;
 const CHALLENGE_MS = 120_000;
 const MAX_PENDING = 200;
@@ -78,7 +78,7 @@ const MAX_TEXT_TOTAL = 400_000;
 const MAX_IMAGE_B64 = 1_400_000; // about 1 MB of image
 const MAX_ASK_BODY = 8_000_000;
 const IMAGE_MIME = ["image/png", "image/jpeg", "image/webp"] as const;
-const LABEL_PREFIX = /^\s*\[(?:GPT|Claude|Grok|Gemini|Muse)[^\]\n]{0,40}\]\s*/;
+const LABEL_PREFIX = /^\s*\[(?:GPT|Claude|Grok|Gemini|Muse|Groq|DeepSeek|Copilot|Mistral)[^\]\n]{0,40}\]\s*/;
 /** Build mode (the composer's Build tab): the person wants something made, not discussed. */
 const BUILD_PROMPT =
   "Build mode: the person wants this built. Give a two or three line plan, then every file needed, complete and runnable, " +
@@ -745,8 +745,9 @@ const MCP_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26"];
 const EASY_PREFER: Record<ProviderId, RegExp[]> = {
   anthropic: [/sonnet/, /opus/, /claude/], openai: [/^gpt-5(\.\d+)?$/, /^gpt-5/, /^gpt-4o$/, /^gpt/],
   gemini: [/flash$/, /flash/, /pro/], xai: [/^grok-\d[\w.]*$/, /grok/], meta: [/muse/, /./],
+  groq: [/llama-3\.3-70b/, /llama/, /./], deepseek: [/deepseek-chat/, /./], github: [/gpt-4\.1$/, /gpt/, /./], mistral: [/mistral-large-latest/, /large/, /./],
 };
-const AI_NAMES: Record<string, ProviderId> = { claude: "anthropic", gpt: "openai", grok: "xai", gemini: "gemini", muse: "meta" };
+const AI_NAMES: Record<string, ProviderId> = { claude: "anthropic", gpt: "openai", grok: "xai", gemini: "gemini", muse: "meta", groq: "groq", deepseek: "deepseek", copilot: "github", mistral: "mistral" };
 
 function origin(env: Env, url: URL): string {
   const p = typeof env.PUBLIC_URL === "string" && /^https:\/\/[^/\s]+$/.test(env.PUBLIC_URL) ? env.PUBLIC_URL : url.origin;
@@ -934,7 +935,7 @@ async function callTool(env: Env, db: D1Like, user: User, name: string, args: an
   const plan = await loadPlan(db, env, user.id, now);
   const isOwner = ownerIds(env).has(user.id);
   const keyFor = async (p: ProviderId) => (await userKey(db, env, user.id, p)) ?? (isOwner ? ((env[ENV_KEY[p]] as string | undefined) ?? null) : null);
-  const order: ProviderId[] = ["anthropic", "openai", "gemini", "xai", "meta"];
+  const order: ProviderId[] = ["anthropic", "openai", "gemini", "xai", "meta", "deepseek", "groq", "github", "mistral"];
   const want = String(args?.ai ?? "auto");
   if (!["auto", "team"].includes(want) && !Object.hasOwn(AI_NAMES, want)) return text("Unknown AI.", true);
   const candidates = Object.hasOwn(AI_NAMES, want) ? [AI_NAMES[want]] : order;
@@ -1288,7 +1289,7 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
       return json(200, { keys: keys.results.map((k) => k.service).filter((k) => PROVIDERS.includes(k as ProviderId)) });
     }
     // Save a key. PUT /api/keys/<provider>, or POST /api/keys/auto to tell the provider from the key itself.
-    const keyMatch = path.match(/^\/api\/keys\/(openai|anthropic|xai|gemini|meta)$/);
+    const keyMatch = path.match(/^\/api\/keys\/(openai|anthropic|xai|gemini|meta|groq|deepseek|github|mistral)$/);
     if ((keyMatch && req.method === "PUT") || (req.method === "POST" && path === "/api/keys/auto")) {
       if (!env.FINUX_VAULT) return err(503, "Key storage isn't set up on this server yet.");
       const { key } = await body<{ key: string }>(req);
@@ -1351,7 +1352,7 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
       return json(200, { ok: true });
     }
 
-    const modelsMatch = path.match(/^\/api\/models\/(openai|anthropic|xai|gemini|meta)$/);
+    const modelsMatch = path.match(/^\/api\/models\/(openai|anthropic|xai|gemini|meta|groq|deepseek|github|mistral)$/);
     if (modelsMatch && req.method === "GET") {
       const provider = modelsMatch[1] as ProviderId;
       const key = (await userKey(db, env, user.id, provider)) ?? (isOwner ? (env[ENV_KEY[provider]] as string | undefined) ?? null : null);

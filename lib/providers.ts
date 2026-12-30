@@ -44,6 +44,40 @@ const json = (body: unknown, headers: Record<string, string>): RequestInit => ({
   body: JSON.stringify(body),
 });
 
+
+/** An OpenAI-compatible chat API (Groq, DeepSeek, GitHub Models for Copilot, Mistral). */
+function openAICompatible(id: ProviderId, label: string, base: string, historyChars = 300_000): Adapter {
+  return {
+    id, label, historyChars,
+    build: (key, i) => ({
+      url: `${base}/chat/completions`,
+      init: json(
+        {
+          model: i.model,
+          max_tokens: i.maxOutputTokens,
+          messages: [
+            { role: "system", content: i.system },
+            ...i.history.map((t) =>
+              t.role === "user" && t.images?.length
+                ? { role: "user", content: [{ type: "text", text: t.text }, ...t.images.map((m) => ({ type: "image_url", image_url: { url: `data:${m.mime};base64,${m.data}` } }))] }
+                : { role: t.role, content: t.text }),
+          ],
+        },
+        { authorization: `Bearer ${key}` },
+      ),
+    }),
+    parse: (j, model) => ({
+      provider: id,
+      model: j.model ?? model,
+      text: j.choices?.[0]?.message?.content ?? "",
+      inputTokens: j.usage?.prompt_tokens ?? null,
+      outputTokens: j.usage?.completion_tokens ?? null,
+    }),
+    listModels: (key) => ({ url: id === "github" ? "https://models.github.ai/catalog/models" : `${base}/models`, init: { headers: { authorization: `Bearer ${key}` } } }),
+    parseModels: (j) => (Array.isArray(j) ? j : (j.data ?? j.models ?? [])).map((m: any) => m.id ?? m.name).filter(Boolean),
+  };
+}
+
 export const ADAPTERS: Record<ProviderId, Adapter> = {
   openai: {
     id: "openai",
@@ -223,6 +257,11 @@ export const ADAPTERS: Record<ProviderId, Adapter> = {
     listModels: (key) => ({ url: "https://api.meta.ai/v1/models", init: { headers: { authorization: `Bearer ${key}` } } }),
     parseModels: (j) => (j.data ?? j.models ?? []).map((m: any) => m.id ?? m.name).filter(Boolean),
   },
+  // More AIs (Jacob, Dec 30): each person brings their own key.
+  groq: openAICompatible("groq", "Groq", "https://api.groq.com/openai/v1"),
+  deepseek: openAICompatible("deepseek", "DeepSeek", "https://api.deepseek.com"),
+  github: openAICompatible("github", "Copilot", "https://models.github.ai/inference"),
+  mistral: openAICompatible("mistral", "Mistral", "https://api.mistral.ai/v1"),
 };
 
 /** Anthropic and Gemini require alternating roles; join consecutive same-role turns. */
@@ -331,6 +370,10 @@ const BILLING: Record<ProviderId, [string, string]> = {
   xai: ["xAI", "console.x.ai"],
   gemini: ["Google", "aistudio.google.com/apikey"],
   meta: ["Meta", "dev.meta.ai"],
+  groq: ["Groq", "console.groq.com/settings/billing"],
+  deepseek: ["DeepSeek", "platform.deepseek.com/top_up"],
+  github: ["GitHub", "github.com/settings/billing"],
+  mistral: ["Mistral", "admin.mistral.ai/organization/billing"],
 };
 
 /** Turn a provider failure into a plain next step for the person. */

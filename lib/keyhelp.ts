@@ -11,6 +11,10 @@ export const KEY_GUIDE: Record<ProviderId, { label: string; site: string; url: s
   gemini: { label: "Gemini", site: "aistudio.google.com", url: "https://aistudio.google.com/apikey", note: "Sign in with your Google account and press Create API key.", prefix: "AIza" },
   xai: { label: "Grok", site: "console.x.ai", url: "https://console.x.ai/", note: "Open API Keys in the xAI console. xAI may ask you to add credits first.", prefix: "xai-" },
   meta: { label: "Muse", site: "dev.meta.ai", url: "https://dev.meta.ai/", note: "Create a key in Meta's developer console.", prefix: "" },
+  groq: { label: "Groq", site: "console.groq.com", url: "https://console.groq.com/keys", note: "Groq gives a free key with rate limits. Press Create API Key.", prefix: "gsk_" },
+  deepseek: { label: "DeepSeek", site: "platform.deepseek.com", url: "https://platform.deepseek.com/api_keys", note: "DeepSeek needs a small top-up before the key answers.", prefix: "" },
+  github: { label: "Copilot", site: "github.com", url: "https://github.com/settings/personal-access-tokens/new", note: "Make a fine-grained GitHub token with the Models permission. It runs the models behind Copilot.", prefix: "github_pat_" },
+  mistral: { label: "Mistral", site: "console.mistral.ai", url: "https://console.mistral.ai/api-keys", note: "Open API Keys in Mistral's console and create one.", prefix: "" },
 };
 
 /**

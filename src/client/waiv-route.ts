@@ -1,23 +1,25 @@
 // Rank using local intent examples. Only look up catalogs, never generate
 // completions here. Catalog access does not imply billing or inference access.
 import { fit } from "./waiv-fit.mjs";
-type ID = "anthropic" | "openai" | "gemini" | "xai" | "meta";
+type ID = "anthropic" | "openai" | "gemini" | "xai" | "meta" | "groq" | "deepseek" | "github" | "mistral";
 const families: Record<ID, RegExp> = {
   openai: /^(gpt-|o[134](?:-|$))/i, anthropic: /^claude-/i, gemini: /^gemini-/i,
   xai: /^grok-/i, meta: /^(?:meta[.\/-])?(muse|llama)/i,
+  groq: /./, deepseek: /^deepseek-/i, github: /./, mistral: /^(mistral|codestral|magistral|ministral|pixtral|devstral)/i,
 };
 const aliases: Record<ID, RegExp> = {
   openai: /\b(gpt|openai|chatgpt)\b/i, anthropic: /\b(claude|anthropic)\b/i,
   gemini: /\bgemini\b/i, xai: /\b(grok|xai)\b/i, meta: /\bmuse\b/i,
+  groq: /\bgroq\b/i, deepseek: /\bdeepseek\b/i, github: /\b(copilot|github)\b/i, mistral: /\bmistral\b/i,
 };
 // Gemini leads where it's strong and is the first fallback elsewhere (Jacob, Dec 20).
 export const ordering: Record<string,ID[]> = {
-  writing: ["anthropic","gemini","openai","meta","xai"],
-  code: ["openai","gemini","anthropic","xai","meta"],
-  visual: ["gemini","openai","anthropic","xai","meta"],
-  critique: ["xai","gemini","anthropic","openai","meta"],
-  ideas: ["gemini","meta","openai","xai","anthropic"],
-  general: ["gemini","anthropic","openai","xai","meta"],
+  writing: ["anthropic","gemini","openai","meta","xai","mistral","deepseek","github","groq"],
+  code: ["openai","gemini","anthropic","deepseek","github","xai","mistral","groq","meta"],
+  visual: ["gemini","openai","anthropic","xai","meta","mistral","github","groq","deepseek"],
+  critique: ["xai","gemini","anthropic","openai","deepseek","meta","mistral","github","groq"],
+  ideas: ["gemini","meta","openai","xai","anthropic","mistral","deepseek","groq","github"],
+  general: ["gemini","anthropic","openai","xai","meta","deepseek","groq","mistral","github"],
 };
 const hints: Record<string,string[]> = {
   code: ["code","debug","debug code","fix this bug","write code","build an app","build a website","write tests","rust","python","typescript","write a function"],
