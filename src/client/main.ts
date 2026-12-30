@@ -1308,6 +1308,64 @@ async function loadFeed(failures: any[] = [], ask: typeof lastAsk = null) {
 }
 
 // ---------- modals ----------
+function libreSkyPanel() {
+  const endpoint = "/api/frostbox/keys";
+  const provider = h("select", {"aria-label":"FrozenGPT provider"},
+    ...PROVIDERS.map(p => h("option", {value:p.id, selected:p.id===soloId}, p.label)));
+  const status = h("p", {className:"small muted", role:"status"}, "Checking key…");
+  const create = h("button", {disabled:true}, "Create chat key");
+  const revoke = h("button", {disabled:true}, "Revoke");
+  const key = h("input", {readOnly:true, type:"password", autocomplete:"off", "aria-label":"New chat key"});
+  const copy = h("button", {}, "Copy once");
+  const output = h("div", {hidden:true}, key, copy);
+  const clear = () => { key.value = ""; output.hidden = true; };
+  $("modal").addEventListener("close", clear, {once:true});
+  const box = h("details", {className:"prov"},
+    h("summary", {}, "LibreSky · FrostBox keys"),
+    h("p", {className:"small"}, "FrozenGPT uses one provider. Up to 20 questions per hour for 30 days. Provider charges may apply. This key cannot read your account, tools or history."),
+    provider, h("div", {className:"row"}, create, revoke), status, output,
+    h("p", {className:"small muted"}, "Frozen AI uses a separate key on your own model server. Keep both keys in FrostBox server secrets."));
+  const report = (e: unknown) => { status.textContent = e instanceof Error ? e.message : "Key request failed."; };
+  async function refresh() {
+    const {grant} = await api(endpoint);
+    create.textContent = grant ? "Replace chat key" : "Create chat key";
+    status.textContent = grant ? `${grant.provider} · ${grant.model} · expires ${new Date(grant.expires).toLocaleDateString()}` : "No active chat key.";
+    revoke.disabled = !grant;
+    create.disabled = false;
+  }
+  box.ontoggle = () => {
+    if (box.open) refresh().catch(report);
+    else clear();
+  };
+  copy.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(key.value);
+      clear();
+      status.textContent = "Copied. Paste into the FrostBox server secret FROSTBOX_GPT_KEY.";
+    } catch { key.type = "text"; key.select(); status.textContent = "Copy the selected key manually."; }
+  };
+  create.onclick = async () => {
+    const id = provider.value as ProviderId;
+    create.disabled = true;
+    try {
+      const model = await ensureModel(id);
+      if (!model) throw new Error("Connect this provider and choose a model first.");
+      if (!confirm(`Authorize FrostBox to use ${model} for 30 days? Charges may apply. This replaces any previous key.`)) return;
+      clear();
+      const result = await api(endpoint, {body:{provider:id, model}});
+      if (!box.open || !box.isConnected || !$<HTMLDialogElement>("modal").open) return;
+      key.type = "password"; key.value = result.token; output.hidden = false;
+      revoke.disabled = false; create.textContent = "Replace chat key";
+      status.textContent = "Copy before closing. Only a fingerprint is kept.";
+    } catch (e) { report(e); } finally { create.disabled = false; }
+  };
+  revoke.onclick = async () => {
+    if (!confirm("Revoke FrostBox access to FrozenGPT?")) return;
+    try { await api(endpoint, {method:"DELETE"}); clear(); await refresh(); } catch (e) { report(e); }
+  };
+  return box;
+}
+
 function settingsModal() {
   const after = async (r: { provider: ProviderId; label: string; models: string[] }) => {
     modelCache[r.provider] = r.models.sort();
@@ -1367,7 +1425,7 @@ function settingsModal() {
   modal(h("h2", {}, "Connect your AIs"),
     h("p", { className: "small muted" }, `You only need one key to start. Each AI bills you directly, never ${APP}. Keys are checked with the AI, then locked on the server (AES-256-GCM) and never shown again.`),
     h("div", { className: "prov", style: "--c:var(--cyan);margin-bottom:14px" }, h("header", {}, "Quick connect"), quick, hint, h("div", { style: "margin-top:8px" }, quickSave)),
-    ...rows, conn);
+    me?.owner ? libreSkyPanel() : null, ...rows, conn);
   renderConnectors(conn);
 }
 
