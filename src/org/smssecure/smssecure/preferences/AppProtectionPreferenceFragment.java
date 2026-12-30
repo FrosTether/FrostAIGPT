@@ -20,6 +20,7 @@ import org.smssecure.smssecure.ApplicationPreferencesActivity;
 import org.smssecure.smssecure.BlockedContactsActivity;
 import org.smssecure.smssecure.PassphraseChangeActivity;
 import org.smssecure.smssecure.R;
+import org.smssecure.smssecure.crypto.DeviceUnlock;
 import org.smssecure.smssecure.crypto.MasterSecret;
 import org.smssecure.smssecure.crypto.MasterSecretUtil;
 import org.smssecure.smssecure.service.KeyCachingService;
@@ -31,7 +32,11 @@ public class AppProtectionPreferenceFragment extends CorrectedPreferenceFragment
 
   private static final String PREFERENCE_CATEGORY_BLOCKED = "preference_category_blocked";
 
+  private static final String DEVICE_UNLOCK_PREF = "pref_device_unlock";
+  private static final int    DEVICE_UNLOCK      = 42;
+
   private MasterSecret       masterSecret;
+  private CheckBoxPreference deviceUnlock;
   private CheckBoxPreference disablePassphrase;
 
   @Override
@@ -49,6 +54,20 @@ public class AppProtectionPreferenceFragment extends CorrectedPreferenceFragment
         .setOnPreferenceClickListener(new BlockedContactsClickListener());
     disablePassphrase
         .setOnPreferenceChangeListener(new DisablePassphraseClickListener());
+
+    deviceUnlock = (CheckBoxPreference) this.findPreference(DEVICE_UNLOCK_PREF);
+    deviceUnlock.setOnPreferenceChangeListener((preference, on) -> {
+      if (Boolean.TRUE.equals(on)) {
+        startActivityForResult(DeviceUnlock.question(getActivity(), getString(R.string.app_name), getString(R.string.preferences__device_unlock)), DEVICE_UNLOCK);
+        return false; // Turned on once Android has checked the person.
+      }
+      DeviceUnlock.disable(getActivity());
+      return true;
+    });
+    this.findPreference(SilencePreferences.KEY_REFRESH_PREF).setOnPreferenceChangeListener((preference, value) -> {
+      showKeyRefresh(Integer.parseInt((String) value));
+      return true;
+    });
   }
 
   @Override
@@ -65,6 +84,26 @@ public class AppProtectionPreferenceFragment extends CorrectedPreferenceFragment
     initializeTimeoutSummary();
 
     disablePassphrase.setChecked(!SilencePreferences.isPasswordDisabled(getActivity()));
+    deviceUnlock.setVisible(DeviceUnlock.isAvailable(getActivity()));
+    deviceUnlock.setChecked(DeviceUnlock.isEnabled(getActivity()));
+    showKeyRefresh(SilencePreferences.getKeyRefreshMinutes(getActivity()));
+  }
+
+  private void showKeyRefresh(int minutes) {
+    findPreference(SilencePreferences.KEY_REFRESH_PREF).setSummary(getString(R.string.preferences__key_refresh_summary, minutes));
+  }
+
+  @Override
+  public void onActivityResult(int request, int result, Intent data) {
+    super.onActivityResult(request, result, data);
+    if (request != DEVICE_UNLOCK || result != android.app.Activity.RESULT_OK) return;
+    try {
+      DeviceUnlock.enable(getActivity(), masterSecret);
+      deviceUnlock.setChecked(true);
+    } catch (java.security.GeneralSecurityException e) {
+      DeviceUnlock.disable(getActivity());
+      Toast.makeText(getActivity(), R.string.DeviceUnlock_failed, Toast.LENGTH_LONG).show();
+    }
   }
 
   private void initializePlatformSpecificOptions() {
@@ -152,6 +191,8 @@ public class AppProtectionPreferenceFragment extends CorrectedPreferenceFragment
                                                           MasterSecretUtil.UNENCRYPTED_PASSPHRASE);
 
             SilencePreferences.setPasswordDisabled(getActivity(), true);
+            DeviceUnlock.disable(getActivity());
+            deviceUnlock.setChecked(false);
             ((CheckBoxPreference)preference).setChecked(false);
 
             Intent intent = new Intent(getActivity(), KeyCachingService.class);

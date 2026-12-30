@@ -11,14 +11,17 @@ import java.util.*;
 public class PqTest {
   static class MemPq implements PqPendingStore {
     Map<String, byte[]> m = new HashMap<>(); Map<String, Boolean> qr = new HashMap<>();
-    public void storePending(String a, int s, byte[] k) { m.put(a + s, k); }
+    long asked = -1; byte[] session; String qrIdentity; int started;
+    public void storePending(String a, int s, byte[] k) { m.put(a + s, k); asked = System.currentTimeMillis(); }
     public byte[] loadPending(String a, int s) { return m.get(a + s); }
     public void removePending(String a, int s) { m.remove(a + s); }
-    public void markQuantumResistant(String a, boolean q) { qr.put(a, q); }
     byte[] own = FrostedPqIdentity.newSeed(); Map<String, byte[]> peers = new HashMap<>();
     public byte[] loadOwnPqIdentitySeed() { return own.clone(); }
     public byte[] loadPeerPqIdentity(String a) { return peers.get(a); }
     public void storePeerPqIdentity(String a, byte[] p) { peers.put(a, p); }
+    public void sessionStarted(String a, byte[] id, byte[] who, boolean q) { session = id; started++; qr.put(a, q); qrIdentity = q ? Arrays.toString(who) : null; }
+    public boolean wasQuantumResistant(String a, byte[] who) { return Arrays.toString(who).equals(qrIdentity); }
+    public long requestAge(String a) { return asked < 0 ? -1 : System.currentTimeMillis() - asked; }
   }
 
   static class MemRelay implements PqRelay {
@@ -69,6 +72,7 @@ public class PqTest {
   }
 
   public static void main(String[] args) throws Throwable {
+    LifeTest.run();
     run("both Frosted SMS (hybrid PQ)", true, true);
     run("Frosted -> Silence (classic)", true, false);
     run("Silence -> Frosted (classic)", false, true);
@@ -88,7 +92,7 @@ public class PqTest {
       };
       SessionBuilder b1 = new SessionBuilder(bS, new SignalProtocolAddress("+1alice", 1)).setPqStore(new MemPq()).setPqRelay(evil);
       KeyExchangeMessage start = a1.process();
-      try { b1.process(new KeyExchangeMessage(start.serialize())); System.out.println("BAD: forged ML-DSA signature accepted"); }
+      try { b1.process(new KeyExchangeMessage(start.serialize())); throw new AssertionError("forged ML-DSA signature accepted"); }
       catch (InvalidKeyException e) { System.out.println("forged ML-DSA signature rejected: " + e.getMessage()); }
     }
     // tampered PQ key signature must be rejected
@@ -99,7 +103,7 @@ public class PqTest {
     KeyExchangeMessage m = aB.process();
     byte[] pk = m.getPqKey().clone(); pk[10] ^= 1;
     KeyExchangeMessage forged = new KeyExchangeMessage(m.getVersion(), m.getSequence(), m.getFlags(), m.getBaseKey(), m.getBaseKeySignature(), m.getRatchetKey(), m.getIdentityKey(), pk, m.getPqKeySignature(), null);
-    try { bB.process(new KeyExchangeMessage(forged.serialize())); System.out.println("BAD: forged PQ key accepted"); }
+    try { bB.process(new KeyExchangeMessage(forged.serialize())); throw new AssertionError("forged PQ key accepted"); }
     catch (InvalidKeyException e) { System.out.println("forged PQ key rejected: " + e.getMessage()); }
   }
 }

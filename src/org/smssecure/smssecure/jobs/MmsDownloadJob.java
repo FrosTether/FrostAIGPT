@@ -270,7 +270,7 @@ public class MmsDownloadJob extends MasterSecretJob {
     }
 
     if (frostAudio!=null && messageAndThreadId!=null)
-      org.smssecure.smssecure.crypto.OpusExchange.receive(context,messageAndThreadId.second,subscriptionId,frostAudio);
+      org.smssecure.smssecure.crypto.OpusExchange.receive(context,masterSecret,messageAndThreadId.second,subscriptionId,frostAudio);
     database.delete(messageId);
     MessageNotifier.updateNotification(context, masterSecret, message.getSubscriptionId());
   }

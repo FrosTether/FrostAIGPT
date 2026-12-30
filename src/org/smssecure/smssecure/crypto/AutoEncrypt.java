@@ -64,6 +64,26 @@ public final class AutoEncrypt {
     }, "AutoEncrypt").start();
   }
 
+  /** Asks for new keys. The old session keeps working until the other phone answers. */
+  public static void refresh(Context ctx, final MasterSecret masterSecret, final Recipients recipients, final int subscriptionId) {
+    final Context context = ctx.getApplicationContext();
+    final String  number  = recipients.getPrimaryRecipient().getNumber();
+    if (!Util.isDefaultSmsProvider(context) || !IdentityKeyUtil.hasIdentityKey(context, subscriptionId)) return;
+    synchronized (AutoEncrypt.class) {
+      long age = SessionClock.requestAge(context, subscriptionId, number);
+      if (age >= 0 && age < SessionLife.RETRY_MS) return;
+      SessionClock.asked(context, subscriptionId, number);
+      SessionClock.quiet(context, subscriptionId, number);
+    }
+    new Thread(() -> {
+      try {
+        Log.i(TAG, "Refreshing keys: " + start(context, masterSecret, recipients, subscriptionId));
+      } catch (Exception e) {
+        Log.w(TAG, e);
+      }
+    }, "KeyRefresh").start();
+  }
+
   /** False if the key server couldn't be reached. Then nothing is sent, and the next text tries again. */
   private static boolean start(Context context, MasterSecret masterSecret, Recipients recipients, int subscriptionId)
       throws IOException
@@ -90,14 +110,18 @@ public final class AutoEncrypt {
       }
     });
 
-    byte[] before = sessions.loadSession(address).serialize();
-    KeyExchangeMessage message = builder.process();
-    if (!uploaded[0]) {
-      // Without the server the key takes over ten texts. Don't send those unasked.
-      synchronized (SessionCipher.SESSION_LOCK) {
+    builder.setPickOneCrossing(true);
+
+    KeyExchangeMessage message;
+    // Held throughout: a text encrypted in between would have its key used again after the old state is put back.
+    synchronized (SessionCipher.SESSION_LOCK) {
+      byte[] before = sessions.loadSession(address).serialize();
+      message = builder.process();
+      if (!uploaded[0]) {
+        // Without the server the key takes over ten texts. Don't send those unasked.
         sessions.storeSession(address, new SessionRecord(before));
+        return false;
       }
-      return false;
     }
 
     MessageSender.send(context, masterSecret,

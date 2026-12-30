@@ -8,6 +8,7 @@ import android.support.annotation.ArrayRes;
 import android.support.annotation.NonNull;
 import android.util.Log;
 
+import org.smssecure.smssecure.crypto.SessionLife;
 import org.smssecure.smssecure.R;
 import org.smssecure.smssecure.preferences.widgets.NotificationPrivacyPreference;
 import org.smssecure.smssecure.util.dualsim.SubscriptionManagerCompat;
@@ -71,6 +72,7 @@ public class SilencePreferences {
   private static final String PROMPTED_PUSH_REGISTRATION_PREF  = "pref_prompted_push_registration";
   private static final String PROMPTED_DEFAULT_SMS_PREF        = "pref_prompted_default_sms";
   private static final String SIGNALING_KEY_PREF               = "pref_signaling_key";
+  public  static final String KEY_REFRESH_PREF                 = "pref_key_refresh_minutes";
   private static final String DIRECTORY_FRESH_TIME_PREF        = "pref_directory_refresh_time";
   private static final String IN_THREAD_NOTIFICATION_PREF      = "pref_key_inthread_notifications";
   public  static final String REPEAT_ALERTS_PREF               = "pref_repeat_alerts";
@@ -107,6 +109,15 @@ public class SilencePreferences {
   private static final String NUMBER_FOR_APP_SUBSCRIPTION_ID_PREF                 = "number_for_app_subscription_id";
   private static final String ICC_ID_FOR_APP_SUBSCRIPTION_ID_PREF                 = "icc_id_for_app_subscription_id";
   private static final String SUBSCRIPTIONS_PREF                                  = "pref_subscriptions";
+
+  /** Minutes between key refreshes in secure chats, in steps of five. */
+  public static int getKeyRefreshMinutes(Context context) {
+    try {
+      return SessionLife.clampMinutes(Integer.parseInt(getStringPreference(context, KEY_REFRESH_PREF, String.valueOf(SessionLife.DEFAULT_MINUTES))));
+    } catch (NumberFormatException e) {
+      return SessionLife.DEFAULT_MINUTES;
+    }
+  }
 
   public static boolean isIncognitoKeyboardEnabled(Context context) {
     return getBooleanPreference(context, INCOGNITO_KEYBORAD_PREF, true);

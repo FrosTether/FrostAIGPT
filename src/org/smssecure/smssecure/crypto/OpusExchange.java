@@ -163,6 +163,42 @@ public final class OpusExchange {
     SecurityEvent.broadcastSecurityUpdateEvent(c,thread);
     say(c,"FrostOpus processed. Compare identity codes with your contact.");
   }
+  /** Ends the session here at once and tells the other phone with a signed .destroy Wave. */
+  public static void destroy(Context ctx,MasterSecret master,Recipients to,int sub){
+    final Context c=ctx.getApplicationContext();
+    new Thread(()->{
+      try{
+        String number=to.getPrimaryRecipient().getNumber();
+        SilencePqStore store=new SilencePqStore(c,master,sub);
+        byte[] peer=store.loadPeerPqIdentity(number), id=SessionClock.sessionId(c,sub,number);
+        if(peer==null||id==null){say(c,"This session is too old for a .destroy Wave. Use End session instead.");return;}
+        long thread=DatabaseFactory.getThreadDatabase(c).getThreadIdFor(to);
+        byte[] seed=store.loadOwnPqIdentitySeed(),wave;
+        try{wave=DestroyWave.create(seed,peer,id,System.currentTimeMillis());}finally{Arrays.fill(seed,(byte)0);}
+        send(c,master,to,sub,thread,wave);
+        end(c,master,number,sub,thread);
+        say(c,"Secure session destroyed on this phone. The Wave is on its way.");
+      }catch(Exception e){say(c,"The .destroy Wave couldn’t be made. The session is unchanged.");}
+    },"FrostDestroy").start();
+  }
+  private static void end(Context c,MasterSecret master,String number,int sub,long thread){
+    synchronized(org.whispersystems.libsignal.SessionCipher.SESSION_LOCK){
+      new SilenceSessionStore(c,master,sub).deleteAllSessions(number);
+      SessionClock.ended(c,sub,number);
+    }
+    SecurityEvent.broadcastSecurityUpdateEvent(c,thread);
+  }
+  private static void receiveDestroy(Context c,MasterSecret master,long thread,int sub,byte[] wave)throws Exception{
+    Recipients from=DatabaseFactory.getThreadDatabase(c).getRecipientsForThreadId(thread);
+    require(from!=null&&from.isSingleRecipient()&&!from.isGroupRecipient());
+    String number=from.getPrimaryRecipient().getNumber();
+    SilencePqStore store=new SilencePqStore(c,master,sub);
+    byte[] seed=store.loadOwnPqIdentitySeed(),own;
+    try{own=FrostedPqIdentity.publicKey(seed);}finally{Arrays.fill(seed,(byte)0);}
+    require(SessionClock.isCurrent(c,sub,number,DestroyWave.open(wave,store.loadPeerPqIdentity(number),own)));
+    end(c,master,number,sub,thread);
+    say(c,"Your contact ended the secure session.");
+  }
   /** Texts have set up encryption, so FrostOpus requests made before now no longer count. */
   public static void forget(Context c,long thread,int sub){
     String id=thread+"_"+sub;
@@ -172,10 +208,11 @@ public final class OpusExchange {
   public static boolean waiting(Context c,long thread,int sub){
     return prefs(c).getLong("until"+thread+"_"+sub,0)>System.currentTimeMillis();
   }
-  public static void receive(Context c,long thread,int sub,byte[] audio){
+  public static void receive(Context c,MasterSecret master,long thread,int sub,byte[] audio){
     if(audio==null||audio.length<39000||audio.length>61000||audio[0]!='O')return;
     try{
       byte[] raw=codec(c).unwrap(audio);
+      if(DestroyWave.is(raw)){receiveDestroy(c,master,thread,sub,raw);return;}
       Packet packet=new Packet(raw);
       SharedPreferences p=prefs(c);
       if(p.contains("seen"+code(packet.digest))||packet.created<p.getLong("since"+thread+"_"+sub,0))return;

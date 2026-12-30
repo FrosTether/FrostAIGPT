@@ -9,6 +9,7 @@ import android.widget.Toast;
 
 import org.smssecure.smssecure.R;
 import org.smssecure.smssecure.crypto.MasterSecret;
+import org.smssecure.smssecure.crypto.SessionClock;
 import org.smssecure.smssecure.database.DatabaseFactory;
 import org.smssecure.smssecure.database.RecipientPreferenceDatabase.RecipientsPreferences;
 import org.smssecure.smssecure.database.ThreadDatabase;
@@ -17,6 +18,7 @@ import org.smssecure.smssecure.mms.SlideDeck;
 import org.smssecure.smssecure.recipients.RecipientFactory;
 import org.smssecure.smssecure.recipients.Recipients;
 import org.smssecure.smssecure.sms.MessageSender;
+import org.smssecure.smssecure.sms.OutgoingEncryptedMessage;
 import org.smssecure.smssecure.sms.OutgoingTextMessage;
 import org.smssecure.smssecure.util.Rfc5724Uri;
 import org.whispersystems.libsignal.util.guava.Optional;
@@ -59,7 +61,12 @@ public class QuickResponseService extends MasterSecretIntentService {
 
       if (!TextUtils.isEmpty(content)) {
         if (recipients.isSingleRecipient()) {
-          MessageSender.send(this, masterSecret, new OutgoingTextMessage(recipients, content, subscriptionId), -1, false);
+          String number = recipients.getPrimaryRecipient().getNumber();
+          int    sim    = SessionClock.replySubscription(this, masterSecret, number, subscriptionId);
+          OutgoingTextMessage reply = SessionClock.mustEncryptReply(this, masterSecret, number, sim)
+                                        ? new OutgoingEncryptedMessage(recipients, content, sim)
+                                        : new OutgoingTextMessage(recipients, content, sim);
+          MessageSender.send(this, masterSecret, reply, -1, false);
         } else {
           MessageSender.send(this, masterSecret, new OutgoingMediaMessage(recipients, new SlideDeck(), content, System.currentTimeMillis(),
                                                                           subscriptionId, ThreadDatabase.DistributionTypes.DEFAULT), -1, false);

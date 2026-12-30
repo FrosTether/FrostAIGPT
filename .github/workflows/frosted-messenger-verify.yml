@@ -46,6 +46,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/opus-test"
           javac -d "$RUNNER_TEMP/opus-test" src/org/smssecure/smssecure/crypto/FrostOpus.java tools/frostopus/RoundTrip.java
           java -cp "$RUNNER_TEMP/opus-test" RoundTrip "$RUNNER_TEMP/opus-test/fixture.opus"
+      - name: Secure sessions, key refresh and the .destroy Wave
+        run: bash tools/pqtest/run.sh "$RUNNER_TEMP/pq-test"
       - name: Encrypted audio through recompression
         run: |
           set -euo pipefail
@@ -60,6 +62,7 @@ jobs:
           javac -cp "$DIR:$DIR/bc.jar" -d "$DIR" $C/FrostchainAddress.java tools/frosted-messenger/AddressTest.java
           java -cp "$DIR:$DIR/bc.jar" AddressTest server/frostchain-names/address-vectors.json
           (cd server/frostchain-names && node --test test.mjs)
+          node server/keys-worker/test.mjs
       - name: App relay code against a real relay
         run: |
           set -euo pipefail
@@ -84,10 +87,29 @@ jobs:
           test -n "$APK"
           "$ANDROID_HOME/build-tools/27.0.0/aapt" dump badging "$APK" | sed -n '1,6p'
           "$ANDROID_HOME/build-tools/27.0.0/aapt" dump badging "$APK" | grep -F "application-label:'Frozen Messenger'"
-          "$ANDROID_HOME/build-tools/27.0.0/apksigner" verify "$APK"
+          "$ANDROID_HOME/build-tools/27.0.0/apksigner" verify --print-certs "$APK" | grep -E 'DN|SHA-256'
+          stat -c '%s bytes' "$APK"
+          unzip -lv "$APK" | sort -k3 -n -r | head -15 || true
           mkdir -p "$RUNNER_TEMP/frosted-messenger"
           cp "$APK" "$RUNNER_TEMP/frosted-messenger/Frosted-Messenger-internal.apk"
-          (cd "$RUNNER_TEMP/frosted-messenger" && sha256sum Frosted-Messenger-internal.apk > SHA256SUMS)
+          (cd "$RUNNER_TEMP/frosted-messenger" && sha256sum Frosted-Messenger-internal.apk > SHA256SUMS && cat SHA256SUMS)
+      - name: Save internal verified-build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Frosted-Messenger-internal
+          path: ${{ runner.temp }}/frosted-messenger/
+          if-no-files-found: error
+          retention-days: 7
+  launch:
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Frosted-Messenger-internal
+          path: ${{ runner.temp }}/frosted-messenger
       - name: Enable KVM for disposable emulator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -98,6 +120,8 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+      - name: Install the audio converter
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null
       - name: Android fresh install and launch smoke check
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -105,10 +129,36 @@ jobs:
           target: google_apis
           arch: x86_64
           disable-animations: true
-          script: bash tools/frosted-messenger/android-smoke.sh && python3 tools/frosted-messenger/android-alias-ui.py
+          script: bash tools/frosted-messenger/android-smoke.sh && python3 tools/frosted-messenger/android-alias-ui.py && python3 tools/frosted-messenger/android-unlock.py
+      - name: Save screenshots of the emulator run
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots-launch
+          path: /tmp/frozen-shots/
+          if-no-files-found: ignore
+          retention-days: 7
+  texting:
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Frosted-Messenger-internal
+          path: ${{ runner.temp }}/frosted-messenger
+      - name: Enable KVM for disposable emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Switch to Java 17 for the emulator SDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
       - name: Turn on SMS by tapping, on Android 15
-        # Also runs when the check above fails, so one run shows both results. The job still fails.
-        if: ${{ !cancelled() && steps.apk.outcome == 'success' }}
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
@@ -120,14 +170,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: screenshots
+          name: screenshots-texting
           path: /tmp/frozen-shots/
           if-no-files-found: ignore
-          retention-days: 7
-      - name: Save internal verified-build artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: Frosted-Messenger-internal
-          path: ${{ runner.temp }}/frosted-messenger/
-          if-no-files-found: error
           retention-days: 7

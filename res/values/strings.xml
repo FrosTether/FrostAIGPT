@@ -679,6 +679,14 @@
     <string name="preferences__display_settings">Display settings</string>
     <string name="preferences__choose_your_contact_entry_from_the_contacts_list">Choose your contact entry from the contacts list.</string>
     <string name="preferences__change_passphrase">Change passphrase</string>
+    <string name="preferences__key_refresh">New keys for secure chats every</string>
+    <string name="preferences__key_refresh_summary">%d minutes. Happens when you send a text, and uses about two carrier texts each way.</string>
+    <string name="preferences__device_unlock">Unlock with fingerprint or screen lock</string>
+    <string name="preferences__device_unlock_summary">Your passphrase keeps working. Needs Android 6 and a screen lock.</string>
+    <string name="DeviceUnlock_button">Use fingerprint or screen lock</string>
+    <string name="DeviceUnlock_unlock">Unlock your messages</string>
+    <string name="DeviceUnlock_use_passphrase">Enter your passphrase this time.</string>
+    <string name="DeviceUnlock_failed">This phone couldn’t turn that on.</string>
     <string name="preferences__change_your_passphrase">Change your passphrase</string>
     <string name="preferences__complete_key_exchanges">Complete key exchanges</string>
     <string name="preferences__enable_passphrase">Enable passphrase</string>

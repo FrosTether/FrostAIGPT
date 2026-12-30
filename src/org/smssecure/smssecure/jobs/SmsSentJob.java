@@ -8,6 +8,7 @@ import android.util.Log;
 import org.smssecure.smssecure.ApplicationContext;
 import org.smssecure.smssecure.crypto.MasterSecret;
 import org.smssecure.smssecure.crypto.SecurityEvent;
+import org.smssecure.smssecure.crypto.SessionClock;
 import org.smssecure.smssecure.crypto.storage.SilenceSessionStore;
 import org.smssecure.smssecure.database.DatabaseFactory;
 import org.smssecure.smssecure.database.EncryptingSmsDatabase;
@@ -96,7 +97,11 @@ public class SmsSentJob extends MasterSecretJob {
             Log.w(TAG, "Ending session...");
             SessionStore sessionStore = new SilenceSessionStore(context, masterSecret, record.getSubscriptionId());
             sessionStore.deleteAllSessions(record.getIndividualRecipient().getNumber());
+            SessionClock.ended(context, record.getSubscriptionId(), record.getIndividualRecipient().getNumber());
             SecurityEvent.broadcastSecurityUpdateEvent(context, record.getThreadId());
+          } else if (record != null && record.isKeyExchange() &&
+                     SessionClock.isQuiet(context, record.getSubscriptionId(), record.getIndividualRecipient().getNumber())) {
+            DatabaseFactory.getSmsDatabase(context).deleteMessage(messageId);
           }
 
           break;

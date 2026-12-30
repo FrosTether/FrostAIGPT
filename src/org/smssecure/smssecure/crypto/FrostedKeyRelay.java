@@ -2,6 +2,8 @@ package org.smssecure.smssecure.crypto;
 
 import android.util.Log;
 
+import org.smssecure.smssecure.BuildConfig;
+
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -15,6 +17,19 @@ public class FrostedKeyRelay implements PqRelay {
   private static final String TAG      = FrostedKeyRelay.class.getSimpleName();
   public  static final String BASE_URL = "https://frosted-keys.finux.tech/v1/";
   private static final int    MAX_BYTES = 16384;
+
+  /** The two-phone test runs server/keys-worker next to its emulators. Release builds only ever use BASE_URL. */
+  private static String baseUrl() {
+    if (BuildConfig.DEBUG) {
+      try {
+        String test = (String) Class.forName("android.os.SystemProperties").getMethod("get", String.class).invoke(null, "debug.frosted.keys");
+        if (test != null && !test.isEmpty()) return test;
+      } catch (Exception e) {
+        Log.w(TAG, e);
+      }
+    }
+    return BASE_URL;
+  }
 
   public static byte[] referenceOf(byte[] blob) {
     try {
@@ -35,7 +50,7 @@ public class FrostedKeyRelay implements PqRelay {
     byte[] reference = referenceOf(blob);
     HttpURLConnection connection = null;
     try {
-      connection = (HttpURLConnection) new URL(BASE_URL + hex(reference)).openConnection();
+      connection = (HttpURLConnection) new URL(baseUrl() + hex(reference)).openConnection();
       connection.setConnectTimeout(8000);
       connection.setReadTimeout(8000);
       connection.setRequestMethod("PUT");
@@ -49,7 +64,7 @@ public class FrostedKeyRelay implements PqRelay {
       if (code / 100 == 2) return reference;
       Log.w(TAG, "Key server refused upload: " + code);
     } catch (Exception e) {
-      Log.w(TAG, "Key server upload failed", e);
+      Log.w(TAG, "Key server upload failed: " + e, e);
     } finally {
       if (connection != null) connection.disconnect();
     }
@@ -61,7 +76,7 @@ public class FrostedKeyRelay implements PqRelay {
     for (int attempt = 0; attempt < 3; attempt++) {
       HttpURLConnection connection = null;
       try {
-        connection = (HttpURLConnection) new URL(BASE_URL + hex(reference)).openConnection();
+        connection = (HttpURLConnection) new URL(baseUrl() + hex(reference)).openConnection();
         connection.setConnectTimeout(8000);
         connection.setReadTimeout(8000);
         if (connection.getResponseCode() == 200) {
@@ -79,7 +94,7 @@ public class FrostedKeyRelay implements PqRelay {
           return null;
         }
       } catch (Exception e) {
-        Log.w(TAG, "Key server fetch failed", e);
+        Log.w(TAG, "Key server fetch failed: " + e, e);
       } finally {
         if (connection != null) connection.disconnect();
       }

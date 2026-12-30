@@ -20,6 +20,7 @@
                    android:layout_marginTop="30dp"/>
 
         <RelativeLayout
+            android:id="@+id/passphrase_row"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_below="@id/watermark">
@@ -49,6 +50,16 @@
                          android:paddingRight="10dp"
                          android:paddingBottom="5dp"/>
         </RelativeLayout>
+
+        <Button android:id="@+id/device_unlock"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_below="@id/passphrase_row"
+                android:layout_centerHorizontal="true"
+                android:layout_marginTop="24dp"
+                android:minHeight="48dp"
+                android:text="@string/DeviceUnlock_button"
+                android:visibility="gone"/>
 
     </RelativeLayout>
 

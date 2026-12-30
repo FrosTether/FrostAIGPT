@@ -135,9 +135,9 @@ public class MessageSender {
       OutgoingTextMessage newMessage;
 
       if (isSecure) {
-        newMessage = new OutgoingTextMessage(recipients, body, subscriptionId);
-      } else {
         newMessage = new OutgoingEncryptedMessage(recipients, body, subscriptionId);
+      } else {
+        newMessage = new OutgoingTextMessage(recipients, body, subscriptionId);
       }
 
       send(context, masterSecret, newMessage, threadId, true);

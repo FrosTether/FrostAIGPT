@@ -22,6 +22,7 @@ import com.klinker.android.send_message.Utils;
 import org.smssecure.smssecure.attachments.Attachment;
 import org.smssecure.smssecure.crypto.MasterSecret;
 import org.smssecure.smssecure.crypto.MmsCipher;
+import org.smssecure.smssecure.crypto.SessionClock;
 import org.smssecure.smssecure.crypto.storage.SilenceSignalProtocolStore;
 import org.smssecure.smssecure.database.DatabaseFactory;
 import org.smssecure.smssecure.database.MmsDatabase;
@@ -92,6 +93,7 @@ public class MmsSendJob extends SendJob {
 
       if (message.isSecure()) {
         Log.w(TAG, "Encrypting MMS...");
+        SessionClock.beforeSecureSend(context, masterSecret, message.getRecipients(), message.getSubscriptionId());
         pdu = getEncryptedMessage(masterSecret, pdu, message.getSubscriptionId());
         upgradedSecure = true;
       }
@@ -104,6 +106,7 @@ public class MmsSendJob extends SendJob {
 
       database.markAsSent(messageId, result.isUpgradedSecure());
       markAttachmentsUploaded(messageId, message.getAttachments());
+      if (message.isSecure()) SessionClock.afterSecureSend(context, masterSecret, message.getRecipients(), message.getSubscriptionId());
     } catch (UndeliverableMessageException | IOException e) {
       Log.w(TAG, e);
       database.markAsSentFailed(messageId);
