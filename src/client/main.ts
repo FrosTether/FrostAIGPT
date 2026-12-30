@@ -6,13 +6,14 @@ import { cleanKey, detectProvider, KEY_GUIDE } from "../../lib/keyhelp.ts";
 import { createSoundKey, openSoundKey, challengeMessage, sign, b64, SoundKeyError, type Identity } from "../../lib/fotr.ts";
 import { isPortalHost, isFrostItHost } from "../../lib/portal.ts";
 
-type ProviderId = "openai" | "anthropic" | "xai" | "gemini" | "meta";
+type ProviderId = "openai" | "anthropic" | "xai" | "gemini" | "meta" | "groq";
 const PROVIDERS: { id: ProviderId; label: string; color: string }[] = [
   { id: "anthropic", label: "Claude", color: "var(--anthropic)" },
   { id: "openai", label: "GPT", color: "var(--openai)" },
   { id: "xai", label: "Grok", color: "var(--xai)" },
   { id: "gemini", label: "Gemini", color: "var(--gemini)" },
   { id: "meta", label: "Muse", color: "var(--meta)" },
+  { id: "groq", label: "Groq", color: "var(--groq)" },
 ];
 const LABEL_COLOR: Record<string, string> = { ...Object.fromEntries(PROVIDERS.map((p) => [p.label, p.color])), FrostWAIV: "var(--waiv)", "Frozen AI": "#9fe8ff" };
 /** Frozen AI's merged answer: the question's final word, built from the other AIs' answers. */
@@ -153,18 +154,20 @@ const saveChain = () => { localStorage.setItem("fz_chain", JSON.stringify(chainS
 const modelCache: Partial<Record<ProviderId, string[]>> = {};
 // Easy mode (for seniors and first-timers): big text, one AI picked for you, no extra buttons.
 let easy = localStorage.getItem("fz_easy") === "1";
-const EASY_ORDER: ProviderId[] = ["gemini", "anthropic", "openai", "xai", "meta"];
+const EASY_ORDER: ProviderId[] = ["gemini", "anthropic", "openai", "xai", "meta", "groq"];
 const EASY_PREFER: Record<ProviderId, RegExp[]> = {
   anthropic: [/sonnet/, /opus/, /claude/],
   openai: [/^gpt-\d+(\.\d+)?(-[a-z]+)?$/, /^gpt-4o$/, /^gpt/],
   gemini: [/^gemini-[\d.]+-pro$/, /pro-latest$/, /pro/, /flash$/, /flash/],
   xai: [/^grok-\d[\w.]*$/, /grok/],
   meta: [/muse/, /./],
+  groq: [/llama-4-maverick/, /llama/, /gpt-oss-120b/, /gpt-oss/, /./],
 };
 // Model picking, made simple: only each AI's own chat models are offered, and the best one is
 // picked for you. A saved choice that isn't a chat model (an agent or preview build) is dropped.
 const FAMILY: Record<ProviderId, RegExp> = {
   openai: /^(gpt-|o[134](?:-|$))/i, anthropic: /^claude-/i, gemini: /^gemini-/i, xai: /^grok-/i, meta: /^(?:meta[.\/-])?(muse|llama)/i,
+  groq: /^(?!.*(whisper|orpheus|tts|playai|guard|compound|distil))[\w.\/:-]+$/i,
 };
 const NOT_CHAT = /embed|image|audio|tts|vision-only|transcrib|realtime|whisper|search|moderation|instruct-|native-audio|code-interpreter|computer-use|deep-research|video|live-|robotics/i;
 function chatModels(id: ProviderId, list: string[]): string[] {
@@ -652,7 +655,7 @@ function checkWAIV(){
     const chosen=rows[index];
     chosen.row.classList.add("waiv-first");
     list.prepend(chosen.row);
-    status.textContent=results.filter(r=>r.model).length+" of 5 listed a chat model. Suggested "+PROVIDERS[index].label+" ("+out.reason+").";
+    status.textContent=results.filter(r=>r.model).length+" of "+PROVIDERS.length+" listed a chat model. Suggested "+PROVIDERS[index].label+" ("+out.reason+").";
   });
 }
 

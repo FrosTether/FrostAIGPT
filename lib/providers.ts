@@ -223,7 +223,48 @@ export const ADAPTERS: Record<ProviderId, Adapter> = {
     listModels: (key) => ({ url: "https://api.meta.ai/v1/models", init: { headers: { authorization: `Bearer ${key}` } } }),
     parseModels: (j) => (j.data ?? j.models ?? []).map((m: any) => m.id ?? m.name).filter(Boolean),
   },
+
+  // Groq: very fast hosted open models (Meta's Llama, gpt-oss, Qwen, Kimi) on an OpenAI-compatible
+  // endpoint. Auto sends quick questions here first (Jacob, Dec 30: "add grok meta ... also groq").
+  groq: {
+    id: "groq",
+    label: "Groq",
+    historyChars: 200_000,
+    build: (key, i) => ({
+      url: "https://api.groq.com/openai/v1/chat/completions",
+      init: json(
+        {
+          model: i.model,
+          max_tokens: i.maxOutputTokens,
+          messages: [
+            { role: "system", content: i.system },
+            ...i.history.map((t) =>
+              // Only Groq's vision models (Llama 4) take pictures; the rest get the text alone.
+              t.role === "user" && t.images?.length && groqSeesImages(i.model)
+                ? { role: "user", content: [{ type: "text", text: t.text }, ...t.images.map((m) => ({ type: "image_url", image_url: { url: `data:${m.mime};base64,${m.data}` } }))] }
+                : { role: t.role, content: t.text }),
+          ],
+        },
+        { authorization: `Bearer ${key}` },
+      ),
+    }),
+    parse: (j, model) => ({
+      provider: "groq",
+      model: j.model ?? model,
+      text: j.choices?.[0]?.message?.content ?? "",
+      inputTokens: j.usage?.prompt_tokens ?? null,
+      outputTokens: j.usage?.completion_tokens ?? null,
+    }),
+    listModels: (key) => ({ url: "https://api.groq.com/openai/v1/models", init: { headers: { authorization: `Bearer ${key}` } } }),
+    // Chat models only: no speech, guard or tool-only systems.
+    parseModels: (j) => (j.data ?? []).filter((m: any) => m?.active !== false).map((m: any) => m.id).filter((id: any) => typeof id === "string" && !GROQ_NOT_CHAT.test(id)),
+  },
 };
+
+/** Groq models that aren't for chat (speech, safety classifiers, agent systems). */
+export const GROQ_NOT_CHAT = /whisper|orpheus|tts|playai|guard|safeguard|compound|distil/i;
+/** Groq's vision models: Llama 4 (and anything Groq names "vision"). */
+export const groqSeesImages = (model: string) => /llama-4|vision/i.test(model);
 
 /** Anthropic and Gemini require alternating roles; join consecutive same-role turns. */
 export function mergeRoles(history: Turn[]): Turn[] {
@@ -265,7 +306,7 @@ export class ProviderError extends Error {
 export function redact(text: string, secrets: string[]): string {
   let out = text;
   for (const s of secrets) if (s && s.length >= 8) out = out.split(s).join("[redacted]");
-  return out.replace(/(sk-[A-Za-z0-9_-]{8})[A-Za-z0-9_-]+/g, "$1…").replace(/AIza[0-9A-Za-z_-]{20,}/g, "AIza…");
+  return out.replace(/(sk-[A-Za-z0-9_-]{8})[A-Za-z0-9_-]+/g, "$1…").replace(/AIza[0-9A-Za-z_-]{20,}/g, "AIza…").replace(/(gsk_[A-Za-z0-9]{4})[A-Za-z0-9]+/g, "$1…");
 }
 
 export interface CallOpts {
@@ -331,6 +372,7 @@ const BILLING: Record<ProviderId, [string, string]> = {
   xai: ["xAI", "console.x.ai"],
   gemini: ["Google", "aistudio.google.com/apikey"],
   meta: ["Meta", "dev.meta.ai"],
+  groq: ["Groq", "console.groq.com/settings/billing"],
 };
 
 /** Turn a provider failure into a plain next step for the person. */

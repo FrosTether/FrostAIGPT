@@ -48,12 +48,12 @@ FrozenGPT is an installable web app: it has a manifest, icons, a service worker 
 
 | Name | Kind | Notes |
 |---|---|---|
-| `DB` | D1 binding | migrations in `db/` (0001–0015, applied in order) |
+| `DB` | D1 binding | migrations in `db/` (0001–0017, applied in order; 0017 lets the usage ledger record Groq) |
 | `FINUX_VAULT` | secret | 32-byte hex; encrypts saved API keys. Never regenerate it. |
 | `OWNER_USER_IDS` | var | comma-separated `fk_…` account IDs |
 | `MODEL_PRICES` | var | JSON, cents per million tokens: `{"openai:<model>":[in,out]}` |
 | `INCLUDED_USAGE` | var, optional | `on` lets Light and Pro spend their included usage on the owner's keys (priced models only) |
-| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `XAI_API_KEY`, `GEMINI_API_KEY`, `META_API_KEY` | secrets, optional | owner only; customers always use their own keys |
+| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `XAI_API_KEY`, `GEMINI_API_KEY`, `META_API_KEY`, `GROQ_API_KEY` | secrets, optional | owner only; customers always use their own keys |
 | `STRIPE_WEBHOOK_SECRET` | secret | required for either Stripe mode |
 | `STRIPE_PAYMENT_LINK`, `STRIPE_PAYMENT_LINK_ID` | vars | Pro buy.stripe.com URL and its matching plink_ identifier |
 | `STRIPE_PORTAL_LINK` | var | Stripe portal login URL for Payment Link customers |
@@ -83,6 +83,17 @@ Frozen AI is the engine under **Auto**, the default system. It isn't a model you
 3. **Learns from 👍 and 👎.** Each person's votes move which AI it picks for that kind of question (writing, code, visual, critique, ideas, general). Votes are sealed per person in `frozen_learn` (AES-GCM under `FINUX_VAULT`, migration 0015) and never pooled. `GET /api/frozen` shows what it learned, `DELETE /api/frozen` forgets it.
 
 Until the real model (FrosTether/frozen-ai) is online, a **stand-in** does this: routing uses the question's kind and the person's votes (free, no AI call), and the first AI it picked writes the merged answer on the person's own key (one extra call). Set `FROZEN_AI_URL` to the real server and both steps go to it, falling back to the stand-in if it's down. Code: `lib/frozen.ts`.
+
+### The AIs Auto can pick
+
+Six AIs, each on the person's own key: Claude, GPT, **Grok** (xAI), Gemini, **Muse** (Meta's own models) and **Groq** (very fast hosted open models, Meta's **Llama** first, then gpt-oss). Groq keys start `gsk_` and come from console.groq.com/keys.
+
+Auto, rebuilt Dec 30 (`lib/frozen.ts`, used by both Gemini's plan and Frozen AI's routing):
+
+- **Profiles.** Each AI has a short "good at" line and a speed (`PROFILES`). Gemini's planner and the real Frozen AI router both see them.
+- **Quick lane.** A short plain question (chat or ideas, 280 characters or less, no code, files or Build) goes to Groq first. A person's 👎 on Groq for that kind of question can still move it back.
+- **Second opinion from another company.** When two AIs answer, the second is from a different family (Muse and Llama on Groq count as Meta; gpt-oss on Groq counts as OpenAI).
+- **Skip failing AIs.** An AI whose last two calls on that account in the last 15 minutes both failed (bad key, no credits) is left out, unless it's the only one. Retrying the same question still goes to the same AIs.
 
 On **Free**, Auto is the only system. Choosing the AIs yourself (one on its own, side by side, chains, Runner) is part of Light and Pro (`pickModels` in `lib/plans.ts`). FrostWAIV on its own, Cookie and the MCP tool are unchanged.
 

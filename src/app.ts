@@ -17,7 +17,7 @@ import { chooseKey, pacedBudgetCents, claim, settle, priceOf, costCents, monthSt
 import { ADAPTERS, ask, listModels, explainFailure, generateImage, imageModels, IMAGE_PROVIDERS, type ImageProvider, type Turn, type Img } from "../lib/providers.ts";
 import { seal, open } from "../lib/vault.ts";
 import { CONTEXT_CHARS, PLANNER_LABEL, briefLine, planWithGemini, plannerModel, type GeminiPlan } from "../lib/gemini-plan.ts";
-import { FROZEN_ID, FROZEN_LABEL, MERGE_PROMPT, loadLearned, recordVote, forgetLearned, mergeWithFrozen, route as frozenRoute, type Route as FrozenRoute } from "../lib/frozen.ts";
+import { FROZEN_ID, FROZEN_LABEL, MERGE_PROMPT, loadLearned, recordVote, forgetLearned, mergeWithFrozen, failingAIs, healthy, route as frozenRoute, type Route as FrozenRoute } from "../lib/frozen.ts";
 import { intentOf } from "./client/waiv-route.ts";
 import { signBlob, openBlob, pkceS256, allowedRedirect, SCOPE, CODE_MS, ACCESS_MS, REFRESH_MS, REQUEST_MS, VERIFIER_RE, CHALLENGE_RE } from "../lib/oauth.ts";
 import { connectorName, connectorUrl, CONNECTOR_PREFIX, MAX_CONNECTORS, MCP_PROVIDERS, PRESETS, type Connector } from "../lib/connectors.ts";
@@ -46,6 +46,7 @@ export interface Env extends PayEnv, DinoSettings {
   /** Optional: the Gemini model that plans, when the person hasn't picked one. Default gemini-2.5-flash. */
   GEMINI_PLANNER_MODEL?: string;
   META_API_KEY?: string;
+  GROQ_API_KEY?: string;
   GITHUB_TOKEN?: string; // owner source panel: fine-grained token for this repo only
   SOURCE_REPO?: string; // default FrosTether/FrostAIGPT
   SOURCE_BRANCH?: string; // default main
@@ -58,7 +59,7 @@ export interface Env extends PayEnv, DinoSettings {
 export interface Assets { local?: Record<string, string>; html: string; js: string; css: string; sw?: string; manifest?: string; icons?: Record<string, string>; cookie?: { html: string; js: string; css: string } }
 export interface Deps { fetchImpl?: typeof fetch; now?: () => number }
 
-const PROVIDERS: ProviderId[] = ["openai", "anthropic", "xai", "gemini", "meta"];
+const PROVIDERS: ProviderId[] = ["openai", "anthropic", "xai", "gemini", "meta", "groq"];
 const SESSION_DAYS = 30;
 const CHALLENGE_MS = 120_000;
 const MAX_PENDING = 200;
@@ -504,7 +505,8 @@ async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: D
     // Only AIs that can answer on this account: its own key, or the owner's server keys for the owner.
     const usable: ProviderPick[] = [];
     for (const p of unique) if ((await userKey(db, env, user.id, p.id)) || (plan.id === "owner" && env[ENV_KEY[p.id]])) usable.push(p);
-    const candidates = usable.length ? usable : unique;
+    // Skip an AI whose last two calls here failed (bad key, out of credits), unless it's the only one.
+    const candidates = healthy(usable.length ? usable : unique, already ? new Set() : await failingAIs(db, user.id, now));
     // The same question asked again (a double tap, a dropped connection) goes to the same AIs.
     const before = already ? (await db.prepare(`SELECT provider FROM usage_ledger WHERE user_id=? AND request_id=?`).bind(user.id, requestId).all<{ provider: string }>()).results.map((r) => r.provider) : [];
     const learned = await loadLearned(db, env.FINUX_VAULT, user.id);
@@ -719,8 +721,10 @@ const MCP_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26"];
 const EASY_PREFER: Record<ProviderId, RegExp[]> = {
   anthropic: [/sonnet/, /opus/, /claude/], openai: [/^gpt-5(\.\d+)?$/, /^gpt-5/, /^gpt-4o$/, /^gpt/],
   gemini: [/flash$/, /flash/, /pro/], xai: [/^grok-\d[\w.]*$/, /grok/], meta: [/muse/, /./],
+  // Groq: Meta's Llama first (Jacob asked for Llama), then OpenAI's open gpt-oss.
+  groq: [/llama-4-maverick/, /llama/, /gpt-oss-120b/, /gpt-oss/, /./],
 };
-const AI_NAMES: Record<string, ProviderId> = { claude: "anthropic", gpt: "openai", grok: "xai", gemini: "gemini", muse: "meta" };
+const AI_NAMES: Record<string, ProviderId> = { claude: "anthropic", gpt: "openai", grok: "xai", gemini: "gemini", muse: "meta", groq: "groq", llama: "groq" };
 
 function origin(env: Env, url: URL): string {
   const p = typeof env.PUBLIC_URL === "string" && /^https:\/\/[^/\s]+$/.test(env.PUBLIC_URL) ? env.PUBLIC_URL : url.origin;
@@ -871,8 +875,8 @@ const MCP_TOOLS = [
   {
     name: "ask_finux",
     title: "Ask Finux",
-    description: "Ask the person's own AIs in Finux (Frost.it) a question and get their answers. Use ai='team' to ask every AI they have a key for side by side, or name one: claude, gpt, grok, gemini, muse. The question and answers are saved in their Finux history.",
-    inputSchema: { type: "object", properties: { question: { type: "string", description: "The question or task.", maxLength: MAX_PROMPT }, ai: { type: "string", enum: ["auto", "team", "claude", "gpt", "grok", "gemini", "muse"], description: "Which AI to ask. auto picks one; team asks all." } }, required: ["question"], additionalProperties: false },
+    description: "Ask the person's own AIs in Finux (Frost.it) a question and get their answers. Use ai='team' to ask every AI they have a key for side by side, or name one: claude, gpt, grok, gemini, muse, llama (on Groq). The question and answers are saved in their Finux history.",
+    inputSchema: { type: "object", properties: { question: { type: "string", description: "The question or task.", maxLength: MAX_PROMPT }, ai: { type: "string", enum: ["auto", "team", "claude", "gpt", "grok", "gemini", "muse", "llama", "groq"], description: "Which AI to ask. auto picks one; team asks all." } }, required: ["question"], additionalProperties: false },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true, idempotentHint: false },
     securitySchemes: SECURITY,
   },
@@ -908,7 +912,7 @@ async function callTool(env: Env, db: D1Like, user: User, name: string, args: an
   const plan = await loadPlan(db, env, user.id, now);
   const isOwner = ownerIds(env).has(user.id);
   const keyFor = async (p: ProviderId) => (await userKey(db, env, user.id, p)) ?? (isOwner ? ((env[ENV_KEY[p]] as string | undefined) ?? null) : null);
-  const order: ProviderId[] = ["anthropic", "openai", "gemini", "xai", "meta"];
+  const order: ProviderId[] = ["anthropic", "openai", "gemini", "xai", "meta", "groq"];
   const want = String(args?.ai ?? "auto");
   if (!["auto", "team"].includes(want) && !Object.hasOwn(AI_NAMES, want)) return text("Unknown AI.", true);
   const candidates = Object.hasOwn(AI_NAMES, want) ? [AI_NAMES[want]] : order;
@@ -1282,7 +1286,7 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
       return json(200, { keys: keys.results.map((k) => k.service).filter((k) => PROVIDERS.includes(k as ProviderId)) });
     }
     // Save a key. PUT /api/keys/<provider>, or POST /api/keys/auto to tell the provider from the key itself.
-    const keyMatch = path.match(/^\/api\/keys\/(openai|anthropic|xai|gemini|meta)$/);
+    const keyMatch = path.match(/^\/api\/keys\/(openai|anthropic|xai|gemini|meta|groq)$/);
     if ((keyMatch && req.method === "PUT") || (req.method === "POST" && path === "/api/keys/auto")) {
       if (!env.FINUX_VAULT) return err(503, "Key storage isn't set up on this server yet.");
       const { key } = await body<{ key: string }>(req);
@@ -1345,7 +1349,7 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
       return json(200, { ok: true });
     }
 
-    const modelsMatch = path.match(/^\/api\/models\/(openai|anthropic|xai|gemini|meta)$/);
+    const modelsMatch = path.match(/^\/api\/models\/(openai|anthropic|xai|gemini|meta|groq)$/);
     if (modelsMatch && req.method === "GET") {
       const provider = modelsMatch[1] as ProviderId;
       const key = (await userKey(db, env, user.id, provider)) ?? (isOwner ? (env[ENV_KEY[provider]] as string | undefined) ?? null : null);

@@ -76,15 +76,71 @@ export async function forgetLearned(db: D1Like, owner: string) {
   await db.prepare(`DELETE FROM frozen_learn WHERE owner=?`).bind(owner).run();
 }
 
+// ---------- Auto, rebuilt (Jacob, Dec 30: "Add grok meta and auto should be redone also groq") ----------
+// 1. Each AI has a short profile, which both routers (Frozen AI's and Gemini's planner) see.
+// 2. Quick questions go to the fastest AI first (Groq), unless the person's 👎 say otherwise.
+// 3. A second opinion comes from a different family, so two answers aren't the same model twice.
+// 4. An AI whose last two calls on this account failed (bad key, no credits) is skipped for a while.
+
+/** What each AI is good at, in a few words, and how fast it usually answers. */
+export const PROFILES: Record<ProviderId, { good: string; speed: "fastest" | "fast" | "normal" }> = {
+  anthropic: { good: "careful writing, long documents, code review", speed: "normal" },
+  openai: { good: "code, step-by-step reasoning, general help", speed: "normal" },
+  gemini: { good: "pictures, long context, everyday questions", speed: "fast" },
+  xai: { good: "blunt critique, counterarguments, current events", speed: "fast" },
+  meta: { good: "ideas and casual chat (Meta's Muse)", speed: "fast" },
+  groq: { good: "very fast short answers on Meta's Llama and other open models", speed: "fastest" },
+};
+/** Which family a model is from: a second opinion from the same family adds little. Groq hosts other makers' models. */
+export function familyOf(c: Candidate): string {
+  if (c.id !== "groq") return c.id;
+  return /llama/i.test(c.model) ? "meta" : /gpt-oss/i.test(c.model) ? "openai" : `groq:${c.model.split("/")[0]}`;
+}
+/** The AI quick questions go to first. */
+export const QUICK_FIRST: ProviderId = "groq";
+const QUICK_BONUS = 5; // enough to lead the table; strong 👎 (up to -4) can still pull it back down
+
+/** A short, plain question that doesn't need a big model: a fact, a chat line, a quick idea. */
+export function isQuick(prompt: string, intent: string, build = false, picture = false): boolean {
+  return !build && !picture && (intent === "general" || intent === "ideas") && prompt.trim().length <= 280 && !/```|\n\s*\n/.test(prompt);
+}
+
 /** Rank the candidates for this kind of question: the built-in order, moved by the person's own votes. */
-export function rank(cands: Candidate[], intent: string, l: Learned): Candidate[] {
+export function rank(cands: Candidate[], intent: string, l: Learned, quick = false): Candidate[] {
   const order = (ordering[intent] ?? ordering.general) as ProviderId[];
   const score = (id: ProviderId) => {
-    const base = order.length - Math.max(0, order.indexOf(id)); // 5 for first, 1 for last
+    const at = order.indexOf(id);
+    const base = at < 0 ? 0 : order.length - at; // 6 for first, 1 for last, 0 if not in the table
     const [up, down] = l.s[intent]?.[id] ?? [0, 0];
-    return base + (4 * (up - down)) / (up + down + 2);
+    return base + (quick && id === QUICK_FIRST ? QUICK_BONUS : 0) + (4 * (up - down)) / (up + down + 2);
   };
   return cands.map((c, i) => ({ c, s: score(c.id), i })).sort((a, b) => b.s - a.s || a.i - b.i).map((x) => x.c);
+}
+
+/** The top n, but each extra pick from a family not already picked when one is available. */
+export function spread(ranked: Candidate[], n: number): Candidate[] {
+  const out: Candidate[] = [];
+  for (const c of ranked) {
+    if (out.length >= n) break;
+    if (!out.some((p) => familyOf(p) === familyOf(c))) out.push(c);
+  }
+  for (const c of ranked) { if (out.length >= n) break; if (!out.includes(c)) out.push(c); }
+  return out;
+}
+
+/** AIs whose last two calls on this account, in the last 15 minutes, both failed. Auto leaves them out for now. */
+export async function failingAIs(db: D1Like, owner: string, now: number): Promise<Set<ProviderId>> {
+  const r = await db.prepare(`SELECT provider, status FROM usage_ledger WHERE user_id=? AND created>=? ORDER BY created DESC, id DESC LIMIT 60`)
+    .bind(owner, now - 15 * 60_000).all<{ provider: ProviderId; status: string }>().catch(() => ({ results: [] as { provider: ProviderId; status: string }[] }));
+  const seen = new Map<ProviderId, string[]>();
+  for (const row of r.results) { const s = seen.get(row.provider) ?? []; if (s.length < 2) s.push(row.status); seen.set(row.provider, s); }
+  return new Set([...seen].filter(([, s]) => s.length === 2 && s.every((x) => x === "failed")).map(([id]) => id));
+}
+
+/** Leave out failing AIs, but never all of them: with nothing left, try them all again. */
+export function healthy<T extends { id: ProviderId }>(cands: T[], failing: Set<ProviderId>): T[] {
+  const ok = cands.filter((c) => !failing.has(c.id));
+  return ok.length ? ok : cands;
 }
 
 /** How many AIs a question is worth: one for easy questions, two for harder ones. */
@@ -141,19 +197,21 @@ export async function route(a: {
   picture: boolean; build: boolean; learned: Learned; fetchImpl?: typeof fetch;
 }): Promise<Route> {
   const intent = intentOf(a.prompt, a.picture, a.build);
-  const ranked = rank(a.candidates, intent, a.learned);
+  const quick = isQuick(a.prompt, intent, a.build, a.picture);
+  const ranked = rank(a.candidates, intent, a.learned, quick);
   const cap = Math.max(1, Math.min(a.maxProviders, ranked.length));
   if (endpoint(a.env)) {
     try {
       const menu = ranked.map((c) => {
         const [up, down] = a.learned.s[intent]?.[c.id] ?? [0, 0];
-        return { id: c.id, name: ADAPTERS[c.id].label, liked: up, disliked: down };
+        return { id: c.id, name: ADAPTERS[c.id].label, model: c.model, goodAt: PROFILES[c.id].good, speed: PROFILES[c.id].speed, liked: up, disliked: down };
       });
       const text = await callFrozen(a.env, a.owner,
         "You are Frozen AI, the router for Liberty. Pick which AIs should answer the question, best first, " +
         `at most ${cap}. Use one for easy questions and more only when another view would really help. ` +
+        "For a quick fact or chat line, pick the fastest AI. For a second opinion, pick one from a different company. " +
         'Reply with JSON only: {"use":["id",...],"reason":"a few words"}.',
-        JSON.stringify({ kind: intent, ais: menu, question: a.prompt.slice(0, 2000) }), 200, 8_000, a.fetchImpl);
+        JSON.stringify({ kind: intent, quick, ais: menu, question: a.prompt.slice(0, 2000) }), 200, 8_000, a.fetchImpl);
       const j = JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1));
       const use: unknown[] = Array.isArray(j?.use) ? j.use : [];
       const picks = [...new Set(use)].map((id) => ranked.find((c) => c.id === id)).filter((c): c is Candidate => !!c).slice(0, cap);
@@ -162,7 +220,9 @@ export async function route(a: {
   }
   const n = Math.min(cap, fanOut(a.prompt, intent, a.build));
   const voted = Object.values(a.learned.s[intent] ?? {}).some((c) => c && c[0] + c[1] > 0);
-  return { picks: ranked.slice(0, n), intent, by: "stand-in", reason: voted ? `${intent}, from your 👍 and 👎` : intent };
+  const picks = spread(ranked, n);
+  const why = quick && picks[0]?.id === QUICK_FIRST ? "quick question, fastest AI" : voted ? `${intent}, from your 👍 and 👎` : intent;
+  return { picks, intent, by: "stand-in", reason: why };
 }
 
 export const MERGE_PROMPT =
