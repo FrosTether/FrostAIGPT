@@ -34,6 +34,7 @@ export function cleanKey(raw: unknown): string {
 export function detectProvider(key: string): ProviderId | null {
   if (/^sk-ant-/.test(key)) return "anthropic";
   if (/^xai-/.test(key)) return "xai";
+  if (/^gsk_[A-Za-z0-9]{20,}$/.test(key)) return "groq";
   if (/^AIza[0-9A-Za-z_-]{20,}$/.test(key)) return "gemini";
   if (/^sk-(proj-|svcacct-|admin-)?[A-Za-z0-9_-]{16,}$/.test(key)) return "openai";
   return null;

@@ -36,13 +36,17 @@ function fakeFetch() {
     }
     if (url.includes("api.anthropic.com/v1/messages")) return Response.json({ model: "m1", content: [{ type: "text", text: globalThis.__labelled ? "[Claude] claude says hi" : "claude says hi" }], usage: { input_tokens: 100, output_tokens: 50 } });
     if (url.includes("api.meta.ai/v1/chat/completions")) return Response.json({ model: "m1", choices: [{ message: { content: "muse says hi" } }], usage: { prompt_tokens: 100, completion_tokens: 50 } });
+    if (url.includes("api.groq.com/openai/v1/chat/completions")) {
+      if (globalThis.__failGroq) return new Response("{}", { status: 401 });
+      return Response.json({ model: "meta-llama/llama-4-maverick-17b-128e-instruct", choices: [{ message: { content: "llama says hi" } }], usage: { prompt_tokens: 100, completion_tokens: 50 } });
+    }
     if (url.includes("api.x.ai/v1/chat/completions")) return Response.json({ model: "m1", choices: [{ message: { content: "grok says hi" } }], usage: { prompt_tokens: 100, completion_tokens: 50 } });
     if (url === "https://raw.githubusercontent.com/FrosTether/frost-qore/main/README.md") return new Response("# frost-qore\nhello");
     return new Response("not found", { status: 404 });
   }) as unknown as typeof fetch;
   return { f, calls };
 }
-declare global { var __plannerReply: string | undefined; var __failOpenAI: boolean | undefined; var __credits429: boolean | undefined; var __labelled: boolean | undefined; }
+declare global { var __failGroq: boolean | undefined; var __plannerReply: string | undefined; var __failOpenAI: boolean | undefined; var __credits429: boolean | undefined; var __labelled: boolean | undefined; }
 
 class Browser {
   cookie = "";
@@ -1137,4 +1141,55 @@ test("Auto: GEMINI_PLANNER_KEY plans for people without their own Gemini key", a
     assert.equal(s.calls.find((c) => c.url.includes(":generateContent"))?.key, "AIza-planner-key-000");
     assert.equal(s.calls.filter((c) => c.url.includes("api.openai.com/v1/responses")).at(-1)?.body.max_output_tokens, 200);
   } finally { globalThis.__plannerReply = undefined; }
+});
+
+// ---------- Auto, rebuilt (Dec 30): Grok, Meta's Muse and Llama on Groq, quick lane, spread, skip failing AIs ----------
+test("Auto: a quick question goes to Groq first, a code question gets a second opinion from another company", async () => {
+  const s = await setup({ GROQ_API_KEY: "gsk_owner0groq0key0000000000", XAI_API_KEY: "xai-owner-key-000000", META_API_KEY: "meta-owner-key-0000" });
+  const all = [{ id: "openai", model: "m1" }, { id: "anthropic", model: "m1" }, { id: "xai", model: "m1" }, { id: "meta", model: "m1" }, { id: "groq", model: "meta-llama/llama-4-maverick-17b-128e-instruct" }];
+  const quick = await s.ob.req("/api/ask", { body: { room: "private", prompt: "what's the capital of Ohio?", requestId: uuid(), providers: all, mode: "frozen" } });
+  assert.equal(quick.status, 200);
+  assert.deepEqual(quick.json.frozen.picked, ["groq"]);
+  assert.equal(quick.json.frozen.reason, "quick question, fastest AI");
+  assert.equal(quick.json.results[0].text, "llama says hi");
+  const groqCall = s.calls.find((c) => c.url.includes("api.groq.com"))!;
+  assert.equal(groqCall.key, "gsk_owner0groq0key0000000000");
+  assert.equal(groqCall.body.model, "meta-llama/llama-4-maverick-17b-128e-instruct");
+  // A code question isn't "quick": GPT leads, and the second pick is from a different company.
+  const code = await s.ob.req("/api/ask", { body: { room: "private", prompt: "debug this python code", requestId: uuid(), providers: all, mode: "frozen" } });
+  assert.equal(code.json.frozen.picked.length, 2);
+  assert.equal(code.json.frozen.picked[0], "openai");
+  assert.notEqual(code.json.frozen.picked[1], "openai");
+  // Grok and Muse still answer when picked by name.
+  const grok = await s.ob.req("/api/ask", { body: { room: "private", prompt: "critique this plan", requestId: uuid(), providers: [{ id: "xai", model: "m1" }], mode: "solo" } });
+  assert.equal(grok.json.results[0].text, "grok says hi");
+});
+
+test("Auto: an AI whose last two calls failed is skipped for a while, unless it's the only one", async () => {
+  const s = await setup({ GROQ_API_KEY: "gsk_owner0groq0key0000000000" });
+  const both = [{ id: "anthropic", model: "m1" }, { id: "groq", model: "m1" }];
+  globalThis.__failGroq = true;
+  try {
+    for (let i = 0; i < 2; i++) {
+      const r = await s.ob.req("/api/ask", { body: { room: "private", prompt: "hello there", requestId: uuid(), providers: both, mode: "frozen" } });
+      assert.deepEqual(r.json.frozen.picked, ["groq"]);
+      assert.equal(r.json.results[0].ok, false);
+    }
+    // Groq failed twice in a row on this account: Auto sends the next quick question to Claude.
+    const next = await s.ob.req("/api/ask", { body: { room: "private", prompt: "hello there", requestId: uuid(), providers: both, mode: "frozen" } });
+    assert.deepEqual(next.json.frozen.picked, ["anthropic"]);
+    assert.equal(next.json.results[0].ok, true);
+    // With Groq as the only AI, it's still tried.
+    const only = await s.ob.req("/api/ask", { body: { room: "private", prompt: "hello there", requestId: uuid(), providers: [{ id: "groq", model: "m1" }], mode: "frozen" } });
+    assert.deepEqual(only.json.frozen.picked, ["groq"]);
+  } finally { globalThis.__failGroq = undefined; }
+});
+
+test("Groq keys: the key and model routes accept Groq, and model lists come back", async () => {
+  const s = await setup();
+  const saved = await s.ob.req("/api/keys/groq", { method: "PUT", body: { key: "gsk_member0groq0key0000000000" } });
+  assert.ok([200, 204].includes(saved.status), `save status ${saved.status}`);
+  const models = await s.ob.req("/api/models/groq");
+  assert.equal(models.status, 200);
+  assert.ok(Array.isArray(models.json.models));
 });

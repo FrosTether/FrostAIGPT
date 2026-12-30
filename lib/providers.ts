@@ -58,7 +58,8 @@ function openAICompatible(id: ProviderId, label: string, base: string, historyCh
           messages: [
             { role: "system", content: i.system },
             ...i.history.map((t) =>
-              t.role === "user" && t.images?.length
+              // On Groq only the vision models (Llama 4) take pictures; the rest get the text alone.
+              t.role === "user" && t.images?.length && (id !== "groq" || groqSeesImages(i.model))
                 ? { role: "user", content: [{ type: "text", text: t.text }, ...t.images.map((m) => ({ type: "image_url", image_url: { url: `data:${m.mime};base64,${m.data}` } }))] }
                 : { role: t.role, content: t.text }),
           ],
@@ -74,9 +75,16 @@ function openAICompatible(id: ProviderId, label: string, base: string, historyCh
       outputTokens: j.usage?.completion_tokens ?? null,
     }),
     listModels: (key) => ({ url: id === "github" ? "https://models.github.ai/catalog/models" : `${base}/models`, init: { headers: { authorization: `Bearer ${key}` } } }),
-    parseModels: (j) => (Array.isArray(j) ? j : (j.data ?? j.models ?? [])).map((m: any) => m.id ?? m.name).filter(Boolean),
+    parseModels: (j) => (Array.isArray(j) ? j : (j.data ?? j.models ?? []))
+      .filter((m: any) => id !== "groq" || (m?.active !== false && !GROQ_NOT_CHAT.test(String(m?.id ?? ""))))
+      .map((m: any) => m.id ?? m.name).filter(Boolean),
   };
 }
+
+/** Groq models that aren't for chat (speech, safety classifiers, agent systems). */
+export const GROQ_NOT_CHAT = /whisper|orpheus|tts|playai|guard|safeguard|compound|distil/i;
+/** Groq's vision models: Llama 4 (and anything Groq names "vision"). */
+export const groqSeesImages = (model: string) => /llama-4|vision/i.test(model);
 
 export const ADAPTERS: Record<ProviderId, Adapter> = {
   openai: {
@@ -304,7 +312,7 @@ export class ProviderError extends Error {
 export function redact(text: string, secrets: string[]): string {
   let out = text;
   for (const s of secrets) if (s && s.length >= 8) out = out.split(s).join("[redacted]");
-  return out.replace(/(sk-[A-Za-z0-9_-]{8})[A-Za-z0-9_-]+/g, "$1…").replace(/AIza[0-9A-Za-z_-]{20,}/g, "AIza…");
+  return out.replace(/(sk-[A-Za-z0-9_-]{8})[A-Za-z0-9_-]+/g, "$1…").replace(/AIza[0-9A-Za-z_-]{20,}/g, "AIza…").replace(/(gsk_[A-Za-z0-9]{4})[A-Za-z0-9]+/g, "$1…");
 }
 
 export interface CallOpts {

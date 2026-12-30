@@ -164,7 +164,7 @@ const EASY_PREFER: Record<ProviderId, RegExp[]> = {
   gemini: [/^gemini-[\d.]+-pro$/, /pro-latest$/, /pro/, /flash$/, /flash/],
   xai: [/^grok-\d[\w.]*$/, /grok/],
   meta: [/muse/, /./],
-  groq: [/llama-3\.3-70b/, /llama/, /./],
+  groq: [/llama-4-maverick/, /llama/, /gpt-oss-120b/, /gpt-oss/, /./],
   deepseek: [/deepseek-chat/, /./],
   github: [/gpt-4\.1$/, /gpt/, /./],
   mistral: [/mistral-large-latest/, /large/, /./],

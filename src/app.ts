@@ -14,7 +14,7 @@ import { chooseKey, pacedBudgetCents, claim, settle, priceOf, costCents, monthSt
 import { ADAPTERS, ask, listModels, explainFailure, generateImage, imageModels, IMAGE_PROVIDERS, type ImageProvider, type Turn, type Img } from "../lib/providers.ts";
 import { seal, open } from "../lib/vault.ts";
 import { CONTEXT_CHARS, PLANNER_LABEL, briefLine, planWithGemini, plannerModel, type GeminiPlan } from "../lib/gemini-plan.ts";
-import { FROZEN_ID, FROZEN_LABEL, MERGE_PROMPT, loadLearned, recordVote, forgetLearned, mergeWithFrozen, route as frozenRoute, type Route as FrozenRoute } from "../lib/frozen.ts";
+import { FROZEN_ID, FROZEN_LABEL, MERGE_PROMPT, loadLearned, recordVote, forgetLearned, mergeWithFrozen, failingAIs, healthy, route as frozenRoute, type Route as FrozenRoute } from "../lib/frozen.ts";
 import { intentOf } from "./client/waiv-route.ts";
 import { signBlob, openBlob, pkceS256, allowedRedirect, SCOPE, CODE_MS, ACCESS_MS, REFRESH_MS, REQUEST_MS, VERIFIER_RE, CHALLENGE_RE } from "../lib/oauth.ts";
 import { connectorName, connectorUrl, CONNECTOR_PREFIX, MAX_CONNECTORS, MCP_PROVIDERS, PRESETS, type Connector } from "../lib/connectors.ts";
@@ -529,7 +529,8 @@ async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: D
     // Only AIs that can answer on this account: its own key, or the owner's server keys for the owner.
     const usable: ProviderPick[] = [];
     for (const p of unique) if ((await userKey(db, env, user.id, p.id)) || (plan.id === "owner" && env[ENV_KEY[p.id]])) usable.push(p);
-    const candidates = usable.length ? usable : unique;
+    // Skip an AI whose last two calls here failed (bad key, out of credits), unless it's the only one.
+    const candidates = healthy(usable.length ? usable : unique, already ? new Set() : await failingAIs(db, user.id, now));
     // The same question asked again (a double tap, a dropped connection) goes to the same AIs.
     const before = already ? (await db.prepare(`SELECT provider FROM usage_ledger WHERE user_id=? AND request_id=?`).bind(user.id, requestId).all<{ provider: string }>()).results.map((r) => r.provider) : [];
     const learned = await loadLearned(db, env.FINUX_VAULT, user.id);
@@ -745,9 +746,9 @@ const MCP_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26"];
 const EASY_PREFER: Record<ProviderId, RegExp[]> = {
   anthropic: [/sonnet/, /opus/, /claude/], openai: [/^gpt-5(\.\d+)?$/, /^gpt-5/, /^gpt-4o$/, /^gpt/],
   gemini: [/flash$/, /flash/, /pro/], xai: [/^grok-\d[\w.]*$/, /grok/], meta: [/muse/, /./],
-  groq: [/llama-3\.3-70b/, /llama/, /./], deepseek: [/deepseek-chat/, /./], github: [/gpt-4\.1$/, /gpt/, /./], mistral: [/mistral-large-latest/, /large/, /./],
+  groq: [/llama-4-maverick/, /llama/, /gpt-oss-120b/, /gpt-oss/, /./], deepseek: [/deepseek-chat/, /./], github: [/gpt-4\.1$/, /gpt/, /./], mistral: [/mistral-large-latest/, /large/, /./],
 };
-const AI_NAMES: Record<string, ProviderId> = { claude: "anthropic", gpt: "openai", grok: "xai", gemini: "gemini", muse: "meta", groq: "groq", deepseek: "deepseek", copilot: "github", mistral: "mistral" };
+const AI_NAMES: Record<string, ProviderId> = { claude: "anthropic", gpt: "openai", grok: "xai", gemini: "gemini", muse: "meta", groq: "groq", llama: "groq", deepseek: "deepseek", copilot: "github", mistral: "mistral" };
 
 function origin(env: Env, url: URL): string {
   const p = typeof env.PUBLIC_URL === "string" && /^https:\/\/[^/\s]+$/.test(env.PUBLIC_URL) ? env.PUBLIC_URL : url.origin;

@@ -5,14 +5,17 @@ type ID = "anthropic" | "openai" | "gemini" | "xai" | "meta" | "groq" | "deepsee
 const families: Record<ID, RegExp> = {
   openai: /^(gpt-|o[134](?:-|$))/i, anthropic: /^claude-/i, gemini: /^gemini-/i,
   xai: /^grok-/i, meta: /^(?:meta[.\/-])?(muse|llama)/i,
-  groq: /./, deepseek: /^deepseek-/i, github: /./, mistral: /^(mistral|codestral|magistral|ministral|pixtral|devstral)/i,
+  groq: /^(?!.*(whisper|orpheus|tts|playai|guard|compound|distil))[\w.\/:-]+$/i, deepseek: /^deepseek-/i, github: /./, mistral: /^(mistral|codestral|magistral|ministral|pixtral|devstral)/i,
 };
 const aliases: Record<ID, RegExp> = {
   openai: /\b(gpt|openai|chatgpt)\b/i, anthropic: /\b(claude|anthropic)\b/i,
   gemini: /\bgemini\b/i, xai: /\b(grok|xai)\b/i, meta: /\bmuse\b/i,
-  groq: /\bgroq\b/i, deepseek: /\bdeepseek\b/i, github: /\b(copilot|github)\b/i, mistral: /\bmistral\b/i,
+  groq: /\b(groq|llama)\b/i, deepseek: /\bdeepseek\b/i, github: /\b(copilot|github)\b/i, mistral: /\bmistral\b/i,
 };
 // Gemini leads where it's strong and is the first fallback elsewhere (Jacob, Dec 20).
+// Groq's pick: Meta's Llama first (Jacob asked for Llama), then gpt-oss.
+const prefer: Partial<Record<ID, RegExp[]>> = { groq: [/llama-4-maverick/i, /llama/i, /gpt-oss-120b/i, /gpt-oss/i] };
+// Auto moves Groq to the front for quick questions (lib/frozen.ts).
 export const ordering: Record<string,ID[]> = {
   writing: ["anthropic","gemini","openai","meta","xai","mistral","deepseek","github","groq"],
   code: ["openai","gemini","anthropic","deepseek","github","xai","mistral","groq","meta"],
@@ -35,7 +38,8 @@ export async function check(id: ID, connected: boolean, chosen: string|undefined
   try {
     const names = (await list(id)).filter(x=>typeof x==="string" && /^[\w.\/:-]{1,100}$/.test(x) &&
       families[id].test(x) && !/embed|image|audio|tts|vision-only|transcrib|realtime|whisper|search|moderation|instruct-|native-audio|code-interpreter|computer-use|deep-research|video|live-|robotics/i.test(x));
-    const model = (chosen && names.includes(chosen)) ? chosen :
+    const liked = (prefer[id] ?? []).map(re=>names.find(x=>re.test(x))).find(Boolean);
+    const model = (chosen && names.includes(chosen)) ? chosen : liked ||
       names.filter(x=>!/preview|exp-|deprecated/i.test(x)).sort((a,b)=>b.localeCompare(a,"en",{numeric:true}))[0] || names[0];
     return model?{id,model,state:"listed"}:{id,state:"empty"};
   }catch{return {id,state:"error"}}
