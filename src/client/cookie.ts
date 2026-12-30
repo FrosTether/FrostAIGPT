@@ -204,7 +204,7 @@ async function askCookie(prompt: string): Promise<{ text: string; ai: string; sa
   for (const id of r.finished ?? []) { const it = items.find((x) => x.id === id); if (it) it.done = 1; }
   return { text: stripActions(String(ok.text ?? "")), ai: aiName(ok.provider), saved: r.saved ?? [], finished: r.finished ?? [] };
 }
-const aiName = (p: string) => ({ gemini: "Gemini", anthropic: "Claude", openai: "GPT", xai: "Grok", meta: "Muse" } as Record<string, string>)[p] ?? p;
+const aiName = (p: string) => ({ gemini: "Gemini", anthropic: "Claude", openai: "GPT", xai: "Grok", meta: "Muse", groq: "Groq" } as Record<string, string>)[p] ?? p;
 function savedLine(saved: CookieItem[], finished: number[]) {
   const parts = saved.map((s) => s.kind === "reminder" ? `Reminder set for ${when(s.due!)}` : s.kind === "todo" ? "Added to your to-dos" : "Saved to your notes");
   if (finished.length) parts.push(`Marked ${finished.length === 1 ? "one item" : `${finished.length} items`} done`);

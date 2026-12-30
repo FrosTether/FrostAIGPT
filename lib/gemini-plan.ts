@@ -12,7 +12,7 @@
 
 import type { ProviderId } from "./plans.ts";
 import { ADAPTERS } from "./providers.ts";
-import type { Candidate, Learned } from "./frozen.ts";
+import { PROFILES, isQuick, type Candidate, type Learned } from "./frozen.ts";
 
 export const PLANNER_LABEL = "Gemini";
 export const DEFAULT_PLANNER_MODEL = "gemini-2.5-flash";
@@ -47,6 +47,8 @@ const PLANNER_PROMPT =
   "You are Gemini, the planner for Liberty, a multi-AI chat. You don't answer the question. " +
   "You decide who answers it and how big the answer may be, to give the person a good answer at the lowest cost. " +
   "Rules: use one AI unless a second view would clearly help (code, reviews, risky facts, hard comparisons). " +
+  "Each AI lists what it's good at and its speed: match the question to goodAt. When quick is true, pick the fastest AI unless the person disliked it for this kind. " +
+  "For a second view, pick an AI from a different company than the first. " +
   "Pick reply tokens to fit: about 150-400 for a quick fact or chat, 600-1200 for an explanation, 1500-4096 only for long code or documents. " +
   "Pick context: none if the question stands alone, short or normal if it builds on the chat, long only when it depends on a lot of earlier work. " +
   "merge is true only when two AIs answer and one combined answer would help. " +
@@ -77,9 +79,10 @@ export async function planWithGemini(a: {
   const cap = Math.max(1, Math.min(a.cap, a.candidates.length));
   const ais = a.candidates.map((c) => {
     const [up, down] = a.learned.s[a.intent]?.[c.id] ?? [0, 0];
-    return { id: c.id, name: ADAPTERS[c.id].label, model: c.model, liked: up, disliked: down };
+    return { id: c.id, name: ADAPTERS[c.id].label, model: c.model, goodAt: PROFILES[c.id].good, speed: PROFILES[c.id].speed, liked: up, disliked: down };
   });
-  const ask = { maxAIs: cap, kind: a.intent, build: a.build, picture: a.picture, earlierMessages: a.turns, ais, question: a.prompt.slice(0, 4000) };
+  const quick = isQuick(a.prompt, a.intent, a.build, a.picture);
+  const ask = { maxAIs: cap, kind: a.intent, quick, build: a.build, picture: a.picture, earlierMessages: a.turns, ais, question: a.prompt.slice(0, 4000) };
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), a.timeoutMs ?? 8_000);
   try {

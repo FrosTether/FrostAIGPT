@@ -16,7 +16,7 @@ export const MAX_ITEM_CHARS = 1000;
 export const MAX_ITEMS = 500;
 
 /** Which AI Cookie asks first. Gemini leads (Jacob, Dec 20: "use Gemini more"). */
-export const COOKIE_ORDER = ["gemini", "anthropic", "openai", "xai", "meta"] as const;
+export const COOKIE_ORDER = ["gemini", "anthropic", "openai", "xai", "meta", "groq"] as const;
 
 export function cleanBody(v: unknown): string {
   return typeof v === "string" ? v.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "").replace(/[ \t]+/g, " ").trim().slice(0, MAX_ITEM_CHARS) : "";

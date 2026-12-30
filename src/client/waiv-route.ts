@@ -1,23 +1,28 @@
 // Rank using local intent examples. Only look up catalogs, never generate
 // completions here. Catalog access does not imply billing or inference access.
 import { fit } from "./waiv-fit.mjs";
-type ID = "anthropic" | "openai" | "gemini" | "xai" | "meta";
+type ID = "anthropic" | "openai" | "gemini" | "xai" | "meta" | "groq";
 const families: Record<ID, RegExp> = {
   openai: /^(gpt-|o[134](?:-|$))/i, anthropic: /^claude-/i, gemini: /^gemini-/i,
   xai: /^grok-/i, meta: /^(?:meta[.\/-])?(muse|llama)/i,
+  // Groq hosts many open models (Llama, gpt-oss, Qwen, Kimi); speech and guard models are left out.
+  groq: /^(?!.*(whisper|orpheus|tts|playai|guard|compound|distil))[\w.\/:-]+$/i,
 };
+// Groq's pick: Meta's Llama first (Jacob asked for Llama), then gpt-oss.
+const prefer: Partial<Record<ID, RegExp[]>> = { groq: [/llama-4-maverick/i, /llama/i, /gpt-oss-120b/i, /gpt-oss/i] };
 const aliases: Record<ID, RegExp> = {
   openai: /\b(gpt|openai|chatgpt)\b/i, anthropic: /\b(claude|anthropic)\b/i,
-  gemini: /\bgemini\b/i, xai: /\b(grok|xai)\b/i, meta: /\bmuse\b/i,
+  gemini: /\bgemini\b/i, xai: /\b(grok|xai)\b/i, meta: /\bmuse\b/i, groq: /\b(groq|llama)\b/i,
 };
 // Gemini leads where it's strong and is the first fallback elsewhere (Jacob, Dec 20).
+// Groq (fast Llama) sits mid-table here; Auto moves it to the front for quick questions (lib/frozen.ts).
 export const ordering: Record<string,ID[]> = {
-  writing: ["anthropic","gemini","openai","meta","xai"],
-  code: ["openai","gemini","anthropic","xai","meta"],
-  visual: ["gemini","openai","anthropic","xai","meta"],
-  critique: ["xai","gemini","anthropic","openai","meta"],
-  ideas: ["gemini","meta","openai","xai","anthropic"],
-  general: ["gemini","anthropic","openai","xai","meta"],
+  writing: ["anthropic","gemini","openai","meta","xai","groq"],
+  code: ["openai","gemini","anthropic","xai","groq","meta"],
+  visual: ["gemini","openai","anthropic","xai","meta","groq"],
+  critique: ["xai","gemini","anthropic","openai","groq","meta"],
+  ideas: ["gemini","meta","groq","openai","xai","anthropic"],
+  general: ["gemini","anthropic","openai","xai","groq","meta"],
 };
 const hints: Record<string,string[]> = {
   code: ["code","debug","debug code","fix this bug","write code","build an app","build a website","write tests","rust","python","typescript","write a function"],
@@ -33,7 +38,8 @@ export async function check(id: ID, connected: boolean, chosen: string|undefined
   try {
     const names = (await list(id)).filter(x=>typeof x==="string" && /^[\w.\/:-]{1,100}$/.test(x) &&
       families[id].test(x) && !/embed|image|audio|tts|vision-only|transcrib|realtime|whisper|search|moderation|instruct-|native-audio|code-interpreter|computer-use|deep-research|video|live-|robotics/i.test(x));
-    const model = (chosen && names.includes(chosen)) ? chosen :
+    const liked = (prefer[id] ?? []).map(re=>names.find(x=>re.test(x))).find(Boolean);
+    const model = (chosen && names.includes(chosen)) ? chosen : liked ||
       names.filter(x=>!/preview|exp-|deprecated/i.test(x)).sort((a,b)=>b.localeCompare(a,"en",{numeric:true}))[0] || names[0];
     return model?{id,model,state:"listed"}:{id,state:"empty"};
   }catch{return {id,state:"error"}}
