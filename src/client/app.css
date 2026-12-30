@@ -367,3 +367,52 @@ dialog{scroll-padding-bottom:72px}
 .onboard-steps { margin: 6px 0 10px; padding-left: 20px; }
 .onboard-steps li { margin: 0 0 10px; }
 .onboard-steps .badge { display: inline-block; text-decoration: none; font-size: 1rem; padding: 8px 12px; }
+
+/* ---- Virgo (Jacob, Dec 30): bright, large, high-contrast. A clean centred chat with a soft
+   blue→violet→rose accent, in Finux's own style. Original design: no other company's marks. ---- */
+:root{
+  --bg:#ffffff;--bg2:#f5f7fb;--panel:#eef2f9;--panel2:#e4eaf5;--line:#c9d2e3;--line2:#aab6cc;
+  --text:#0b1020;--muted:#3d4659;--ice:#2457d6;--ice2:#1f47b8;--frost:#0b1020;
+  --openai:#0b7a55;--anthropic:#a14a12;--xai:#3b4cc0;--gemini:#1a63c9;--meta:#7a35c2;--groq:#c2410c;--deepseek:#2546b8;--github:#24292f;--mistral:#b45309;--waiv:#0b6fa8;
+  --red:#b3261e;--green:#0b7a3b;
+  --grad:linear-gradient(90deg,#2f6bff,#7b4fd6 55%,#d0405e);
+}
+html{font-size:18px}
+body{background:radial-gradient(900px 380px at 50% -160px,rgba(47,107,255,.10),transparent 70%),var(--bg);color:var(--text);font-size:18px;line-height:1.55}
+.bar{background:linear-gradient(var(--bg) 75%,transparent)}
+.logo{font-size:24px;font-weight:500}.logo b{font-weight:800}
+.small{font-size:15px}.mono,code{font-size:15px}
+label{font-size:16px;color:var(--muted)}
+.drawer-label{font-size:14px;color:var(--muted);font-weight:700}
+#drawer{background:var(--bg2);box-shadow:4px 0 24px rgba(11,16,32,.12)}
+.chat-list a,.chat-list button,#drawer button,#drawer .local-link{font-size:17px}
+.pill .names{font-size:16px;color:var(--muted)}
+button{font-size:17px}
+button.tiny{font-size:14px}
+.suggest button{background:var(--panel);font-size:16px;border:1px solid var(--line);color:var(--text)}
+.turn-q{font-size:18px}
+.turn-q .who{font-size:14px;color:var(--ice2);font-weight:700}
+.answer{font-size:18px}
+.answer .who{font-size:15px;font-weight:800}
+.answer .actions button{font-size:15px;color:var(--muted)}
+.tabs button{font-size:15px;color:var(--text);border-color:var(--line2)}
+.txt h3,.txt h4{font-size:20px}
+.chip{font-size:15px;background:var(--panel)}
+.box{border-radius:28px;background:#fff;border:2px solid var(--line2);box-shadow:0 6px 24px rgba(11,16,32,.10)}
+.box:focus-within{border-color:var(--ice)}
+.composer{background:linear-gradient(transparent,var(--bg) 22px)}
+.composer textarea,textarea,input,select{font-size:18px;color:var(--text);background:#fff}
+.foot{font-size:14px;color:var(--muted)}
+.prov{background:#fff;border:2px solid var(--line)}
+.prov header label{font-size:17px}
+.prov .note{font-size:15px}
+dialog{background:#fff;color:var(--text)}
+::placeholder{color:#5b6478;opacity:1}
+.round.send{background:var(--grad);color:#fff}
+.code pre{background:#f3f5f9;color:#0b1020;font-size:15px}
+.chip .ext{background:var(--panel2);color:var(--ice2)}
+.warn{background:#eef4ff;color:var(--text)}
+.step .num{color:#fff}
+.waiv-switch,.waiv-choice{background:#e6f7f5;color:#075e57;border-color:#2caea4;font-size:16px}
+.waiv-first{background:#e6f7f5}
+#scrim{background:rgba(11,16,32,.35)}
