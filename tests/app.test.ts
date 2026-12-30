@@ -1085,3 +1085,52 @@ test("Auto: GEMINI_PLANNER_KEY plans for people without their own Gemini key", a
     assert.equal(s.calls.filter((c) => c.url.includes("api.openai.com/v1/responses")).at(-1)?.body.max_output_tokens, 200);
   } finally { globalThis.__plannerReply = undefined; }
 });
+
+test("LibreSky owner grants select one model and cannot read private rooms or use connectors", async () => {
+  const s = await setup();
+  const settings = "/api/frostbox/keys", path = "/v1/frostbox/chat/completions";
+  const body = { provider:"openai", model:"m1" };
+  const client = new Browser(s.env,s.deps);
+  assert.equal((await client.req(settings,{body})).status,401);
+  const other = await member(s,2,"Other");
+  assert.equal((await other.req(settings,{body})).status,403);
+  assert.equal((await s.ob.req(settings,{body:{...body,provider:"bogus"}})).status,400);
+  const grant = await s.ob.req(settings,{body});
+  assert.equal(grant.status,201);
+  const token = grant.json.token;
+  assert.ok(!(await s.ob.req(settings)).json.grant.digest);
+  const headers = {authorization:"Bearer "+token};
+  const data = {model:"frozengpt", messages:[{role:"system",content:"Salvador"},{role:"user",content:"hello"}]};
+  const chat = () => client.req(path,{noHeader:true,headers,body:data});
+  assert.equal((await client.req("/api/me",{headers})).status,401);
+  assert.equal((await client.req(path,{body:data})).status,401);
+  assert.equal((await client.req(path,{headers,body:{...data,model:"frozen-ai"}})).status,400);
+  assert.equal((await client.req(path,{headers,body:{...data,stream:true}})).status,400);
+  assert.equal((await chat()).json.choices[0].message.content,"openai says hi");
+  assert.equal(s.calls.length,1);
+  assert.ok(!JSON.stringify(s.calls).includes(token));
+  assert.ok(!s.calls[0].body.tools);
+  await s.ob.req(settings,{body});
+  assert.equal((await chat()).status,401);
+  const fresh = await s.ob.req(settings,{body});
+  headers.authorization = "Bearer "+fresh.json.token;
+  await s.ob.req(settings,{method:"DELETE"});
+  assert.equal((await chat()).status,401);
+});
+
+test("LibreSky limits grants, rejects expired keys and invalidates removed owners", async () => {
+  const s = await setup();
+  const grant = await s.ob.req("/api/frostbox/keys",{body:{provider:"openai",model:"m1"}});
+  const client = new Browser(s.env,s.deps);
+  const chat = () => client.req("/v1/frostbox/chat/completions",{
+    headers:{authorization:"Bearer "+grant.json.token},body:{model:"frozengpt",messages:[{role:"user",content:"Hi"}]}
+  });
+  for (let i=0;i<20;i++) assert.equal((await chat()).status,200);
+  assert.equal((await chat()).status,429);
+  client.deps = {...s.deps, now:()=>grant.json.expires};
+  assert.equal((await chat()).status,401);
+  client.deps = s.deps;
+  s.env.OWNER_USER_IDS = "";
+  assert.equal((await chat()).status,401);
+  assert.equal(s.calls.length,20);
+});

@@ -1,3 +1,4 @@
+import * as libreSky from "../lib/libresky.ts";
 import { govern } from "../lib/governor.ts";
 import { GEMINI_REVIEWER, teamReviewers } from "../lib/review.ts";
 export { ADMIN_PROVIDERS } from "../lib/review.ts";
@@ -942,6 +943,12 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
   const db = env.DB;
   const secure = url.protocol === "https:";
 
+  const resolveBoxKey = async (id: string, p: ProviderId) =>
+    (await userKey(db, env, id, p)) ?? (env[ENV_KEY[p]] as string | undefined) ?? null;
+  if (path === libreSky.BOX_PATH) {
+    if (!secure) return err(403, "HTTPS required.");
+    return libreSky.completion(req, db, env, now, json, resolveBoxKey, deps.fetchImpl);
+  }
   const connect = await handleConnect(req, env, db, url, deps, now);
   if (connect) return connect;
 
@@ -1110,6 +1117,11 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
     if (expected && expected !== user.id) return err(409, "The signed-in account changed. Reload before continuing.");
     const isOwner = ownerIds(env).has(user.id);
 
+    if (path === "/api/frostbox/keys") {
+      if (!secure || !isOwner || user.status !== "active") return err(403, "Owner access required.");
+      return libreSky.settings(req, db, user.id, now, json, resolveBoxKey, PROVIDERS,
+        await body<{provider: string; model: string}>(req, 1024));
+    }
     if (req.method === "GET" && path === "/api/me") {
       const member = await siteAccess(db, env, user.id);
       const plan = await loadPlan(db, env, user.id, now);
