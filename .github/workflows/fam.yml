@@ -32,6 +32,8 @@ jobs:
         run: node scripts/one-time-frostbox-owner-repair.mjs --self-test
       - name: Build client and Worker
         run: npm run build
+      - name: Verify Virgo mobile and FrostBox account switch
+        run: node --test tests/virgo-mobile.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: liberty-build

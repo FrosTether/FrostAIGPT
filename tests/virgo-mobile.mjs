@@ -1,0 +1,72 @@
+// Run the real bundle against an isolated in-memory database and fake catalogs.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { chromium } from "playwright-core";
+import { database } from "./database.ts";
+import { createSoundKey, b64 } from "../lib/fotr.ts";
+import { sha256Hex } from "../lib/access.ts";
+import worker from "../dist/worker.js";
+
+test("Virgo Ask, FI settings and account switch back into FrostBox on a narrow screen", async t => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || "/usr/bin/google-chrome" });
+  t.after(() => browser.close());
+  const { db, raw } = database();
+  const pass = crypto.randomUUID();
+  const owner = await createSoundKey(pass, 100000);
+  const random = () => crypto.randomUUID().replaceAll("-", "").repeat(2);
+  const env = { DB: db, OWNER_USER_IDS: owner.userId + ",other", DINO_OWNER_ID: owner.userId,
+    FINUX_VAULT: random(), OPENAI_API_KEY: random(), ANTHROPIC_API_KEY: random() };
+  const origin = "https://virgo.invalid", session = random();
+  const addUser = raw.prepare("INSERT INTO users(id,public_key,name,status,created) VALUES (?,?,?,'active',?)");
+  addUser.run(owner.userId, b64(owner.publicKeySpki), "Owner", Date.now());
+  addUser.run("other","unused","Other",Date.now());
+  raw.prepare("INSERT INTO sessions VALUES (?,?,?,?)").run(await sha256Hex(session), "other", Date.now(), Date.now()+600000);
+  const page = await browser.newPage({ viewport:{width:360,height:800}, isMobile:true, hasTouch:true, serviceWorkers:"block" });
+  page.setDefaultTimeout(8000);
+  await page.context().addCookies([{name:"fz_session",value:session,url:origin,secure:true,httpOnly:true}]);
+  const errors = [];
+  page.on("pageerror", e => errors.push(e.name));
+  const original = globalThis.fetch;
+  t.after(() => { globalThis.fetch = original; });
+  globalThis.fetch = async () => { throw Error("External transport disabled"); };
+  await page.route("**/*", async route => {
+    const r = route.request(), u = new URL(r.url());
+    if (u.origin !== origin) return route.abort();
+    if (u.pathname.startsWith("/api/models/")) {
+      const family = u.pathname.endsWith("openai") ? "gpt-" : "claude-";
+      return route.fulfill({json:{models:Array.from({length:10},(_,i)=>family+(i+1))}});
+    }
+    const response = await worker.fetch(new Request(r.url(), {method:r.method(),headers:await r.allHeaders(),body:r.postDataBuffer()}),env);
+    return route.fulfill({status:response.status,headers:Object.fromEntries(response.headers),body:Buffer.from(await response.arrayBuffer())});
+  });
+  await page.goto(origin + "/frostbox");
+  await page.getByText("Switch account", {exact:true}).click();
+  await page.locator('input[type=file]').setInputFiles({ name:"test.wav", mimeType:"audio/wav", buffer:Buffer.from(owner.wav) });
+  await page.locator('input[type=password]').fill(pass);
+  await page.getByText("Unlock and sign in").click();
+  await page.locator("#private").waitFor();
+  assert.equal(page.url(), origin + "/frostbox");
+  await page.locator("#login").click();
+  await page.getByText("Who are you?", {exact:true}).click();
+  await page.locator(".send").click();
+  await page.locator(".answer").getByText(/I’m DINO/).waitFor();
+  await page.locator("#model-pill").click();
+  await page.locator(".virgo-list button").nth(11).waitFor();
+  assert.equal(await page.locator(".virgo-list button").count(), 12);
+  const fits = async () => assert.ok(await page.locator("dialog").evaluate(el => el.scrollWidth <= el.clientWidth+1));
+  await fits();
+  await page.locator(".virgo-list button").nth(2).click();
+  assert.match(await page.locator("#model-names").innerText(), /GPT · gpt-/);
+  await page.locator("#btn-menu").click();
+  await page.locator("#btn-settings").click();
+  await page.locator(".fi-card summary").click();
+  await fits();
+  await page.getByText("Ask DINO", {exact:true}).click();
+  assert.match(await page.locator("#model-names").innerText(), /DINO/);
+  env.GITHUB_TOKEN = random();
+  await page.goto(origin+"/admin");
+  await page.getByText("Retry GitHub").waitFor();
+  await page.getByText("FrostBox",{exact:true}).click();
+  await page.locator("#private").waitFor();
+  assert.deepEqual(errors, []);
+});
