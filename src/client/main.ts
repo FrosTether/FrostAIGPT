@@ -1425,7 +1425,7 @@ function settingsModal() {
   modal(h("h2", {}, "Connect your AIs"),
     h("p", { className: "small muted" }, `You only need one key to start. Each AI bills you directly, never ${APP}. Keys are checked with the AI, then locked on the server (AES-256-GCM) and never shown again.`),
     h("div", { className: "prov", style: "--c:var(--cyan);margin-bottom:14px" }, h("header", {}, "Quick connect"), quick, hint, h("div", { style: "margin-top:8px" }, quickSave)),
-    me?.owner ? libreSkyPanel() : null, ...rows, conn);
+    ...(me?.owner ? [libreSkyPanel()] : []), ...rows, conn);
   renderConnectors(conn);
 }
 
