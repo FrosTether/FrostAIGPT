@@ -51,7 +51,7 @@ const senders = (env: Config) => (env.DINO_SENDERS ?? "").split(",").map(s => s.
 
 export function dinoOwner(env: Config) {
   const owners = ownerIds(env);
-  const id = env.DINO_OWNER_ID || (owners.size === 1 ? [...owners][0] : "");
+  const id = env.DINO_OWNER_ID?.trim() || (owners.size === 1 ? [...owners][0] : "");
   return id && owners.has(id) ? id : null;
 }
 
@@ -241,7 +241,13 @@ export async function receiveDino(req: Request, env: Config, now: number, json: 
 
 export async function dinoInbox(req: Request, env: Config, userId: string, now: number, json: Json,
     draft: (prompt: string, allowGroq: boolean) => Promise<{ text: string; provider: string } | null>, transport: typeof fetch = fetch) {
-  if (userId !== dinoOwner(env)) return json(403, { error: "Private inbox. Use the configured owner's sound key." });
+  const designated = dinoOwner(env);
+  if (!designated && ownerIds(env).has(userId)) return json(403, {
+    code: "inbox_configuration", error: "FrostBox needs one DINO_OWNER_ID from the Virgo owner list. Signing in again won’t fix this setting.",
+  });
+  if (userId !== designated) return json(403, {
+    code: "inbox_account", error: "You’re signed in to a different account. Switch to the existing Virgo account that owns FrostBox.",
+  });
   const vault = env.FINUX_VAULT;
   if (!vault) return json(503, { error: "The Finux vault is unavailable." });
   const url = new URL(req.url), owner = userId, db = env.DB;

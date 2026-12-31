@@ -1,8 +1,8 @@
 {
   "id": "/",
-  "name": "LibreTY",
-  "short_name": "LibreTY",
-  "description": "GPT, Claude, Grok, Gemini and Muse in one engineering workspace.",
+  "name": "Virgo",
+  "short_name": "Virgo",
+  "description": "Virgo Ask with Frozen Intelligence, DINO and your connected models.",
   "start_url": "/?source=app",
   "scope": "/",
   "display": "standalone",

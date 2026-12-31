@@ -1,4 +1,4 @@
-# FAM, the Frost Action Model: tests, builds and deploys Liberty on every push to main.
+# FAM, the Frost Action Model: tests, builds and deploys Virgo on every push to main.
 # Pull requests are tested and built but never deployed.
 name: FAM (Frost Action Model)
 
@@ -32,6 +32,8 @@ jobs:
         run: node scripts/one-time-frostbox-owner-repair.mjs --self-test
       - name: Build client and Worker
         run: npm run build
+      - name: Verify Virgo mobile and FrostBox account switch
+        run: node --test tests/virgo-mobile.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: liberty-build
@@ -72,5 +74,12 @@ jobs:
           sleep 10
           m=$(curl -fsS https://frozengpt.finux.tech/manifest.webmanifest)
           echo "$m"
-          echo "$m" | grep -q '"short_name": "Liberty"' && echo "$m" | grep -q share_target
+          echo "$m" | grep -q '"short_name": "Virgo"'
+          echo "$m" | grep -q share_target
+          curl -fsS https://frozengpt.finux.tech/ | grep -q '<title>Virgo</title>'
+          curl -fsS https://frozengpt.finux.tech/frostbox | grep -q 'next=frostbox'
+          for route in fi/v1/models dino/inbox admin/source/status; do
+            code=$(curl -sS -o /dev/null -w '%{http_code}' -H 'X-Finux: build' "https://frozengpt.finux.tech/api/$route")
+            test "$code" = 401
+          done
           echo "Live: https://frozengpt.finux.tech" >> "$GITHUB_STEP_SUMMARY"

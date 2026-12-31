@@ -1,3 +1,4 @@
+import { FI_ROOT, FI_LABEL, FI_MODEL, fiAnswer, fiRequest } from "../lib/fi.ts";
 import { DINO_MODEL, dinoGroqKey, dinoInbox, receiveDino, type DinoSettings } from "../lib/dinolink.ts";
 import { dinoVoice } from "../lib/dino-voice.ts";
 import { dinoPage } from "./dino-page.ts";
@@ -245,7 +246,9 @@ async function waivModel(db: D1Like) {
 }
 // Keep DINO prompts out of the chat log. Starter answers work before the first upload.
 const dinoStarter = waivFit([
-  { q: "Who are you?", a: "I'm DINO, an AI assistant. I can answer questions from lessons or take a message on a call." },
+  { q: "Who are you?", a: "I’m DINO, the Frozen Intelligence assistant in Virgo. I answer from FrostWAIV lessons." },
+  { q: "What is Virgo?", a: "Virgo is your AI workspace. Tap the model picker to choose DINO or one of your connected chat models." },
+  { q: "What is Frozen Intelligence?", a: "Frozen Intelligence is Virgo’s native API. DINO matches your question to FrostWAIV lessons without calling an outside provider." },
   { q: "How do I leave a message?", a: "On a DINO call, say leave a message, wait for the prompt, then speak your note." },
   { q: "How do I make a study plan?", a: "Choose one goal for this week. Set aside a short session each day and end by recalling what you learned without looking at your notes." },
 ]);
@@ -497,6 +500,25 @@ async function handleAsk(req: Request, env: Env, db: D1Like, user: User, deps: D
   // roomAccess
   const access = await roomAccess(db, user.id, room);
   if (access !== "write" && access !== "admin") return err(403, "You can't post in this room.");
+  // A dedicated branch makes a local miss incapable of invoking the paid router.
+  if (b.mode === "fi") {
+    if (parsed.files.length || picks.length || b.crossReview) return err(400, "DINO takes text alone. Select a different model for files or team review.");
+    let answer;
+    try { answer = await fiAnswer(q => dinoLesson(db, q, true), prompt); }
+    catch { return err(503, "FrostWAIV lessons are unavailable. No external model was called."); }
+    const matches = await db.prepare("SELECT room, body FROM posts WHERE owner=? AND request_id=? AND kind='question'").bind(user.id, requestId).first<{room:string;body:string}>();
+    if (matches && (matches.room !== room || matches.body !== prompt)) return err(409, "Start a new question to continue.");
+    await db.batch([
+      db.prepare("INSERT OR IGNORE INTO posts (owner,room,author,body,sent,request_id,kind) VALUES (?,?,?,?,?,?,'question')")
+        .bind(user.id,room,user.name,prompt,now,requestId),
+      db.prepare("INSERT OR IGNORE INTO posts (owner,room,author,body,sent,request_id,kind,provider,model) VALUES (?,?,?,?,?,?,'answer','fi',?)")
+        .bind(user.id,room,FI_LABEL,answer.text,now,requestId,FI_MODEL),
+    ]);
+    const saved = await db.prepare("SELECT id,body FROM posts WHERE owner=? AND room=? AND request_id=? AND kind='answer' AND provider='fi'")
+      .bind(user.id,room,requestId).first<{id:number;body:string}>();
+    if (!saved) return err(409, "Start a new question to continue.");
+    return json(200, { requestId, results: [{ ok: true, provider: "fi", model: FI_MODEL, label: FI_LABEL, postId: saved.id, text: saved.body, sponsored: false, costCents: 0 }], reviews: [] });
+  }
   // resolvePlan → checkAsk
   const plan = await loadPlan(db, env, user.id, now);
   const already = await db.prepare(`SELECT 1 AS x FROM usage_ledger WHERE user_id=? AND request_id=? LIMIT 1`).bind(user.id, requestId).first();
@@ -1047,7 +1069,7 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
     return new Response(null, { status: 303, headers: { location: to.pathname + to.search, ...SECURITY_HEADERS } });
   }
   if (req.method === "GET" && path === "/.well-known/assetlinks.json") {
-    // Each app installed from this site: LibreTY's, Frost.It's (tech.finux.frostit) and Cookie's (tech.finux.cookie).
+    // Each app installed from this site: Virgo's, Frost.It's (tech.finux.frostit) and Cookie's (tech.finux.cookie).
     const fps = (v?: string) => (v ?? "").split(",").map((x) => x.trim().toUpperCase()).filter((x) => /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/.test(x));
     const apps: [string | undefined, string[]][] = [[env.ANDROID_PACKAGE?.trim(), fps(env.ANDROID_CERT_SHA256)], ["tech.finux.frostit", fps(env.ANDROID_FROSTIT_CERT_SHA256 as string | undefined)], ["tech.finux.cookie", fps(env.ANDROID_COOKIE_CERT_SHA256)]];
     const links = apps.filter(([pkg, prints]) => pkg && /^[a-zA-Z][\w]*(\.[a-zA-Z][\w]*)+$/.test(pkg) && prints.length)
@@ -1065,6 +1087,19 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
   // They're read-only and checked against the session cookie (SameSite=Strict) and room access.
   const fileMatch = req.method === "GET" ? path.match(/^\/api\/file\/(\d{1,12})$/) : null;
   if (fileMatch) return serveFile(req, env, db, Number(fileMatch[1]), now);
+
+  // External FI credentials have their own audience and die with the issuing session.
+  // An invalid Authorization header must never fall through to browser cookies.
+  const fiPath = path.startsWith(FI_ROOT + "/");
+  const lesson = (prompt: string) => dinoLesson(db, prompt, true);
+  if (fiPath && req.headers.has("authorization")) {
+    const token = /^Bearer fi_v1_(\S+)$/i.exec(req.headers.get("authorization") ?? "")?.[1];
+    const grant = env.FINUX_VAULT && token ? await openBlob(env.FINUX_VAULT, token, "fi", now) : null;
+    const active = grant && grant.res === url.origin + FI_ROOT && grant.exp > now &&
+      await db.prepare("SELECT user_id FROM sessions WHERE token_hash=? AND expires>?").bind(grant.session, now).first<{user_id:string}>();
+    if (!active || !(await siteAccess(db, env, active.user_id))) return json(401, { error: { message: "Expired or invalid FI access.", type: "authentication_error" } });
+    return fiRequest(req, now, json, lesson);
+  }
 
   // Every other API call must come from our own page.
   if (req.headers.get("x-finux") !== "build") return err(403, "Forbidden.");
@@ -1200,6 +1235,15 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
     // siteAccess: everything below needs an active membership.
     if (!(await siteAccess(db, env, user.id))) return err(403, "Your access request is waiting for the owner's approval.", { code: "pending" });
 
+    if (fiPath) return fiRequest(req, now, json, lesson);
+    if (req.method === "POST" && path === "/api/fi/token") {
+      if (!env.FINUX_VAULT || !/^[a-f0-9]{64}$/i.test(env.FINUX_VAULT)) return err(503, "FI client access is unavailable.");
+      const exp = now + ACCESS_MS;
+      const access_token = await signBlob(env.FINUX_VAULT, {
+        t: "fi", g: randHex(16), res: url.origin + FI_ROOT, session: await sha256Hex(cookie(req, "fz_session")!), exp,
+      });
+      return json(200, { access_token: "fi_v1_" + access_token, token_type: "Bearer", expires_in: ACCESS_MS / 1000 });
+    }
     if (req.method === "POST" && path === "/api/ask") return handleAsk(req, env, db, user, deps, now);
     if (path.startsWith("/api/dino/")) {
       return dinoInbox(req, env, user.id, now, json, async (prompt, allowGroq) => {
@@ -1304,6 +1348,7 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
       if (!env.FINUX_VAULT) return err(503, "Key storage isn't set up on this server yet.");
       const { key } = await body<{ key: string }>(req);
       const k = cleanKey(key);
+      if (/^(?:fk_|fi_v1_)/i.test(k)) return err(400, "Virgo credentials stay here. Choose Ask DINO to use FI.", { code: "virgo_credential" });
       const provider = keyMatch ? (keyMatch[1] as ProviderId) : detectProvider(k);
       if (!provider) return err(400, "We couldn't tell which AI that key is for. Pick the AI below and paste it there.", { code: "unknown_provider" });
       if (!/^[!-~]{10,1024}$/.test(k)) return err(400, "That doesn't look like a whole API key. Copy it again and paste all of it.");
@@ -1627,7 +1672,7 @@ async function handleSource(req: Request, env: Env, db: D1Like, url: URL, user: 
     }
   } catch (e) {
     if (e instanceof SourceError) return err(e.status, e.message);
-    throw e;
+    return err(502, "GitHub is unavailable. Check the repository connection before retrying.", { code: "source_unavailable" });
   }
   return err(404, "Unknown route.");
 }
@@ -1744,7 +1789,7 @@ async function handleCookie(req: Request, env: Env, db: D1Like, user: User, url:
       if (!key) continue;
       try { const model = await cookieModel(p, key, deps, now); if (model) { pick = { id: p, model }; break; } } catch { /* try the next AI */ }
     }
-    if (!pick) return err(400, "Connect an AI in LibreTY first (Settings, then Connect your AIs). Cookie uses the same keys.", { code: "no_keys" });
+    if (!pick) return err(400, "Connect an AI in Virgo first (Settings, then Connect your AIs). Cookie uses the same keys.", { code: "no_keys" });
     const items = await cookieItems(db, user.id, now);
     const system = cookiePrompt({ name: user.name || "you", now, zone, items });
     const r = await handleAsk(new Request("https://internal/api/ask", { method: "POST", body: JSON.stringify({ room: "cookie", prompt, requestId, providers: [pick], crossReview: false, retry: !!b.retry }) }),

@@ -75,18 +75,21 @@ export class GitHub {
   private repo: string; private token: string; private fetchImpl: typeof fetch;
   constructor(repo: string, token: string, fetchImpl: typeof fetch) { this.repo = repo; this.token = token; this.fetchImpl = fetchImpl; }
   async call<T = any>(method: string, path: string, body?: unknown): Promise<T> {
-    const res = await this.fetchImpl(`https://api.github.com/repos/${this.repo}${path}`, {
-      method,
+    // Native Worker fetch cannot be invoked with a GitHub instance as its receiver.
+    const transport = this.fetchImpl;
+    const res = await transport(`https://api.github.com/repos/${this.repo}${path}`, {
+      method, redirect: "manual", signal: AbortSignal.timeout(15_000),
       headers: {
         authorization: `Bearer ${this.token}`,
         accept: "application/vnd.github+json",
         "x-github-api-version": "2022-11-28",
-        "user-agent": "liberty-admin-panel",
+        "user-agent": "virgo-admin-panel",
         ...(body !== undefined ? { "content-type": "application/json" } : {}),
       },
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
     const j: any = await res.json().catch(() => null);
+    if (res.ok && j === null && res.status !== 204) throw new SourceError(502, "GitHub returned an unreadable response.");
     if (!res.ok) {
       // GitHub's own message only; never echo the token or the request.
       const msg = typeof j?.message === "string" ? j.message.slice(0, 200) : `GitHub answered ${res.status}`;
@@ -113,6 +116,7 @@ export async function status(gh: GitHub, repo: string, branch: string) {
     gh.call(`GET`, `/actions/runs?branch=${encodeURIComponent(branch)}&per_page=6`).catch(() => ({ workflow_runs: [] })),
     gh.call<any[]>(`GET`, `/pulls?state=open&base=${encodeURIComponent(branch)}&per_page=15`),
   ]);
+  if (!head?.sha || !Array.isArray(pulls)) throw new SourceError(502, "GitHub did not return repository status.");
   const withChecks = await Promise.all(pulls.slice(0, 10).map(async (p: any) => {
     const cr = await gh.call(`GET`, `/commits/${p.head.sha}/check-runs?per_page=50`).catch(() => ({ check_runs: [] }));
     return {

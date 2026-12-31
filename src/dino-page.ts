@@ -4,7 +4,7 @@ const html = `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <title>FrostBox · DinoLink</title><link rel="stylesheet" href="/dino.css"><script defer src="/dino.js"></script></head>
 <body><header><div class="row shell"><strong><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
 <rect width="32" height="32" rx="10" fill="#086454"/><path d="M6 16h2m2-4v8m4-13v18m4-15v12m4-9v6m3-3h1" stroke="#a5f4d6" stroke-width="2" stroke-linecap="round"/></svg>FrostBox</strong>
-<a href="https://dinolink.finux.tech/">DinoLink</a><a href="/portal" id="login" target="_blank" rel="noopener">Finux sign-in ↗</a></div></header>
+<a href="https://dinolink.finux.tech/">DinoLink</a><a href="/?next=frostbox" id="login">Virgo sign-in</a></div></header>
 <main class="shell"><section class="hero"><div><small>DINO · PERSONAL ASSISTANT</small>
 <h1>Private inbox</h1><p id="state" role="status">Checking access…</p></div><button id="refresh">Refresh</button></section>
 <div id="private" hidden><div class="columns"><section>
@@ -50,7 +50,7 @@ header .row{gap:10px}header a{font-size:12px}strong{font-size:18px;gap:6px}.tabs
 
 const js = String.raw`
 const $ = id => document.getElementById(id);
-const names = ['Gemini','Grok','Claude','OpenAI','Meta Muse','Frozen AI','Liberty'];
+const names = ['Gemini','Grok','Claude','OpenAI','Meta Muse','Frozen AI','Virgo'];
 names.forEach((name,i) => $('slot').add(new Option((i+1)+' · '+name, i+1)));
 let done=false, before=0, version=0, signedIn=false;
 const status = message => $('state').textContent=message;
@@ -66,6 +66,13 @@ async function api(path, data) {
     headers:{'x-finux':'build','content-type':'application/json'},body:data?JSON.stringify(data):undefined});
   if([401,403].includes(res.status)) lock();
   const result=await res.json();
+  if(res.status===401 || result.code==='inbox_account'){
+    $('login').textContent=res.status===401?'Sign in to Virgo':'Switch account';
+    $('login').href='/?next=frostbox';
+    if(res.status===401)throw Error('Sign in with your existing Virgo sound key to return here. DINO uses the same account.');
+  }else if(res.status===403){
+    $('login').textContent='Account';$('login').href='/portal';
+  }
   if(!res.ok) throw Error(result.error || 'Please try again.');
   return result;
 }
@@ -103,7 +110,7 @@ async function load(append=false, notice='') {
   try{
     const result=await api('inbox?done='+Number(done)+(append?'&before='+before:''));
     if(current!==version)return;
-    signedIn=true;$('private').hidden=false;
+    signedIn=true;$('private').hidden=false;$('login').textContent='Virgo';$('login').href='/';
     $('open').setAttribute('aria-pressed',!done);$('done').setAttribute('aria-pressed',done);
     if(!append){newest=result.items[0]?.id || 0; $("items").replaceChildren()}
     result.items.forEach(i=>$('items').append(card(i)));
@@ -114,7 +121,7 @@ async function load(append=false, notice='') {
       const row=node('div',label,'row');row.append(node('span',result.channels[k]?'Configured':'Off',result.channels[k]?'on':''));$('channels').append(row);
     }
     status(notice || 'Ask DINO checks FrostWAIV lessons first. Drafts stay private. Nothing is sent to the caller.');
-  }catch(e){status(e.message+' Sign in through Finux, then refresh.')}
+  }catch(e){status(e.message)}
 }
 $('telnyx-check').onclick=async()=>{
   const b=$('telnyx-check'),current=version;b.disabled=true;$('telnyx-result').textContent='Checking…';
@@ -144,7 +151,7 @@ $('import').onclick=async()=>{
   }catch(e){status(e instanceof SyntaxError?'Check the JSON file.':e.message||'Expected an array of prompts.')}
 };
 $('logout').onclick=async()=>{
-  lock();try{const r=await fetch('/api/auth/logout',{method:'POST',headers:{'x-finux':'build'}});if(!r.ok)throw Error();status('Signed out.')}catch{status('Sign-out failed. Close this tab and sign out from Finux.')}
+  lock();try{const r=await fetch('/api/auth/logout',{method:'POST',headers:{'x-finux':'build'}});if(!r.ok)throw Error();$('login').textContent='Sign in to Virgo';$('login').href='/?next=frostbox';status('Signed out.')}catch{status('Sign-out failed. Close this tab and sign out from Finux.')}
 };
 $('refresh').onclick=()=>load();$('open').onclick=()=>{done=false;load()};$('done').onclick=()=>{done=true;load()};$('more').onclick=()=>load(true);
 addEventListener('pagehide',()=>{window.speechSynthesis?.cancel();lock()});
