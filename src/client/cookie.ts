@@ -1,4 +1,4 @@
-// Cookie: the personal assistant page. Same sign-in, keys and AIs as LibreTY.
+// Cookie: the personal assistant page. Same sign-in, keys and AIs as Virgo.
 import { stripActions, reminderIcs, type CookieItem, type CookieKind } from "../../lib/cookie.ts";
 import { Wave } from "./cookie-wave.ts";
 
@@ -338,7 +338,7 @@ async function chatView() {
       void say(r.text);
     } catch (e: any) {
       wait.replaceWith(h("div", { className: "msg cookie" }, h("p", { className: "bad" }, e.message)));
-      if (e.code === "no_keys") feed.append(h("p", { className: "center" }, h("a", { href: "/" }, "Open LibreTY to connect an AI")));
+      if (e.code === "no_keys") feed.append(h("p", { className: "center" }, h("a", { href: "/" }, "Open Virgo to connect an AI")));
     } finally { busy = false; send.disabled = false; scroll(); }
   };
   mic.onclick = () => voiceSheet(() => { if (tab === "chat") chatView(); });
@@ -363,7 +363,7 @@ function signInView(pending = false) {
   $("view").replaceChildren(h("section", { className: "hello center" },
     h("img", { src: "/cookie-512.png", alt: "", className: "hero", width: 120, height: 120 }),
     h("h1", {}, "Cookie"),
-    h("p", {}, pending ? "Your account is waiting for the owner's approval. Cookie opens once you're in." : "Your personal assistant. Sign in with your LibreTY sound key, and Cookie uses the same account and AIs."),
+    h("p", {}, pending ? "Your account is waiting for the owner's approval. Cookie opens once you're in." : "Your personal assistant. Sign in with your Virgo sound key, and Cookie uses the same account and AIs."),
     pending ? null : h("p", {}, h("a", { className: "button big", href: "/?next=cookie" }, "Sign in with your sound key"))));
 }
 

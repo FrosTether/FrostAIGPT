@@ -1,3 +1,4 @@
+import { virgoChoices } from "./virgo.ts";
 import {check,recommend} from "./waiv-route.ts";
 import { GEMINI_REVIEWER, reviewAdmins, teamReviewers } from "../../lib/review.ts";
 import { cardSvg, cardPng, type Card } from "./member-card.ts";
@@ -123,11 +124,11 @@ const enabled: Partial<Record<ProviderId, boolean>> = JSON.parse(localStorage.ge
 // Pass-off builder (FrostAIGPT network): models answer one after another, each building on the last.
 // Systems: Auto (Frozen AI picks the AIs for each question and merges their answers), one model on its own, the team side by side,
 // a pass-off chain, or Runner (Claude plans, GPT runs it, Claude checks).
-type AskMode = "auto" | "solo" | "team" | "chain" | "runner";
+type AskMode = "fi" | "auto" | "solo" | "team" | "chain" | "runner";
 // Frost.It (the companion app on its own address) always opens on Auto.
 const FROSTIT = isFrostItHost(location.host);
-/** The app's name as people see it: Frost.It on its own address, LibreTY everywhere else. */
-const APP = FROSTIT ? "Frost.It" : "LibreTY";
+/** The app's name as people see it: Frost.It on its own address, Virgo everywhere else. */
+const APP = FROSTIT ? "Frost.It" : "Virgo";
 if (FROSTIT && !sessionStorage.getItem("fz_frostit")) { localStorage.setItem("fz_mode", "auto"); sessionStorage.setItem("fz_frostit", "1"); }
 if (FROSTIT) {
   document.title = "Frost.It";
@@ -138,7 +139,13 @@ if (FROSTIT) {
 }
 // Auto first: everyone starts on it once, then their own choice sticks (Free stays on Auto).
 if (localStorage.getItem("fz_mode_v") !== "2") { localStorage.setItem("fz_mode", "auto"); localStorage.setItem("fz_mode_v", "2"); }
-let askMode: AskMode = (["auto", "solo", "team", "chain", "runner"] as const).find((x) => x === localStorage.getItem("fz_mode")) ?? "auto";
+let askMode: AskMode = (["fi", "auto", "solo", "team", "chain", "runner"] as const).find((x) => x === localStorage.getItem("fz_mode")) ?? "auto";
+// Start Virgo locally once. Keep the installed app ID, connections and saved model versions.
+if (!FROSTIT && !localStorage.getItem("fz_virgo")) {
+  askMode = "fi";
+  localStorage.setItem("fz_mode", "fi");
+  localStorage.setItem("fz_virgo", "1");
+}
 let soloId: ProviderId = (PROVIDERS.find((p) => p.id === localStorage.getItem("fz_solo"))?.id) ?? "anthropic";
 // Frost.it is the assistant you talk to. Chat to talk things through, Build to get complete runnable code.
 let intent: "chat" | "build" = localStorage.getItem("fz_intent") === "build" ? "build" : "chat";
@@ -184,7 +191,7 @@ async function ensureModel(id: ProviderId): Promise<string> {
   const saved = modelChoice[id]?.trim();
   if (saved) return saved;
   try {
-    const list = modelCache[id] ?? (modelCache[id] = (await api<{ models: string[] }>(`/api/models/${id}`)).models.sort());
+    const list = await catalog(id);
     const m = bestModel(id, list);
     if (m) { modelChoice[id] = m; localStorage.setItem("fz_models", JSON.stringify(modelChoice)); return m; }
   } catch { /* no key or couldn't list */ }
@@ -205,7 +212,7 @@ async function easyPick(): Promise<{ id: ProviderId; model: string } | null> {
   for (const id of usable) {
     if (modelChoice[id]?.trim()) return { id, model: modelChoice[id]!.trim() };
     try {
-      const list = modelCache[id] ?? (modelCache[id] = (await api<{ models: string[] }>(`/api/models/${id}`)).models.sort());
+      const list = await catalog(id);
       const model = bestModel(id, list);
       if (model) { modelChoice[id] = model; localStorage.setItem("fz_models", JSON.stringify(modelChoice)); return { id, model }; }
     } catch { /* try the next AI */ }
@@ -233,11 +240,11 @@ $("btn-governor").onclick = () => {
   closeDrawer();
   modal(h("h2", {}, "API governor"), h("p", {}, "Auto and Save may omit older messages from each API call. Build keeps the full reply limit. Your saved chat stays intact."), h("div", { className: "drawer-foot" }, ...choices));
 };
-let lastAsk: { prompt: string; requestId: string; providers: { id: ProviderId; model: string; role?: string }[]; crossReview: boolean; attachments: Att[]; waiv?: boolean; mode?: "chain" | "runner" | "frozen" | "team"; admins?: ProviderId[]; intent?: "chat" | "build" } | null = null;
+let lastAsk: { prompt: string; requestId: string; providers: { id: ProviderId; model: string; role?: string }[]; crossReview: boolean; attachments: Att[]; waiv?: boolean; mode?: "fi" | "chain" | "runner" | "frozen" | "team"; admins?: ProviderId[]; intent?: "chat" | "build" } | null = null;
 let pending: Att[] = [];
 
 // ---------- Android "Open with" ----------
-// The LibreTY Android app lists itself for sound keys, lesson files and text/code files.
+// The Virgo Android app lists itself for sound keys, lesson files and text/code files.
 // Chrome hands the opened file to the page through the launch queue.
 let launched: File[] = [];
 const isWav = (f: File) => /\.wav$/i.test(f.name) || /wav/i.test(f.type);
@@ -274,6 +281,7 @@ function chrome(signedIn: boolean) {
 function authView() {
   chrome(false);
   const invite = inviteFromHash();
+  const inboxLogin = sessionStorage.getItem("fz_next") === "frostbox";
   const tabIn = h("button", { type: "button", role: "tab", "aria-selected": invite ? "false" : "true" }, "Sign in");
   const tabNew = h("button", { type: "button", role: "tab", "aria-selected": invite ? "true" : "false" }, "Create sound key");
   const pane = h("div");
@@ -286,16 +294,17 @@ function authView() {
   tabNew.onclick = () => show("new");
   $("view").replaceChildren(
     h("section", { className: "hero" },
-      FROSTIT ? h("h1", {}, "Frost.It. ", h("span", {}, "Your AI companion.")) : h("h1", {}, "Five AIs. ", h("span", {}, "One frozen chat.")),
+      FROSTIT ? h("h1", {}, "Frost.It. ", h("span", {}, "Your AI companion.")) : h("h1", {}, "Virgo ", h("span", {}, "Ask")),
       h("p", { className: "muted" }, FROSTIT
-        ? "Ask Frost.it anything, by typing or talking. It picks the best AI for each question, from Gemini, Claude, GPT, Grok and Muse. Same account as LibreTY. You sign in"
-        : "LibreTY puts GPT, Claude, Grok, Gemini and Muse in one workspace. You sign in with an fOTR sound key: a small audio file that holds your identity, locked with your passphrase. There's no password on our server to steal, because the server only ever sees your public key."),
-      h("div", { className: "card" }, h("div", { className: "tabs-auth", role: "tablist" }, tabIn, tabNew), pane),
+        ? "Ask Frost.it anything, by typing or talking. It picks the best AI for each question, from Gemini, Claude, GPT, Grok and Muse. Same account as Virgo. You sign in"
+        : "Start with Frozen Intelligence or choose from up to 12 models. Your existing sound key opens Virgo and FrostBox. Its passphrase stays on your device."),
+      h("div", { className: "card" }, h("div", { className: "tabs-auth", role: "tablist" }, tabIn, inboxLogin ? null : tabNew), pane),
       h("a", { className: "local-link", href: "/local" }, "Run Frost.it locally ↗"),
       h("p", { className: "small muted" }, "fOTR sound keys use your browser's built-in encryption (ECDSA P-256, AES-256-GCM, PBKDF2). The design hasn't had an independent security audit yet."),
     ),
   );
-  show(invite ? "new" : "in");
+  show(invite && !inboxLogin ? "new" : "in");
+  if (inboxLogin) pane.before(h("p", {}, "Use your existing Virgo owner key. You’ll return to FrostBox after sign-in."));
   if(location.hash==="#waiv-pick") pane.before(h("p",{className:"muted"},"Sign in to check your saved AI connections, or use FrostWAIV above without a key."));
 }
 
@@ -445,7 +454,7 @@ function openDrawer() {
 /** The slide-out system picker: one model, the team side by side, or a pass-off chain. */
 function renderSystems() {
   const pick = (mode: typeof askMode, id?: ProviderId) => {
-    if (mode !== "auto" && needsPlan()) { closeDrawer(); return; }
+    if (mode !== "auto" && mode !== "fi" && needsPlan()) { closeDrawer(); return; }
     askMode = mode; if (id) { soloId = id; localStorage.setItem("fz_solo", id); }
     saveChain(); closeDrawer(); workspace();
   };
@@ -457,6 +466,7 @@ function renderSystems() {
   };
   const has = (id: ProviderId) => !!me && (me.keys.includes(id) || me.serverKeys.includes(id));
   $("system-list").replaceChildren(
+    row("DINO", "Frozen Intelligence · no external calls", askMode === "fi", "var(--waiv)", () => pick("fi")),
     row("Auto", "Frozen AI picks the AIs and merges their answers", askMode === "auto", "#7fd1ff", () => pick("auto")),
     ...PROVIDERS.map((p) => row(p.label, has(p.id) ? "on its own" : "no key yet", askMode === "solo" && soloId === p.id, p.color, () => pick("solo", p.id))),
     row("Team", "side by side", askMode === "team", "var(--ice)", () => pick("team")),
@@ -576,7 +586,7 @@ function providerPanel(p: (typeof PROVIDERS)[number]): HTMLElement {
   if (modelCache[p.id]) fill(modelCache[p.id]!);
   else {
     sel.append(h("option", {}, "Loading models…"));
-    api<{ models: string[] }>(`/api/models/${p.id}`).then(({ models }) => {
+    catalog(p.id).then(models => {
       modelCache[p.id] = models.sort();
       fill(modelCache[p.id]!);
     }).catch((e) => { sel.replaceChildren(h("option", {}, "Couldn't load")); note.textContent = e.message; });
@@ -660,6 +670,94 @@ function checkWAIV(){
 }
 
 
+function useVirgoModel(id?: ProviderId, model?: string) {
+  if (id && model) {
+    if (needsPlan()) return;
+    soloId = id;
+    modelChoice[id] = model;
+    localStorage.setItem("fz_models", JSON.stringify(modelChoice));
+    localStorage.setItem("fz_solo", id);
+    askMode = "solo";
+    setEasy(false);
+  } else {
+    askMode = "fi";
+  }
+  saveChain();
+  lastAsk = null;
+  closeModal();
+  closeDrawer();
+  if (appMode !== "chat") { location.assign(chatHref()); return; }
+  workspace();
+  $("prompt").focus();
+}
+
+function fiPanel() {
+  const use = h("button", { type: "button", className: "primary", onclick: () => useVirgoModel() }, "Ask DINO");
+  const endpoint = location.origin + "/api/fi/v1";
+  const info = h("p", { className: "small muted", role: "status" });
+  const copy = h("button", { type: "button", className: "quiet" }, "Copy 5-minute FI token");
+  copy.onclick = async () => {
+    copy.disabled = true;
+    try {
+      const token = await api<{ access_token: string }>("/api/fi/token", { body: {} });
+      await navigator.clipboard.writeText(token.access_token);
+      info.textContent = "Copied. Use only in a trusted app. Signing out ends access.";
+    } catch { info.textContent = "Couldn’t copy a token. Check clipboard permission and your session."; }
+    finally { copy.disabled = false; }
+  };
+  return h("section", { className: "prov fi-card" },
+    h("header", {}, "Frozen Intelligence", h("small", { className: "ok" }, "Built in")),
+    h("p", { className: "small muted" }, "DINO answers from FrostWAIV lessons on this server. No extra key or paid fallback."),
+    use,
+    h("details", {}, h("summary", {}, "FI API for other apps"),
+      h("p", { className: "small" }, "OpenAI-compatible text chat · model dino · streaming off"),
+      h("code", {}, endpoint), copyBtn(endpoint),
+      h("p", { className: "small muted" }, "A temporary token gives a trusted client access to FI lessons only. Keep it private."),
+      copy, info));
+}
+
+const catalogs = new Map<ProviderId, Promise<string[]>>();
+function catalog(id: ProviderId): Promise<string[]> {
+  if (modelCache[id]) return Promise.resolve(modelCache[id]!);
+  if (!catalogs.has(id)) catalogs.set(id, api<{ models: string[] }>(`/api/models/${id}`)
+    .then(r => modelCache[id] = r.models.sort()).finally(() => catalogs.delete(id)));
+  return catalogs.get(id)!;
+}
+
+function virgoPicker() {
+  const list = h("div", { className: "virgo-list" });
+  const native = h("button", { type: "button", "aria-pressed": String(askMode === "fi"), onclick: () => useVirgoModel() },
+    h("strong", {}, "DINO"), h("small", {}, "Frozen Intelligence · included"));
+  list.append(native);
+  const status = h("p", { className: "small muted", role: "status" }, "Checking connected models…");
+  const section = h("section", { className: "virgo-picker" }, h("h3", {}, "Virgo Ask"), status, list);
+  const connected = PROVIDERS.filter(p => me!.keys.includes(p.id) || me!.serverKeys.includes(p.id));
+  if (!canPick() || !connected.length) {
+    status.textContent = canPick() ? "Connect an AI for more choices." : "DINO is included. Auto can use your connected providers.";
+    return section;
+  }
+  let failed = 0;
+  void Promise.all(connected.map(async ({ id }) => {
+    try {
+      const models = await catalog(id);
+      const usable = models.filter(m => /^[\w./:-]{1,100}$/.test(m) && FAMILY[id].test(m) && !NOT_CHAT.test(m));
+      const preferred = modelChoice[id] || "";
+      const best = bestModel(id, usable);
+      return { id, models: [preferred, best ?? "", ...usable.slice().reverse()].filter(m => usable.includes(m)) };
+    } catch { failed++; return { id, models: [] as string[] }; }
+  })).then(groups => {
+    const choices = virgoChoices(groups);
+    status.textContent = `${choices.length + 1} of 12 choices · Select one. External providers may charge and receive this chat’s context.` +
+      (failed ? ` Couldn’t load ${failed} provider list(s).` : "");
+    for (const { id, model } of choices) {
+      const p = PROVIDERS.find(x => x.id === id)!;
+      list.append(h("button", { type: "button", "aria-pressed": String(askMode === "solo" && soloId === id && modelChoice[id] === model),
+        onclick: () => useVirgoModel(id, model) }, h("strong", {}, p.label), h("small", {}, model)));
+    }
+  });
+  return section;
+}
+
 function modelSheet() {
   const cross = h("input", { type: "checkbox", checked: crossReview && me!.plan.crossReview, disabled: !me!.plan.crossReview });
   cross.onchange = () => (crossReview = cross.checked);
@@ -675,11 +773,11 @@ function modelSheet() {
       return b;
     }));
   const team = askMode === "team" || askMode === "solo";
-  const help = askMode === "auto" ? "Frozen AI reads each question, sends it to the ticked AIs that suit it best, and merges their answers into one. Rate answers with 👍 or 👎 and it learns which AI you like for what."
+  const help = askMode === "fi" ? "DINO uses FrostWAIV lessons. Switch modes for other providers." : askMode === "auto" ? "Frozen AI reads each question, sends it to the ticked AIs that suit it best, and merges their answers into one. Rate answers with 👍 or 👎 and it learns which AI you like for what."
     : askMode === "runner" ? "Runner: Claude plans the work, GPT does it, then Claude checks it and gives the final answer. Needs Claude and GPT connected."
     : team ? "Tick the AIs that should answer. Each one replies in its own tab."
     : "The FrostAIGPT network: each AI does its job, then passes its work to the next. The last one gives the final answer.";
-  modal(...([h("h2", {}, "Models"), h("div", { className: "waiv-nav" }, waivButton("FrostWAIV · local", openWAIV), waivButton("Check my AIs", checkWAIV)), toggle,
+  modal(...([h("h2", {}, "Models"), virgoPicker(), h("div", { className: "waiv-nav" }, waivButton("FrostWAIV · local", openWAIV), waivButton("Check my AIs", checkWAIV)), toggle,
     h("p", { className: "small muted" }, help),
     askMode === "chain" ? chainBuilder() : null,
     team || askMode === "auto" ? null : h("h3", { className: "sub" }, "Model versions"),
@@ -854,7 +952,8 @@ function githubModal() {
 }
 
 function modelSummary(): string {
-  if (askMode === "solo") return PROVIDERS.find((p) => p.id === soloId)!.label;
+  if (askMode === "fi") return "DINO · FI";
+  if (askMode === "solo") return [PROVIDERS.find((p) => p.id === soloId)!.label, modelChoice[soloId]].filter(Boolean).join(" · ");
   if (askMode === "auto") return "Auto · Frozen AI";
   if (askMode === "runner") return "Claude → GPT → Claude";
   if (askMode === "chain") return chainSteps.map((s) => PROVIDERS.find((p) => p.id === s.id)!.label).join(" → ") || "build a chain";
@@ -867,12 +966,12 @@ const SUGGESTIONS = ["Review this code for bugs", "Explain this error", "Write a
 const FLAKE = '<svg class="flake" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M4.9 6l14.2 12M19.1 6L4.9 18M12 2l-2 2m2-2l2 2M12 22l-2-2m2 2l2-2M4.9 6l.4 2.7M4.9 6l2.7-.4M19.1 18l-.4-2.7m.4 2.7l-2.7.4M19.1 6l-2.7-.4m2.7.4l-.4 2.7M4.9 18l2.7.4M4.9 18l.4-2.7"/></svg>';
 
 function workspace() {
-  if (me && !canPick() && askMode !== "auto") { askMode = "auto"; saveChain(); }
+  if (me && !canPick() && askMode !== "fi" && askMode !== "auto") { askMode = "auto"; saveChain(); }
   // Frost.It Pro: Pro subscribers (and the owner) see it in the name, with image making unlocked.
   if (FROSTIT && me) for (const el of document.querySelectorAll(".logo")) el.innerHTML = me.owner || me.plan.id === "pro" ? 'Frost<b>.It</b> <small class="pro-tag">Pro</small>' : "Frost<b>.It</b>";
   const draft = $<HTMLTextAreaElement>("prompt");
   renderNav();
-  const prompt = h("textarea", { placeholder: intent === "build" ? "Tell Frost.it what to build" : "Message Frost.it", maxLength: 20000, rows: 1, "aria-label": "Message Frost.it" });
+  const prompt = h("textarea", { placeholder: intent === "build" ? `Tell ${APP} what to build` : `Message ${APP}`, maxLength: 20000, rows: 1, "aria-label": `Message ${APP}` });
   prompt.id = "prompt";
   prompt.dataset.room = room;
   if (draft?.dataset.room === room) prompt.value = draft.value;
@@ -882,7 +981,7 @@ function workspace() {
       b.onclick = () => {
         intent = id; localStorage.setItem("fz_intent", id);
         modes.querySelectorAll("button").forEach((x, k) => x.setAttribute("aria-selected", String((k === 0 ? "chat" : "build") === id)));
-        prompt.placeholder = id === "build" ? "Tell Frost.it what to build" : "Message Frost.it";
+        prompt.placeholder = id === "build" ? `Tell ${APP} what to build` : `Message ${APP}`;
         const empty = document.querySelector(".empty"); if (empty) empty.replaceWith(emptyState());
         prompt.focus();
       };
@@ -913,6 +1012,15 @@ function workspace() {
   send.onclick = async () => {
     const text = prompt.value.trim();
     if (!text) return;
+    if (askMode === "fi") {
+      if (pending.length) return toast("DINO takes text only. Remove files or choose a connected model.", true);
+      const sig = JSON.stringify([room, text, "fi"]);
+      if (!lastAsk || (lastAsk as any).sig !== sig) {
+        lastAsk = { prompt: text, requestId: crypto.randomUUID(), providers: [], crossReview: false, attachments: [], mode: "fi" };
+        (lastAsk as any).sig = sig;
+      }
+      return runAsk(lastAsk, send, () => { if (prompt.value.trim() === text) prompt.value = ""; grow(); });
+    }
     if (easy) {
       send.disabled = true;
       const pick = await easyPick();
@@ -984,7 +1092,11 @@ function workspace() {
   box.addEventListener("dragover", (e) => { e.preventDefault(); box.classList.add("drop"); });
   box.addEventListener("dragleave", () => box.classList.remove("drop"));
   box.addEventListener("drop", (e) => { e.preventDefault(); box.classList.remove("drop"); if (e.dataTransfer?.files.length) addFiles(e.dataTransfer.files); });
-  if (easy) prompt.placeholder = "Type your question";
+  if (askMode === "fi") {
+    prompt.placeholder = "Ask DINO";
+    pic.hidden = true;
+    modes.querySelectorAll<HTMLElement>('[role="tab"]').forEach(tab => tab.hidden = true);
+  } else if (easy) prompt.placeholder = "Type your question";
   const foot = h("div", { className: "foot" }, easy ? "Tap the microphone to talk, or type and press the arrow." : room.startsWith("team:") ? "Team room: everyone here sees this chat." : "AIs can make mistakes. Check important code.");
 
   $("view").replaceChildren(h("div", { className: "chat" },
@@ -999,21 +1111,27 @@ function workspace() {
 
 function emptyState(): HTMLElement {
   const flake = h("div"); flake.innerHTML = FLAKE;
+  if (askMode === "fi") return h("div", { className: "empty" }, flake.firstElementChild!,
+    h("h1", {}, FROSTIT ? "Ask DINO" : "Virgo Ask"),
+    h("p", { className: "muted" }, "DINO answers from FrostWAIV lessons. No outside AI gets this question."),
+    h("div", { className: "suggest" }, ...["Who are you?", "What is Frozen Intelligence?", "How do I make a study plan?"].map(q =>
+      h("button", { onclick: () => { const input = $<HTMLTextAreaElement>("prompt"); input.value = q; input.dispatchEvent(new Event("input")); input.focus(); } }, q))),
+    h("button", { className: "quiet", onclick: modelSheet }, "Choose a model"));
   if (me && !me.keys.length && !me.serverKeys.length) {
     const go = h("button", { className: "primary" }, "Connect an AI");
     go.onclick = settingsModal;
-    return h("div", { className: "empty" }, flake.firstElementChild!, h("h1", {}, "Connect your first AI"),
+    return h("div", { className: "empty" }, flake.firstElementChild!, h("h1", {}, "Connect an external AI"),
       h("p", { className: "muted" }, "Paste one API key from Claude, GPT, Gemini or Grok. It takes about a minute, and each AI bills you directly."),
       h("div", { className: "suggest" }, go));
   }
-  if (easy) return h("div", { className: "empty" }, flake.firstElementChild!, h("h1", {}, "Hi, I'm Frost.it. Ask me anything."),
+  if (easy) return h("div", { className: "empty" }, flake.firstElementChild!, h("h1", {}, `Hi, I’m ${APP}. Ask me anything.`),
     h("p", { className: "muted" }, "Type below, or tap the microphone and talk."),
     h("div", { className: "suggest" }, ...EASY_SUGGESTIONS.map((t) => {
       const b = h("button", {}, t);
       b.onclick = () => { const p = (window as any).__prompt as HTMLTextAreaElement; p.value = t; p.focus(); p.dispatchEvent(new Event("input")); };
       return b;
     })));
-  return h("div", { className: "empty" }, flake.firstElementChild!, h("h1", {}, intent === "build" ? "What should Frost.it build?" : "Hi, I'm Frost.it. What's on your mind?"),
+  return h("div", { className: "empty" }, flake.firstElementChild!, h("h1", {}, intent === "build" ? `What should ${APP} build?` : `Ask ${APP}`),
     h("p", { className: "muted" }, `${modelSummary()} ${askMode === "solo" ? "is" : "are"} on it. Slide out the menu on the left to switch systems.`),
     h("div", { className: "suggest" }, ...SUGGESTIONS.map((t) => {
       const b = h("button", {}, t);
@@ -1160,7 +1278,7 @@ async function answersSaved(a: NonNullable<typeof lastAsk>, askRoom: string, sto
         const reviews = posts.filter((p) => p.request_id === a.requestId + ":review").length;
         const required = a.crossReview && a.providers.length > 1
           ? teamReviewers(a.providers.map(p => p.id), a.admins).ids.length : 0;
-        if (got >= a.providers.length && reviews >= required) return;
+        if (got >= Math.max(1, a.providers.length) && reviews >= required) return;
       } catch { /* offline for a moment: keep watching */ }
     }
     await sleep(4_000);
@@ -1326,6 +1444,12 @@ function settingsModal() {
   quick.oninput = () => {
     const k = cleanKey(quick.value);
     const p = detectProvider(k);
+    if (/^fk_/i.test(k)) {
+      quickSave.disabled = true;
+      quick.value = "";
+      hint.textContent = "That’s an account ID. Choose Ask DINO above to use FI with your existing login.";
+      return;
+    }
     quickSave.disabled = k.length < 10;
     hint.textContent = !k ? "Claude, GPT, Gemini and Grok keys are recognised automatically."
       : p ? `Looks like a ${KEY_GUIDE[p].label} key.` : "We can't tell which AI this is for. Paste it in that AI's box below.";
@@ -1368,7 +1492,8 @@ function settingsModal() {
   });
   const conn = h("div", { id: "connectors" }, h("p", { className: "small muted" }, "Loading connectors…"));
   modal(h("h2", {}, "Connect your AIs"),
-    h("p", { className: "small muted" }, `You only need one key to start. Each AI bills you directly, never ${APP}. Keys are checked with the AI, then locked on the server (AES-256-GCM) and never shown again.`),
+    fiPanel(),
+    h("p", { className: "small muted" }, "Optional providers bill you directly. Paste only their API keys below."),
     h("div", { className: "prov", style: "--c:var(--cyan);margin-bottom:14px" }, h("header", {}, "Quick connect"), quick, hint, h("div", { style: "margin-top:8px" }, quickSave)),
     ...rows, conn);
   renderConnectors(conn);
@@ -1612,13 +1737,14 @@ function portalView() {
       ),
       h("div", { className: "card" },
         h("h3", {}, "API keys"),
-        h("div", { className: "chips-row" }, ...keyRow),
+        h("div", { className: "chips-row" }, h("span", { className: "chip" }, "FI · DINO ✓"), ...keyRow),
         h("div", { className: "row portal-actions" }, btn("Manage keys and connectors", settingsModal)),
       ),
     ),
     h("div", { className: "row portal-actions" },
       h("a", { className: "badge", href: chatHref() }, `Open ${APP} chat →`),
       btn("Team rooms", roomsModal),
+      m.owner ? h("a", { className: "badge", href: "/frostbox" }, "FrostBox") : null,
       m.owner ? btn("People and invites", adminModal) : null,
       m.owner ? h("a", { className: "badge", href: "/admin" }, "Update code →") : null,
       btn("Sign out", signOut, "quiet"),
@@ -1684,7 +1810,17 @@ async function sourceView() {
   const view = $("view");
   view.replaceChildren(h("section", { className: "src" }, h("p", { className: "muted" }, "Loading your code from GitHub…")));
   let st: any;
-  try { st = await api("/api/admin/source/status"); } catch (e: any) { view.replaceChildren(h("section", { className: "src" }, h("p", { className: "bad" }, e.message))); return; }
+  try { st = await api("/api/admin/source/status"); } catch (e: any) {
+    view.replaceChildren(h("section", { className: "src" }, h("h1", {}, "Virgo admin"),
+      h("p", { className: "bad", role: "alert" }, e.message),
+      h("div", { className: "row portal-actions" },
+        h("button", { onclick: sourceView }, "Retry GitHub"),
+        h("button", { onclick: adminModal }, "People and invites"),
+        h("a", { className: "badge", href: "/frostbox" }, "FrostBox"),
+        h("a", { className: "badge", href: "/portal" }, "Account"),
+        h("a", { className: "badge", href: chatHref() }, "Chat"))));
+    return;
+  }
   const top = h("div", { className: "row src-top" },
     h("h1", {}, "Update Finux's code"), h("span", { className: "spacer" }),
     st.unlockedUntil ? h("span", { className: "src-state success" }, `unlocked until ${new Date(st.unlockedUntil).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`) : h("span", { className: "src-state none" }, "locked"),
@@ -1853,6 +1989,13 @@ async function connectModal() {
 
 async function boot() {
   await launchReady;
+  // The inbox link is an explicit account switch, even with another session open.
+  if (new URLSearchParams(location.search).get("next") === "frostbox") {
+    sessionStorage.setItem("fz_next", "frostbox");
+    history.replaceState(null, "", "/");
+    return authView();
+  }
+  if (sessionStorage.getItem("fz_next") === "frostbox" && location.pathname !== "/") sessionStorage.removeItem("fz_next");
   // Cookie sends people here to sign in with their sound key, then takes them back.
   if (new URLSearchParams(location.search).get("next") === "cookie") { sessionStorage.setItem("fz_next", "cookie"); history.replaceState(null, "", "/"); }
   try {
@@ -1861,6 +2004,10 @@ async function boot() {
     if (e.status === 401) return authView();
     $("view").replaceChildren(h("p", { className: "bad" }, e.message));
     return;
+  }
+  if (sessionStorage.getItem("fz_next") === "frostbox") {
+    sessionStorage.removeItem("fz_next");
+    if (me.member) { location.replace("/frostbox"); return; }
   }
   if (!me.member) return pendingView();
   if (sessionStorage.getItem("fz_next") === "cookie") { sessionStorage.removeItem("fz_next"); location.replace("/cookie"); return; }

@@ -8,7 +8,7 @@ self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
 });
 self.addEventListener("activate", (e) => {
-  e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
+  e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k.startsWith("frozengpt-") && k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
 });
 // Android share sheet: Chrome posts shared text, links and files here. Keep them on
 // this device in a small inbox cache, then open the app, which picks them up.

@@ -32,6 +32,7 @@ export type Blob =
   | { t: "client"; r: string[]; n: string }
   | { t: "req"; g: string; c: string; r: string; ch: string; st: string; res: string; exp: number }
   | { t: "code"; g: string; u: string; c: string; r: string; ch: string; res: string; exp: number }
+  | { t: "fi"; g: string; session: string; res: string; exp: number }
   | { t: "at"; g: string; u: string; res: string; exp: number }
   | { t: "rt"; g: string; jti: string; u: string; c: string; res: string; exp: number };
 

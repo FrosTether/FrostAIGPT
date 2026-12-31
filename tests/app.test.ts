@@ -1140,3 +1140,79 @@ test("Groq keys: the key and model routes accept Groq, and model lists come back
   assert.equal(models.status, 200);
   assert.ok(Array.isArray(models.json.models));
 });
+
+test("Virgo Ask uses only FI, honors room access and writes each exchange once", async () => {
+  const s = await setup();
+  const b = await member(s, 1, "Member");
+  const question = { requestId: uuid(), mode: "fi", prompt: "Who are you?", providers: [] };
+  for (let i = 0; i < 2; i++) {
+    const r = await b.req("/api/ask", { body: question });
+    assert.equal(r.status, 200);
+    assert.match(r.json.results[0].text, /DINO.*Virgo/);
+  }
+  assert.equal((await b.req("/api/posts?room=private")).json.posts.length, 2);
+  assert.equal((await s.ob.req("/api/posts?room=private")).json.posts.length, 0);
+  assert.equal((await b.req("/api/ask", { body: { ...question, room: "team:1234567890abcdef" } })).status, 403);
+  assert.equal((await b.req("/api/ask", { body: { ...question, providers: [{id:"openai",model:"m1"}] } })).status, 400);
+  assert.equal(s.calls.length, 0);
+});
+
+test("FI v1 client token is short-lived, session bound, FI only and never forwards a miss", async () => {
+  const s = await setup();
+  const root = "/api/fi/v1";
+  const anonymous = new Browser(s.env, s.deps);
+  assert.equal((await anonymous.req(root + "/models")).status, 401);
+  assert.equal((await anonymous.req("/api/fi/token", { body: {} })).status, 401);
+  const token = await s.ob.req("/api/fi/token", { body: {} });
+  assert.equal(token.status, 200);
+  assert.equal(token.res.headers.get("cache-control"), "no-store");
+  const client = { noHeader: true, headers: { authorization: "Bearer " + token.json.access_token } };
+  assert.equal((await anonymous.req(root + "/models", client)).json.data[0].id, "dino");
+  for (const path of ["/api/admin/source/status", "/api/dino/inbox", "/api/me", "/api/fi/token"]) {
+    assert.equal((await anonymous.req(path, { headers: client.headers })).status, 401);
+  }
+  const ask = (content: string, extra = {}) => anonymous.req(root + "/chat/completions", {
+    ...client, body: { model: "dino", messages: [{role:"user",content}], ...extra },
+  });
+  assert.match((await ask("Who are you?")).json.choices[0].message.content, /DINO/);
+  assert.deepEqual((await ask("zzzzmissing327")).json.fi, { engine: "FrostWAIV", matched: false, external: false });
+  assert.equal((await ask("", {stream:true})).status, 400);
+  assert.equal((await ask("Hello", {model:"groq"})).status, 400);
+  assert.equal((await ask("x".repeat(100_000))).status, 413);
+  assert.equal((await s.ob.req("/api/posts?room=private")).json.posts.length, 0);
+  assert.equal(s.calls.length, 0);
+  const later = new Browser(s.env, { ...s.deps, now: () => Date.now() + 301_000 });
+  assert.equal((await later.req(root + "/models", client)).status, 401);
+  assert.equal((await s.ob.req("/api/auth/logout", {body:{}})).status, 200);
+  assert.equal((await anonymous.req(root + "/models", client)).status, 401);
+});
+
+test("FrostBox accepts the designated Virgo session and admin copes with a receiver-sensitive fetch", async () => {
+  const s = await setup();
+  s.env.OWNER_USER_IDS = "other," + s.owner.userId;
+  assert.equal((await s.ob.req("/api/dino/inbox")).json.code, "inbox_configuration");
+  s.env.DINO_OWNER_ID = "other";
+  assert.equal((await s.ob.req("/api/dino/inbox")).json.code, "inbox_account");
+  s.env.DINO_OWNER_ID = " " + s.owner.userId + " ";
+  assert.equal((await s.ob.req("/api/dino/inbox")).status, 200);
+  s.env.GITHUB_TOKEN = uuid();
+  s.deps.fetchImpl = async function(this: unknown, url: RequestInfo | URL) {
+    assert.equal(this, undefined);
+    return Response.json(String(url).includes("/pulls?") ? [] : {sha:"abc",workflow_runs:[]});
+  };
+  assert.equal((await s.ob.req("/api/admin/source/status")).status, 200);
+  s.deps.fetchImpl = async () => { throw Error("private upstream data"); };
+  const failed = await s.ob.req("/api/admin/source/status");
+  assert.equal(failed.status, 502);
+  assert.doesNotMatch(failed.json.error, /private upstream/);
+  assert.equal((await s.ob.req("/api/admin/users")).status, 200);
+});
+
+test("Virgo reserves one of twelve slots for DINO and spreads choices across catalogs", async () => {
+  const { virgoChoices } = await import("../src/client/virgo.ts");
+  const list = virgoChoices([{ id:"a", models:Array.from({length:30}, (_,i) => "one-"+i) }, { id:"b", models:["two","two"] }]);
+  assert.equal(list.length, 11);
+  assert.equal(list[1].model, "two");
+  assert.equal(list.filter(m=>m.id==="b").length,1);
+  assert.deepEqual(virgoChoices([]), []);
+});
