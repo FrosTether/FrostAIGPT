@@ -71,15 +71,5 @@ jobs:
         run: npx --yes wrangler@4 deploy --message "FAM ${GITHUB_SHA::7}"
       - name: Check the live site
         run: |
-          sleep 10
-          m=$(curl -fsS https://frozengpt.finux.tech/manifest.webmanifest)
-          echo "$m"
-          echo "$m" | grep -q '"short_name": "Virgo"'
-          echo "$m" | grep -q share_target
-          curl -fsS https://frozengpt.finux.tech/ | grep -q '<title>Virgo</title>'
-          curl -fsS https://frozengpt.finux.tech/frostbox | grep -q 'next=frostbox'
-          for route in fi/v1/models dino/inbox admin/source/status; do
-            code=$(curl -sS -o /dev/null -w '%{http_code}' -H 'X-Finux: build' "https://frozengpt.finux.tech/api/$route")
-            test "$code" = 401
-          done
+          node scripts/check-virgo.mjs
           echo "Live: https://frozengpt.finux.tech" >> "$GITHUB_STEP_SUMMARY"
