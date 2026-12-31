@@ -51,7 +51,7 @@ const js = String.raw`
 const $ = id => document.getElementById(id);
 const names = ['Gemini','Grok','Claude','OpenAI','Meta Muse','Frozen AI','Liberty'];
 names.forEach((name,i) => $('slot').add(new Option((i+1)+' · '+name, i+1)));
-let done=false, before=0, version=0, signedIn=false, grok=false;
+let done=false, before=0, version=0, signedIn=false;
 const status = message => $('state').textContent=message;
 function node(tag, text, cls='') {
   const el=document.createElement(tag); el.textContent=text; el.className=cls; return el;
@@ -79,11 +79,13 @@ function card(item) {
   const label=[item.source,item.slot?names[item.slot-1]:'',item.alias,new Date(item.created).toLocaleString(),
     item.alert==='off'?'':'SMS alert '+item.alert].filter(Boolean).join(' · ');
   el.append(node('div',label,'meta'),node('p',item.text),actions,answer,warning);
-  if(grok) actions.append(button('Ask DINO',async()=>{
-    if(!confirm('Share this prompt with Grok using your xAI key for a private answer?')) return;
+  actions.append(button('Ask DINO',async()=>{
     warning.textContent='';answer.hidden=true;
-    const result=await api(item.id+'/draft',{});
-    answer.textContent='DINO · Draft only\n'+result.text;answer.hidden=false;
+    let result=await api(item.id+'/draft',{});
+    if(!result.text && result.canAskGroq && confirm('No local lesson matched. Send just this prompt to Groq for a private draft?'))
+      result=await api(item.id+'/draft',{allowGroq:true});
+    answer.textContent=result.text ? result.provider+' · Draft only\n'+result.text : 'No local lesson matched. Nothing was sent to Groq.';
+    answer.hidden=false;
   }));
   if('speechSynthesis' in window) actions.append(button('Read aloud',()=>{
     const voice=speechSynthesis.getVoices().find(v=>v.localService&&v.lang.startsWith('en'));
@@ -100,17 +102,17 @@ async function load(append=false, notice='') {
   try{
     const result=await api('inbox?done='+Number(done)+(append?'&before='+before:''));
     if(current!==version)return;
-    signedIn=true;$('private').hidden=false;grok=result.channels.grok;
+    signedIn=true;$('private').hidden=false;
     $('open').setAttribute('aria-pressed',!done);$('done').setAttribute('aria-pressed',done);
     if(!append){newest=result.items[0]?.id || 0; $("items").replaceChildren()}
     result.items.forEach(i=>$('items').append(card(i)));
     if(!$('items').children.length)$('items').append(node('div',done?'No completed prompts.':'Your inbox is clear. Add a prompt or connect an incoming line.','empty'));
     before=result.items.at(-1)?.id || 0;$('more').hidden=!result.more;
     $('channels').replaceChildren();
-    for(const [k,label] of Object.entries({grok:'Grok key',bridge:'Grokbot import API',inkbox:'Inkbox',sms:'Incoming texts',voice:'Voice settings',menu:'Free-call menu',alerts:'SMS alerts'})){
+    for(const [k,label] of Object.entries({groq:'Groq drafts (optional)',bridge:'Grokbot import API',inkbox:'Inkbox',sms:'Incoming texts',voice:'Voice settings',menu:'Free-call menu',alerts:'SMS alerts'})){
       const row=node('div',label,'row');row.append(node('span',result.channels[k]?'Configured':'Off',result.channels[k]?'on':''));$('channels').append(row);
     }
-    status(notice || (grok?'Ask DINO for a private draft. Nothing is sent to the caller.':'Save prompts here. Add your xAI key in Finux for DINO drafts.'));
+    status(notice || 'Ask DINO checks FrostWAIV lessons first. Drafts stay private. Nothing is sent to the caller.');
   }catch(e){status(e.message+' Sign in through Finux, then refresh.')}
 }
 $('source').onchange=()=>{$('slot').hidden=$('source').value!=='Grokbot'};
