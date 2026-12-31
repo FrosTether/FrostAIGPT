@@ -1101,6 +1101,14 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
     return fiRequest(req, now, json, lesson);
   }
 
+  // Cloudflare Access returns the browser to this protected URL after verification.
+  // A top-level navigation only gets the shell. The subsequent JSON request still
+  // requires the owner session, and writes still require a fresh signature.
+  if (req.method === "GET" && path === "/api/admin/source/status" && url.search === "?return=admin" &&
+      !req.headers.has("x-finux") && req.headers.get("sec-fetch-mode") === "navigate") {
+    return new Response(null, { status: 303, headers: { ...SECURITY_HEADERS, location: "/admin", "cache-control": "no-store" } });
+  }
+
   // Every other API call must come from our own page.
   if (req.headers.get("x-finux") !== "build") return err(403, "Forbidden.");
 

@@ -76,12 +76,17 @@ function toast(msg: string, bad = false) {
 
 class ApiError extends Error { status: number; code?: string; constructor(s: number, m: string, c?: string) { super(m); this.status = s; this.code = c; } }
 async function api<T = any>(path: string, opts: { method?: string; body?: unknown } = {}): Promise<T> {
+  const admin = path.startsWith("/api/admin/");
   const res = await fetch(path, {
+    redirect: admin ? "manual" : "follow",
     method: opts.method ?? (opts.body ? "POST" : "GET"),
     headers: { "x-finux": "build", ...(me ? { "x-frozen-account": me.user.id } : {}), ...(opts.body ? { "content-type": "application/json" } : {}) },
     body: opts.body ? JSON.stringify(opts.body) : undefined,
     credentials: "same-origin",
   });
+  if (admin && (res.type === "opaqueredirect" || res.headers.get("content-type")?.includes("text/html"))) {
+    throw new ApiError(401, "Cloudflare Access needs verification. Use your approved email, then return to Virgo. No new sound key is needed.", "access_login");
+  }
   const j: any = await res.json().catch(() => ({}));
   if (!res.ok) throw new ApiError(res.status, j.error ?? `Error ${res.status}`, j.code);
   return j as T;
@@ -1662,8 +1667,19 @@ async function invitesModal(roomId?: string, roomName?: string) {
   } catch (e: any) { list.replaceChildren(h("p", { className: "muted" }, e.message)); }
 }
 
+function accessLogin() {
+  return h("a", { className: "badge", href: "/api/admin/source/status?return=admin" }, "Continue through Cloudflare Access");
+}
+
 async function adminModal() {
-  const [{ users }, { events }] = await Promise.all([api<{ users: any[] }>("/api/admin/users"), api<{ events: any[] }>("/api/admin/audit")]);
+  const data = await Promise.all([api<{ users: any[] }>("/api/admin/users"), api<{ events: any[] }>("/api/admin/audit")])
+    .catch((e: ApiError) => {
+      modal(h("h2", {}, "Virgo admin"), h("p", { role: "alert" }, e.message),
+        e.code === "access_login" ? accessLogin() : h("button", { onclick: adminModal }, "Retry"));
+      return null;
+    });
+  if (!data) return;
+  const [{ users }, { events }] = data;
   const invite = h("button", { className: "primary" }, "Invites");
   invite.onclick = () => invitesModal();
   const rows = users.map((u) => {
@@ -1815,7 +1831,7 @@ async function sourceView() {
     view.replaceChildren(h("section", { className: "src" }, h("h1", {}, "Virgo admin"),
       h("p", { className: "bad", role: "alert" }, e.message),
       h("div", { className: "row portal-actions" },
-        h("button", { onclick: sourceView }, "Retry GitHub"),
+        e.code === "access_login" ? accessLogin() : h("button", { onclick: sourceView }, "Retry GitHub"),
         h("button", { onclick: adminModal }, "People and invites"),
         h("a", { className: "badge", href: "/frostbox" }, "FrostBox"),
         h("a", { className: "badge", href: "/portal" }, "Account"),

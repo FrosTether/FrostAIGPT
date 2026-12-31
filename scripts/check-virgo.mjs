@@ -18,6 +18,16 @@ async function verify([path, expected, accept, matches]) {
   if (path.startsWith("/api/")) headers["x-finux"] = "build";
   try {
     const res = await fetch(site + path, { headers, redirect: "manual", signal: AbortSignal.timeout(10000) });
+    // Cloudflare Access may challenge the admin route before the Worker sees it.
+    // Validate the login destination without following it or logging signed URLs.
+    if (path === "/api/admin/source/status" && res.status === 302) {
+      const login = new URL(res.headers.get("location"));
+      const valid = login.protocol === "https:" && login.hostname.endsWith(".cloudflareaccess.com") &&
+        login.pathname === "/cdn-cgi/access/login/frozengpt.finux.tech" &&
+        login.searchParams.get("redirect_url") === path;
+      console.log(path, "HTTP 302", valid ? "Cloudflare Access challenge OK" : "unexpected redirect");
+      return valid;
+    }
     const statusOK = res.status === expected;
     const valid = statusOK && matches(await res.text());
     console.log(path, "HTTP", res.status, valid ? "OK" : statusOK ? "unexpected response" : "expected " + expected);

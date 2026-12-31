@@ -29,9 +29,13 @@ test("Virgo Ask, FI settings and account switch back into FrostBox on a narrow s
   const original = globalThis.fetch;
   t.after(() => { globalThis.fetch = original; });
   globalThis.fetch = async () => { throw Error("External transport disabled"); };
+  let accessChallenge = false;
   await page.route("**/*", async route => {
     const r = route.request(), u = new URL(r.url());
     if (u.origin !== origin) return route.abort();
+    if (accessChallenge && u.pathname === "/api/admin/source/status") {
+      return route.fulfill({status:302, headers:{location:"https://access.invalid/login"}});
+    }
     if (u.pathname.startsWith("/api/models/")) {
       const family = u.pathname.endsWith("openai") ? "gpt-" : "claude-";
       return route.fulfill({json:{models:Array.from({length:10},(_,i)=>family+(i+1))}});
@@ -64,7 +68,13 @@ test("Virgo Ask, FI settings and account switch back into FrostBox on a narrow s
   await page.getByText("Ask DINO", {exact:true}).click();
   assert.match(await page.locator("#model-names").innerText(), /DINO/);
   env.GITHUB_TOKEN = random();
+  accessChallenge = true;
   await page.goto(origin+"/admin");
+  const proceed = page.getByText("Continue through Cloudflare Access");
+  await proceed.waitFor();
+  accessChallenge = false;
+  await proceed.click();
+  await page.waitForURL(origin+"/admin");
   await page.getByText("Retry GitHub").waitFor();
   await page.getByText("FrostBox",{exact:true}).click();
   await page.locator("#private").waitFor();
