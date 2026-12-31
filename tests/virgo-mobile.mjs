@@ -30,6 +30,7 @@ test("Virgo Ask, FI settings and account switch back into FrostBox on a narrow s
   t.after(() => { globalThis.fetch = original; });
   globalThis.fetch = async () => { throw Error("External transport disabled"); };
   let accessChallenge = false;
+  let adminReturn;
   await page.route("**/*", async route => {
     const r = route.request(), u = new URL(r.url());
     if (u.origin !== origin) return route.abort();
@@ -40,7 +41,15 @@ test("Virgo Ask, FI settings and account switch back into FrostBox on a narrow s
       const family = u.pathname.endsWith("openai") ? "gpt-" : "claude-";
       return route.fulfill({json:{models:Array.from({length:10},(_,i)=>family+(i+1))}});
     }
-    const response = await worker.fetch(new Request(r.url(), {method:r.method(),headers:await r.allHeaders(),body:r.postDataBuffer()}),env);
+    const headers = await r.allHeaders();
+    if (r.isNavigationRequest()) headers["sec-fetch-mode"] = "navigate";
+    const response = await worker.fetch(new Request(r.url(), {method:r.method(),headers,body:r.postDataBuffer()}),env);
+    // Playwright only routes the first URL in a redirect chain. Inspect and
+    // follow the Worker redirect in two steps so .invalid stays offline.
+    if (r.isNavigationRequest() && u.pathname === "/api/admin/source/status") {
+      adminReturn = [response.status, response.headers.get("location"), await response.text()];
+      return route.fulfill({ status:200, contentType:"text/html", body:"<p>Checking return</p>" });
+    }
     return route.fulfill({status:response.status,headers:Object.fromEntries(response.headers),body:Buffer.from(await response.arrayBuffer())});
   });
   await page.goto(origin + "/frostbox");
@@ -74,7 +83,9 @@ test("Virgo Ask, FI settings and account switch back into FrostBox on a narrow s
   await proceed.waitFor();
   accessChallenge = false;
   await proceed.click();
-  await page.waitForURL(origin+"/admin");
+  await page.getByText("Checking return").waitFor();
+  assert.deepEqual(adminReturn, [303, "/admin", ""]);
+  await page.goto(origin + adminReturn[1]);
   await page.getByText("Retry GitHub").waitFor();
   await page.getByText("FrostBox",{exact:true}).click();
   await page.locator("#private").waitFor();
