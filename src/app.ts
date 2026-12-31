@@ -1215,7 +1215,7 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
             "Recommend checking facility rules and written permission before acting. Never trade, handle money or promise returns.",
         }, { fetchImpl: deps.fetchImpl, retries: 0, timeoutMs: 25_000 });
         return { text: result.text, provider: "Groq" };
-      });
+      }, deps.fetchImpl ?? fetch);
     }
     if (path.startsWith("/api/cookie/")) return handleCookie(req, env, db, user, url, deps, now);
     if (req.method === "POST" && path === "/api/images") return handleImage(req, env, db, user, deps, now);

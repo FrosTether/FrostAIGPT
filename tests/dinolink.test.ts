@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createHmac, randomBytes } from "node:crypto";
+import { createHmac, randomBytes, generateKeyPairSync, sign } from "node:crypto";
 import { database } from "./database.ts";
 import { handle, type Env } from "../src/app.ts";
 import { sha256Hex } from "../lib/access.ts";
@@ -27,6 +27,12 @@ async function fixture() {
   const fetchImpl: typeof fetch = async (url, init) => {
     urls.push(String(url));
     calls.push(String(init?.body ?? ""));
+    if (String(url).startsWith("https://api.telnyx.com/v2/phone_numbers?")) {
+      assert.equal(init?.method,"GET"); assert.equal(init?.redirect,"error");
+      assert.equal(new URL(String(url)).searchParams.get("filter[phone_number]"),env.DINO_TELNYX_LINE);
+      assert.equal(new Headers(init?.headers).get("authorization"),"Bearer "+env.TELNYX_API_KEY);
+      return Response.json({data:[{phone_number:env.DINO_TELNYX_LINE,status:"active",connection_id:"c",messaging_profile_id:"m"},{phone_number:"+12025550199", status:"active"}]});
+    }
     if (String(url).includes("twilio.com")) return Response.json({status:"queued"});
     if (limited) return new Response("private upstream error",{status:429});
     return Response.json({choices:[{message:{content:"A & B <Dial>123</Dial>"}}]});
@@ -260,4 +266,50 @@ test("site lessons require separate permission for voice playback",async()=>{
     assert.equal(xml.includes(pack[0].a),share);
     assert.equal(f.calls.length,0);
   }
+});
+
+
+test("Telnyx signed SMS is allowlisted, freshness checked, deduped and encrypted; never sends a reply",async()=>{
+  const f=await fixture();f.env.DINO_ALERTS="enabled";
+  const keys=generateKeyPairSync("ed25519");
+  f.env.DINO_TELNYX_PUBLIC_KEY=keys.publicKey.export({type:"spki",format:"der"}).subarray(-32).toString("base64");
+  f.env.DINO_TELNYX_LINE="+12025550110";
+  f.env.DINO_TELNYX_SENDERS="+12025550105";
+  const payload={id:"dd76e3d2-343b-4ff1-924f-2427fba7ecd0", direction:"inbound", type:"SMS",
+    from:{phone_number:"+12025550105"},to:[{phone_number:f.env.DINO_TELNYX_LINE}],text:"a private Telnyx note"};
+  const send=(p:unknown,at=now,tamper=false,event_type="message.received",eventId="evt")=>{
+    const body=JSON.stringify({data:{id:eventId,event_type,payload:p}}),ts=String(Math.floor(at/1000));
+    const sig=sign(null,Buffer.from(ts+"|"+body),keys.privateKey).toString("base64");
+    return f.run("/api/dino/in/telnyx",{method:"POST",body:tamper?body+" ":body,
+      headers:{"content-type":"application/json","telnyx-timestamp":ts,"telnyx-signature-ed25519":sig}});
+  };
+  assert.equal((await send(payload,now-301000)).status,403);
+  assert.equal((await send(payload,now,true)).status,403);
+  assert.equal((await send({...payload,from:{phone_number:"+12025550199"}})).status,403);
+  assert.equal((await send({...payload,to:[{phone_number:"+12025550111"}]})).status,403);
+  assert.equal((await send({...payload,direction:"outbound"})).status,403);
+  assert.equal((await send({...payload,type:"MMS"})).status,403);
+  assert.equal((await send({...payload,media:[{url:"https://example.invalid"}]})).status,403);
+  assert.equal((await send(payload,now,false,"message.finalized")).status,200);
+  assert.equal((await send(payload)).status,200);
+  assert.equal((await send(payload,now,false,"message.received","different")).status,200);
+  const inbox=await (await f.api("inbox")).json();
+  assert.equal(inbox.channels.telnyx,true);
+  assert.deepEqual(inbox.items.map((x:{source:string,text:string})=>[x.source,x.text]),[["Telnyx SMS",payload.text]]);
+  assert.ok(!JSON.stringify(f.raw.prepare("SELECT * FROM dino_inbox").all()).includes(payload.text));
+  assert.equal(f.calls.length,0);
+});
+
+test("Telnyx status uses the server secret only on an exact-number read, returns no account records",async()=>{
+  const f=await fixture();
+  assert.equal((await f.run("/api/dino/telnyx/status",{headers:{"x-finux":"build"}})).status,401);
+  const absent=await (await f.api("telnyx/status")).json();assert.equal(absent.configured,false);assert.equal(f.calls.length,0);
+  f.env.TELNYX_API_KEY=random();f.env.DINO_TELNYX_LINE="+12025550110";
+  const r=await f.api("telnyx/status"),body=await r.text();
+  assert.equal(r.status,200);
+  assert.deepEqual(JSON.parse(body),{configured:true,owned:true,active:true,voiceAssigned:true,messagingAssigned:true,webhookConfigured:false});
+  assert.equal(f.urls.length,1);assert.doesNotMatch(body,/120255501|connection_id|messaging_profile_id/);
+  assert.ok(!body.includes(f.env.TELNYX_API_KEY));
+  assert.equal((await f.api("telnyx/status?number=+12025550199")).status,405);
+  assert.equal(f.urls.length,1);
 });

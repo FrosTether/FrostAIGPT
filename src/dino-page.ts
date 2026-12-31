@@ -18,6 +18,7 @@ const html = `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <details><summary>Import prompts</summary><p>Choose a DinoLink JSON array of up to seven prompts. Each entry needs an ID, source and text. Grokbot entries also need a slot from 1 to 7.</p>
 <input type="file" id="file" aria-label="JSON import" accept=".json,application/json"><button id="import">Import file</button></details>
 <details open><summary>Connections</summary><div id="channels"></div><p>These show saved settings. Live delivery requires a connected provider.</p>
+<button id="telnyx-check">Check Telnyx number</button><p id="telnyx-result" role="status"></p>
 <a href="https://frost-box.apps.grok.bot/" target="_blank" rel="noopener noreferrer">Open Grokbot console ↗</a></details>
 <details><summary>Caller guide</summary><p>After a supported free-call prompt, DINO identifies itself as AI and asks for consent. Say “yes” to ask a question, “hold on” for five seconds, “leave a message” to save a note, or “goodbye” to end.</p></details></aside>
 </div></div></main></body></html>`;
@@ -57,7 +58,7 @@ function node(tag, text, cls='') {
   const el=document.createElement(tag); el.textContent=text; el.className=cls; return el;
 }
 function lock() {
-  version++; signedIn=false; $('private').hidden=true; $('items').replaceChildren(); $('channels').replaceChildren();
+  version++; signedIn=false; $('private').hidden=true; $('items').replaceChildren(); $('channels').replaceChildren(); $('telnyx-result').textContent='';
   $('add').reset(); $('file').value=''; $('slot').hidden=true;
 }
 async function api(path, data) {
@@ -109,12 +110,26 @@ async function load(append=false, notice='') {
     if(!$('items').children.length)$('items').append(node('div',done?'No completed prompts.':'Your inbox is clear. Add a prompt or connect an incoming line.','empty'));
     before=result.items.at(-1)?.id || 0;$('more').hidden=!result.more;
     $('channels').replaceChildren();
-    for(const [k,label] of Object.entries({groq:'Groq drafts (optional)',bridge:'Grokbot import API',inkbox:'Inkbox',sms:'Incoming texts',voice:'Voice settings',menu:'Free-call menu',alerts:'SMS alerts'})){
+    for(const [k,label] of Object.entries({groq:'Groq drafts (optional)',bridge:'Grokbot import API',inkbox:'Inkbox',sms:'Incoming texts (Twilio)',telnyx:'Incoming texts (Telnyx)',voice:'Voice settings',menu:'Free-call menu',alerts:'SMS alerts'})){
       const row=node('div',label,'row');row.append(node('span',result.channels[k]?'Configured':'Off',result.channels[k]?'on':''));$('channels').append(row);
     }
     status(notice || 'Ask DINO checks FrostWAIV lessons first. Drafts stay private. Nothing is sent to the caller.');
   }catch(e){status(e.message+' Sign in through Finux, then refresh.')}
 }
+$('telnyx-check').onclick=async()=>{
+  const b=$('telnyx-check'),current=version;b.disabled=true;$('telnyx-result').textContent='Checking…';
+  try{
+    const r=await api('telnyx/status');
+    if(current!==version||!signedIn)return;
+    $('telnyx-result').textContent=!r.configured?'Telnyx key or receiving number not configured.':
+      !r.owned?'The configured number was not found on this Telnyx account.':
+      (r.active?'Number active. ':'Number found, not reported active. ')+
+      (r.messagingAssigned?'Messaging profile assigned. ':'No messaging profile reported. ')+
+      (r.voiceAssigned?'Voice connection assigned. ':'No voice connection reported. ')+
+      (r.webhookConfigured?'Inbound signature settings configured. ':'Inbound signature settings incomplete. ')+
+      'This is an account check, not a live delivery test.';
+  }catch(e){if(current===version&&signedIn)$('telnyx-result').textContent='Telnyx status unavailable.'}finally{b.disabled=false}
+};
 $('source').onchange=()=>{$('slot').hidden=$('source').value!=='Grokbot'};
 $('add').onsubmit=async e=>{
   e.preventDefault();const b=e.target.querySelector('button');b.disabled=true;
