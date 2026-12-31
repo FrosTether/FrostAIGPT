@@ -37,6 +37,7 @@ export interface Env extends PayEnv, DinoSettings {
   MODEL_PRICES?: string;
   ANDROID_PACKAGE?: string; // e.g. tech.finux.frozengpt
   ANDROID_CERT_SHA256?: string; // signing certificate fingerprint(s), comma-separated
+  CHAIN_URL?: string; // FrostQore explorer JSON, default https://see.finux.tech/api/chain
   ANDROID_COOKIE_CERT_SHA256?: string; // Cookie's Android app (tech.finux.cookie): its signing fingerprint(s)
   OPENAI_API_KEY?: string;
   ANTHROPIC_API_KEY?: string;
@@ -60,7 +61,7 @@ export interface Env extends PayEnv, DinoSettings {
 export interface Assets { local?: Record<string, string>; html: string; js: string; css: string; sw?: string; manifest?: string; icons?: Record<string, string>; cookie?: { html: string; js: string; css: string } }
 export interface Deps { fetchImpl?: typeof fetch; now?: () => number }
 
-const PROVIDERS: ProviderId[] = ["openai", "anthropic", "xai", "gemini", "meta", "groq"];
+const PROVIDERS: ProviderId[] = ["openai", "anthropic", "xai", "gemini", "meta", "groq", "deepseek", "github", "mistral"];
 const SESSION_DAYS = 30;
 const CHALLENGE_MS = 120_000;
 const MAX_PENDING = 200;
@@ -83,7 +84,7 @@ const MAX_TEXT_TOTAL = 400_000;
 const MAX_IMAGE_B64 = 1_400_000; // about 1 MB of image
 const MAX_ASK_BODY = 8_000_000;
 const IMAGE_MIME = ["image/png", "image/jpeg", "image/webp"] as const;
-const LABEL_PREFIX = /^\s*\[(?:GPT|Claude|Grok|Gemini|Muse)[^\]\n]{0,40}\]\s*/;
+const LABEL_PREFIX = /^\s*\[(?:GPT|Claude|Grok|Gemini|Muse|Groq|DeepSeek|Copilot|Mistral)[^\]\n]{0,40}\]\s*/;
 /** Build mode (the composer's Build tab): the person wants something made, not discussed. */
 const BUILD_PROMPT =
   "Build mode: the person wants this built. Give a two or three line plan, then every file needed, complete and runnable, " +
@@ -757,8 +758,9 @@ const EASY_PREFER: Record<ProviderId, RegExp[]> = {
   gemini: [/flash$/, /flash/, /pro/], xai: [/^grok-\d[\w.]*$/, /grok/], meta: [/muse/, /./],
   // Groq: Meta's Llama first (Jacob asked for Llama), then OpenAI's open gpt-oss.
   groq: [/llama-4-maverick/, /llama/, /gpt-oss-120b/, /gpt-oss/, /./],
+  deepseek: [/deepseek-chat/, /./], github: [/gpt-4\.1$/, /gpt/, /./], mistral: [/mistral-large-latest/, /large/, /./],
 };
-const AI_NAMES: Record<string, ProviderId> = { claude: "anthropic", gpt: "openai", grok: "xai", gemini: "gemini", muse: "meta", groq: "groq", llama: "groq" };
+const AI_NAMES: Record<string, ProviderId> = { claude: "anthropic", gpt: "openai", grok: "xai", gemini: "gemini", muse: "meta", groq: "groq", llama: "groq", deepseek: "deepseek", copilot: "github", mistral: "mistral" };
 
 function origin(env: Env, url: URL): string {
   const p = typeof env.PUBLIC_URL === "string" && /^https:\/\/[^/\s]+$/.test(env.PUBLIC_URL) ? env.PUBLIC_URL : url.origin;
@@ -910,7 +912,7 @@ const MCP_TOOLS = [
     name: "ask_finux",
     title: "Ask Finux",
     description: "Ask the person's own AIs in Finux (Frost.it) a question and get their answers. Use ai='team' to ask every AI they have a key for side by side, or name one: claude, gpt, grok, gemini, muse, llama (on Groq). The question and answers are saved in their Finux history.",
-    inputSchema: { type: "object", properties: { question: { type: "string", description: "The question or task.", maxLength: MAX_PROMPT }, ai: { type: "string", enum: ["auto", "team", "claude", "gpt", "grok", "gemini", "muse", "llama", "groq"], description: "Which AI to ask. auto picks one; team asks all." } }, required: ["question"], additionalProperties: false },
+    inputSchema: { type: "object", properties: { question: { type: "string", description: "The question or task.", maxLength: MAX_PROMPT }, ai: { type: "string", enum: ["auto", "team", "claude", "gpt", "grok", "gemini", "muse", "llama", "groq", "deepseek", "copilot", "mistral"], description: "Which AI to ask. auto picks one; team asks all." } }, required: ["question"], additionalProperties: false },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true, idempotentHint: false },
     securitySchemes: SECURITY,
   },
@@ -946,7 +948,7 @@ async function callTool(env: Env, db: D1Like, user: User, name: string, args: an
   const plan = await loadPlan(db, env, user.id, now);
   const isOwner = ownerIds(env).has(user.id);
   const keyFor = async (p: ProviderId) => (await userKey(db, env, user.id, p)) ?? (isOwner ? ((env[ENV_KEY[p]] as string | undefined) ?? null) : null);
-  const order: ProviderId[] = ["anthropic", "openai", "gemini", "xai", "meta", "groq"];
+  const order: ProviderId[] = ["anthropic", "openai", "gemini", "xai", "meta", "groq", "deepseek", "github", "mistral"];
   const want = String(args?.ai ?? "auto");
   if (!["auto", "team"].includes(want) && !Object.hasOwn(AI_NAMES, want)) return text("Unknown AI.", true);
   const candidates = Object.hasOwn(AI_NAMES, want) ? [AI_NAMES[want]] : order;
@@ -1351,7 +1353,7 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
       return json(200, { keys: keys.results.map((k) => k.service).filter((k) => PROVIDERS.includes(k as ProviderId)) });
     }
     // Save a key. PUT /api/keys/<provider>, or POST /api/keys/auto to tell the provider from the key itself.
-    const keyMatch = path.match(/^\/api\/keys\/(openai|anthropic|xai|gemini|meta|groq)$/);
+    const keyMatch = path.match(/^\/api\/keys\/(openai|anthropic|xai|gemini|meta|groq|deepseek|github|mistral)$/);
     if ((keyMatch && req.method === "PUT") || (req.method === "POST" && path === "/api/keys/auto")) {
       if (!env.FINUX_VAULT) return err(503, "Key storage isn't set up on this server yet.");
       const { key } = await body<{ key: string }>(req);
@@ -1415,7 +1417,7 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
       return json(200, { ok: true });
     }
 
-    const modelsMatch = path.match(/^\/api\/models\/(openai|anthropic|xai|gemini|meta|groq)$/);
+    const modelsMatch = path.match(/^\/api\/models\/(openai|anthropic|xai|gemini|meta|groq|deepseek|github|mistral)$/);
     if (modelsMatch && req.method === "GET") {
       const provider = modelsMatch[1] as ProviderId;
       const key = (await userKey(db, env, user.id, provider)) ?? (isOwner ? (env[ENV_KEY[provider]] as string | undefined) ?? null : null);
@@ -1441,6 +1443,11 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
       return json(200, { name: row!.name, since: row!.created, cardId: row!.card_id, checkUrl: `${base}/card/${row!.card_id}` });
     }
 
+
+    if (req.method === "GET" && path === "/api/chain") {
+      // Virgo folds in the FrostQore node (Jacob, Dec 30): the explorer's own replayed, verified chain, read-only.
+      return json(200, await chainView(env, deps, now));
+    }
 
     if (req.method === "GET" && path === "/api/waiv") {
       const r = await db.prepare(`SELECT count, updated FROM waiv_pack WHERE id=1`).bind().first<{ count: number; updated: number }>();
@@ -1836,3 +1843,37 @@ function cardPage(u: { name: string; created: number } | null, valid: boolean): 
 </head><body><main><div class="band">PRESS</div>${body}<small>Issued by wav.finux.tech, an independent media outlet. Checked just now.</small></main></body></html>`;
 }
 
+// ---------- FrostQore node view (explorer JSON, read-only) ----------
+let chainCache: { at: number; body: unknown } | null = null;
+async function chainView(env: Env, deps: Deps, now: number): Promise<unknown> {
+  if (chainCache && now - chainCache.at < 15_000) return chainCache.body;
+  const src = typeof env.CHAIN_URL === "string" && /^https:\/\/[^\s]+$/.test(env.CHAIN_URL) ? env.CHAIN_URL : "https://see.finux.tech/api/chain";
+  let body: unknown;
+  try {
+    const r = await (deps.fetchImpl ?? fetch)(src, { redirect: "manual", signal: AbortSignal.timeout(8_000), headers: { accept: "application/json" } });
+    const text = r.ok ? await r.text() : "";
+    const j = text && text.length < 2_000_000 ? JSON.parse(text) : null;
+    const hex = (v: unknown) => (typeof v === "string" && /^[0-9a-f]{64}$/.test(v) ? v : "");
+    const amt = (v: unknown) => (typeof v === "string" && /^[0-9.]{1,32}$/.test(v) ? v : "");
+    if (!j || !Array.isArray(j.blocks)) throw new Error("bad");
+    body = {
+      ok: true,
+      network: typeof j.network === "string" ? j.network.replace(/[^\w-]/g, "").slice(0, 24) : "",
+      height: Number.isSafeInteger(j.height) ? j.height : 0,
+      issued: amt(j.issued),
+      tip: hex(j.tip),
+      verified: j.verified === true,
+      blocks: j.blocks.slice(-30).reverse().map((b: any) => ({
+        height: Number.isSafeInteger(b?.height) ? b.height : 0,
+        id: hex(b?.id),
+        time: Number.isSafeInteger(b?.time) ? b.time : 0,
+        miner: hex(b?.miner),
+        payout: amt(b?.payout),
+      })),
+    };
+  } catch {
+    body = { ok: false, message: "The QoreChain explorer isn't answering right now. Try again in a minute." };
+  }
+  chainCache = { at: now, body };
+  return body;
+}

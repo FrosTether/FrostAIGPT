@@ -7,7 +7,7 @@ import { cleanKey, detectProvider, KEY_GUIDE } from "../../lib/keyhelp.ts";
 import { createSoundKey, openSoundKey, challengeMessage, sign, b64, SoundKeyError, type Identity } from "../../lib/fotr.ts";
 import { isPortalHost, isFrostItHost } from "../../lib/portal.ts";
 
-type ProviderId = "openai" | "anthropic" | "xai" | "gemini" | "meta" | "groq";
+type ProviderId = "openai" | "anthropic" | "xai" | "gemini" | "meta" | "groq" | "deepseek" | "github" | "mistral";
 const PROVIDERS: { id: ProviderId; label: string; color: string }[] = [
   { id: "anthropic", label: "Claude", color: "var(--anthropic)" },
   { id: "openai", label: "GPT", color: "var(--openai)" },
@@ -15,8 +15,11 @@ const PROVIDERS: { id: ProviderId; label: string; color: string }[] = [
   { id: "gemini", label: "Gemini", color: "var(--gemini)" },
   { id: "meta", label: "Muse", color: "var(--meta)" },
   { id: "groq", label: "Groq", color: "var(--groq)" },
+  { id: "deepseek", label: "DeepSeek", color: "var(--deepseek)" },
+  { id: "github", label: "Copilot", color: "var(--github)" },
+  { id: "mistral", label: "Mistral", color: "var(--mistral)" },
 ];
-const LABEL_COLOR: Record<string, string> = { ...Object.fromEntries(PROVIDERS.map((p) => [p.label, p.color])), FrostWAIV: "var(--waiv)", "Frozen AI": "#9fe8ff" };
+const LABEL_COLOR: Record<string, string> = { ...Object.fromEntries(PROVIDERS.map((p) => [p.label, p.color])), FrostWAIV: "var(--waiv)", "Frozen AI": "#0b6fa8" };
 /** Frozen AI's merged answer: the question's final word, built from the other AIs' answers. */
 const isFrozenLabel = (label: string) => label.split(" · ")[0] === "Frozen AI";
 // FrostWAIV, Jacob's own model, is the sixth AI: it answers from the owner's lesson pack, free.
@@ -166,7 +169,7 @@ const saveChain = () => { localStorage.setItem("fz_chain", JSON.stringify(chainS
 const modelCache: Partial<Record<ProviderId, string[]>> = {};
 // Easy mode (for seniors and first-timers): big text, one AI picked for you, no extra buttons.
 let easy = localStorage.getItem("fz_easy") === "1";
-const EASY_ORDER: ProviderId[] = ["gemini", "anthropic", "openai", "xai", "meta", "groq"];
+const EASY_ORDER: ProviderId[] = ["gemini", "anthropic", "openai", "xai", "meta", "groq", "deepseek", "github", "mistral"];
 const EASY_PREFER: Record<ProviderId, RegExp[]> = {
   anthropic: [/sonnet/, /opus/, /claude/],
   openai: [/^gpt-\d+(\.\d+)?(-[a-z]+)?$/, /^gpt-4o$/, /^gpt/],
@@ -174,12 +177,14 @@ const EASY_PREFER: Record<ProviderId, RegExp[]> = {
   xai: [/^grok-\d[\w.]*$/, /grok/],
   meta: [/muse/, /./],
   groq: [/llama-4-maverick/, /llama/, /gpt-oss-120b/, /gpt-oss/, /./],
+  deepseek: [/deepseek-chat/, /./], github: [/gpt-4\.1$/, /gpt/, /./], mistral: [/mistral-large-latest/, /large/, /./],
 };
 // Model picking, made simple: only each AI's own chat models are offered, and the best one is
 // picked for you. A saved choice that isn't a chat model (an agent or preview build) is dropped.
 const FAMILY: Record<ProviderId, RegExp> = {
   openai: /^(gpt-|o[134](?:-|$))/i, anthropic: /^claude-/i, gemini: /^gemini-/i, xai: /^grok-/i, meta: /^(?:meta[.\/-])?(muse|llama)/i,
   groq: /^(?!.*(whisper|orpheus|tts|playai|guard|compound|distil))[\w.\/:-]+$/i,
+  deepseek: /^deepseek-/i, github: /./, mistral: /^(mistral|codestral|magistral|ministral|pixtral|devstral)/i,
 };
 const NOT_CHAT = /embed|image|audio|tts|vision-only|transcrib|realtime|whisper|search|moderation|instruct-|native-audio|code-interpreter|computer-use|deep-research|video|live-|robotics/i;
 function chatModels(id: ProviderId, list: string[]): string[] {
@@ -498,7 +503,8 @@ function renderNav() {
   const plan = $("plan");
   plan.textContent = me.owner ? "Owner · no limits" : `${me.plan.label} plan · ${me.usage.asksLastHour}/${me.plan.asksPerHour} this hour`;
   $("btn-upgrade").hidden = me.owner || me.plan.id !== "free";
-  $("btn-admin").hidden = !me.owner;
+  $("btn-chain").onclick = () => { closeDrawer(); chainModal(); };
+$("btn-admin").hidden = !me.owner;
   $("model-names").textContent = modelSummary();
 }
 
@@ -2201,3 +2207,20 @@ async function cardModal() {
   modal(h("h2", {}, "Membership card"), pic, h("div", { className: "row" }, save), h("p", { className: "small muted" }, "Anyone who scans the code sees whether your card is valid."));
 }
 
+/** Virgo's FrostQore node view: the newest blocks from the Frost.it explorer, which replays and checks every block. */
+async function chainModal() {
+  type Chain = { ok: true; network: string; height: number; issued: string; tip: string; verified: boolean; blocks: { height: number; id: string; time: number; miner: string; payout: string }[] } | { ok: false; message: string };
+  let c: Chain;
+  try { c = await api<Chain>("/api/chain"); } catch (e: any) { return toast(e.message, true); }
+  if (!c.ok) return modal(h("h2", {}, "FrostQore node"), h("p", {}, c.message));
+  const short = (x: string) => (x ? `${x.slice(0, 8)}…${x.slice(-4)}` : "");
+  const when = (t: number) => (t ? new Date(t * 1000).toLocaleString() : "");
+  modal(
+    h("h2", {}, "FrostQore node"),
+    h("p", { className: "small muted" }, `${c.network} · ${c.height} blocks · ${c.issued} QOIN issued · ${c.verified ? "every block checked" : "not checked"}`),
+    h("table", { className: "chain" },
+      h("tr", {}, h("th", {}, "Block"), h("th", {}, "Time"), h("th", {}, "Miner"), h("th", {}, "Reward")),
+      ...c.blocks.map((b) => h("tr", {}, h("td", { className: "mono" }, `#${b.height}`), h("td", { className: "small" }, when(b.time)), h("td", { className: "mono small", title: b.miner }, short(b.miner)), h("td", {}, b.payout)))),
+    h("p", { className: "small muted" }, "From the Frost.it chain explorer. A new block comes about every 5 minutes."),
+  );
+}

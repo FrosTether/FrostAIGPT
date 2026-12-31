@@ -4,7 +4,7 @@
 
 export type PlanId = "free" | "light" | "pro" | "owner";
 export type PaidPlanId = "light" | "pro";
-export type ProviderId = "openai" | "anthropic" | "xai" | "gemini" | "meta" | "groq";
+export type ProviderId = "openai" | "anthropic" | "xai" | "gemini" | "meta" | "groq" | "deepseek" | "github" | "mistral";
 
 export interface Plan {
   id: PlanId;
