@@ -60,12 +60,12 @@ jobs:
             exit 1
           fi
       - name: Approved one-time FrostBox owner repair
-        if: github.event_name == 'push' && github.event.before == '38a3dbf2ada2d07506cbe9e2ad60f535df44fb31' && startsWith(github.event.head_commit.message, 'FrostBox approved owner repair 20261231')
+        if: github.event_name == 'push' && github.event.before == 'a2e64ec03981ce8237322126e2161a07fc496692' && startsWith(github.event.head_commit.message, 'FrostBox approved owner repair 20261231')
         env:
           REPAIR_PREVIOUS: ${{ github.event.before }}
         run: node scripts/one-time-frostbox-owner-repair.mjs
       - name: Deploy to Cloudflare
-        if: "!(github.event_name == 'push' && github.event.before == '38a3dbf2ada2d07506cbe9e2ad60f535df44fb31' && startsWith(github.event.head_commit.message, 'FrostBox approved owner repair 20261231'))"
+        if: "!(github.event_name == 'push' && github.event.before == 'a2e64ec03981ce8237322126e2161a07fc496692' && startsWith(github.event.head_commit.message, 'FrostBox approved owner repair 20261231'))"
         run: npx --yes wrangler@4 deploy --message "FAM ${GITHUB_SHA::7}"
       - name: Check the live site
         run: |
