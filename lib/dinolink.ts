@@ -5,6 +5,10 @@ import { open, seal } from "./vault.ts";
 
 export interface DinoSettings {
   DINO_OWNER_ID?: string;
+  TELNYX_API_KEY?: string;
+  DINO_TELNYX_LINE?: string;
+  DINO_TELNYX_PUBLIC_KEY?: string;
+  DINO_TELNYX_SENDERS?: string;
   DINO_BRIDGE_TOKEN?: string;
   DINO_INKBOX_SIGNING_KEY?: string;
   DINO_SENDERS?: string;
@@ -97,7 +101,7 @@ async function notify(env: Config, owner: string, eventId: string, now: number, 
   await env.DB.prepare("UPDATE dino_inbox SET alert=? WHERE owner=? AND event=?").bind(status, owner, event).run();
 }
 
-export async function readLimited(req: Request) {
+export async function readLimited(req: Request | Response) {
   const reader = req.body?.getReader();
   if (!reader) return "";
   const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
@@ -111,6 +115,65 @@ export async function readLimited(req: Request) {
   }
 }
 
+
+function telnyxReady(env: Config) {
+  return validPhone(env.DINO_TELNYX_LINE) && /^[A-Za-z0-9+/]{43}=$/.test(env.DINO_TELNYX_PUBLIC_KEY ?? "") &&
+    !!env.DINO_TELNYX_SENDERS?.split(",").some(n => validPhone(n.trim()));
+}
+async function telnyxSignature(req: Request, env: Config, raw: string, now: number) {
+  const ts = req.headers.get("telnyx-timestamp") ?? "";
+  const sig = req.headers.get("telnyx-signature-ed25519") ?? "";
+  if (!telnyxReady(env) || !/^\d{10}$/.test(ts) || Math.abs(Number(ts)*1000-now)>300_000 ||
+      !/^[A-Za-z0-9+/]{86}==$/.test(sig) || !req.headers.get("content-type")?.startsWith("application/json")) return false;
+  try {
+    const decode = (b: string) => Uint8Array.from(atob(b), c => c.charCodeAt(0));
+    const key = await crypto.subtle.importKey("raw", decode(env.DINO_TELNYX_PUBLIC_KEY!), "Ed25519", false, ["verify"]);
+    return await crypto.subtle.verify("Ed25519", key, decode(sig), utf8.encode(ts+"|"+raw));
+  } catch { return false; }
+}
+// Owner pilot: one explicitly configured receiving line; approved senders only.
+// Accept inbound text into the existing encrypted review inbox. No automatic text,
+// Twilio alert, model request, call, training submission or provider fallback.
+async function receiveTelnyx(req: Request, env: Config, owner: string, raw: string, now: number, json: Json) {
+  const reject = () => json(403, { error: "Unverified source." });
+  if (!await telnyxSignature(req, env, raw, now)) return reject();
+  let data: RecordBody;
+  try { data = record(record(JSON.parse(raw)).data); } catch { return json(400, {error:"Invalid JSON."}); }
+  if (data.event_type === "message.sent" || data.event_type === "message.finalized") return json(200,{ignored:true});
+  const p = record(data.payload), sender = clean(record(p.from).phone_number,32);
+  const to = Array.isArray(p.to) ? p.to : [];
+  if (data.event_type !== "message.received" || p.direction !== "inbound" || p.type !== "SMS" ||
+      !validPhone(sender) || !(env.DINO_TELNYX_SENDERS ?? "").split(",").map(n=>n.trim()).includes(sender) ||
+      to.length !== 1 || record(to[0]).phone_number !== env.DINO_TELNYX_LINE ||
+      (p.media !== undefined && (!Array.isArray(p.media) || p.media.length !== 0))) return reject();
+  const id = clean(p.id,128), text = clean(p.text,2000);
+  if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id) || !text)
+    return json(422,{error:"Invalid message."});
+  await (await insert(env, owner, "telnyx/"+id.toLowerCase(), {source:"Telnyx SMS",text}, now)).run();
+  return json(200,{received:true});
+}
+// Read-only check of the configured number, never lists unrelated numbers to the browser.
+async function telnyxStatus(env: Config, transport: typeof fetch, json: Json) {
+  if (!env.TELNYX_API_KEY || !validPhone(env.DINO_TELNYX_LINE))
+    return json(200,{configured:false,owned:false,webhookConfigured:telnyxReady(env)});
+  try {
+    const url = new URL("https://api.telnyx.com/v2/phone_numbers");
+    url.searchParams.set("filter[phone_number]",env.DINO_TELNYX_LINE!);
+    url.searchParams.set("page[size]","10");
+    const response = await transport(url.toString(), {method:"GET", redirect:"error",
+      signal:AbortSignal.timeout(5000), headers:{Authorization:"Bearer "+env.TELNYX_API_KEY,Accept:"application/json"}});
+    if (!response.ok) return json(503,{error:"Telnyx status unavailable."});
+    const body = await readLimited(response);
+    const obj = record(JSON.parse(body ?? ""));
+    if (!Array.isArray(obj.data)) return json(503,{error:"Telnyx status unavailable."});
+    const number = obj.data.map(record).find(n=>n.phone_number===env.DINO_TELNYX_LINE);
+    return json(200,{configured:true,owned:!!number,active:number?.status==="active",
+      voiceAssigned:typeof number?.connection_id==="string" && !!number.connection_id,
+      messagingAssigned:typeof number?.messaging_profile_id==="string" && !!number.messaging_profile_id,
+      webhookConfigured:telnyxReady(env)});
+  } catch { return json(503,{error:"Telnyx status unavailable."}); }
+}
+
 export async function receiveDino(req: Request, env: Config, now: number, json: Json, transport: typeof fetch) {
   const owner = dinoOwner(env);
   const url = new URL(req.url);
@@ -118,6 +181,7 @@ export async function receiveDino(req: Request, env: Config, now: number, json: 
   if (req.method !== "POST" || url.protocol !== "https:" || url.search || !owner || !env.FINUX_VAULT) return reject();
   const raw = await readLimited(req).catch(() => null);
   if (raw === null) return json(413, { error: "Invalid or large body." });
+  if (url.pathname === "/api/dino/in/telnyx") return receiveTelnyx(req, env, owner, raw, now, json);
   let id = "", sender = "", prompt: Prompt | null = null;
   const sms = url.pathname === "/api/dino/in/sms";
   const bridge = url.pathname === "/api/dino/in/bridge";
@@ -176,12 +240,13 @@ export async function receiveDino(req: Request, env: Config, now: number, json: 
 }
 
 export async function dinoInbox(req: Request, env: Config, userId: string, now: number, json: Json,
-    draft: (prompt: string, allowGroq: boolean) => Promise<{ text: string; provider: string } | null>) {
+    draft: (prompt: string, allowGroq: boolean) => Promise<{ text: string; provider: string } | null>, transport: typeof fetch = fetch) {
   if (userId !== dinoOwner(env)) return json(403, { error: "Private inbox. Use the configured owner's sound key." });
   const vault = env.FINUX_VAULT;
   if (!vault) return json(503, { error: "The Finux vault is unavailable." });
   const url = new URL(req.url), owner = userId, db = env.DB;
   const reveal = async (r: Row): Promise<Prompt> => JSON.parse(await open(vault, owner, "dino/" + r.event, r.sealed));
+  if (req.method === "GET" && url.pathname === "/api/dino/telnyx/status" && !url.search) return telnyxStatus(env, transport, json);
   if (req.method === "GET" && url.pathname === "/api/dino/inbox") {
     const before = Number(url.searchParams.get("before")) || Number.MAX_SAFE_INTEGER;
     const done = url.searchParams.get("done") === "1" ? 1 : 0;
@@ -191,7 +256,7 @@ export async function dinoInbox(req: Request, env: Config, userId: string, now: 
       ({ id: r.id, created: r.created, done: r.done, alert: r.alert, ...await reveal(r) })));
     return json(200, { items, more: rows.results.length > 30, channels: {
       voice: voiceReady(env), menu: !!env.DINO_GTL_FREE_MENU, inkbox: !!env.DINO_INKBOX_SIGNING_KEY && !!senders(env).length,
-      sms: smsReady(env) && !!senders(env).length, bridge: bridgeReady(env), alerts: canAlert(env),
+      sms: smsReady(env) && !!senders(env).length, telnyx: telnyxReady(env), bridge: bridgeReady(env), alerts: canAlert(env),
       groq: !!dinoGroqKey(env),
     } });
   }
