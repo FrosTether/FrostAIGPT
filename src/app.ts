@@ -1093,7 +1093,7 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
   const fiPath = path.startsWith(FI_ROOT + "/");
   const lesson = (prompt: string) => dinoLesson(db, prompt, true);
   if (fiPath && req.headers.has("authorization")) {
-    const token = /^Bearer (\S+)$/i.exec(req.headers.get("authorization") ?? "")?.[1];
+    const token = /^Bearer fi_v1_(\S+)$/i.exec(req.headers.get("authorization") ?? "")?.[1];
     const grant = env.FINUX_VAULT && token ? await openBlob(env.FINUX_VAULT, token, "fi", now) : null;
     const active = grant && grant.res === url.origin + FI_ROOT && grant.exp > now &&
       await db.prepare("SELECT user_id FROM sessions WHERE token_hash=? AND expires>?").bind(grant.session, now).first<{user_id:string}>();
@@ -1237,12 +1237,12 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
 
     if (fiPath) return fiRequest(req, now, json, lesson);
     if (req.method === "POST" && path === "/api/fi/token") {
-      if (!env.FINUX_VAULT) return err(503, "FI client access is unavailable.");
+      if (!env.FINUX_VAULT || !/^[a-f0-9]{64}$/i.test(env.FINUX_VAULT)) return err(503, "FI client access is unavailable.");
       const exp = now + ACCESS_MS;
       const access_token = await signBlob(env.FINUX_VAULT, {
         t: "fi", g: randHex(16), res: url.origin + FI_ROOT, session: await sha256Hex(cookie(req, "fz_session")!), exp,
       });
-      return json(200, { access_token, token_type: "Bearer", expires_in: ACCESS_MS / 1000 });
+      return json(200, { access_token: "fi_v1_" + access_token, token_type: "Bearer", expires_in: ACCESS_MS / 1000 });
     }
     if (req.method === "POST" && path === "/api/ask") return handleAsk(req, env, db, user, deps, now);
     if (path.startsWith("/api/dino/")) {
@@ -1348,6 +1348,7 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
       if (!env.FINUX_VAULT) return err(503, "Key storage isn't set up on this server yet.");
       const { key } = await body<{ key: string }>(req);
       const k = cleanKey(key);
+      if (/^(?:fk_|fi_v1_)/i.test(k)) return err(400, "Virgo credentials stay here. Choose Ask DINO to use FI.", { code: "virgo_credential" });
       const provider = keyMatch ? (keyMatch[1] as ProviderId) : detectProvider(k);
       if (!provider) return err(400, "We couldn't tell which AI that key is for. Pick the AI below and paste it there.", { code: "unknown_provider" });
       if (!/^[!-~]{10,1024}$/.test(k)) return err(400, "That doesn't look like a whole API key. Copy it again and paste all of it.");

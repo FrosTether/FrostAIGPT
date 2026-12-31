@@ -1166,6 +1166,10 @@ test("FI v1 client token is short-lived, session bound, FI only and never forwar
   const token = await s.ob.req("/api/fi/token", { body: {} });
   assert.equal(token.status, 200);
   assert.equal(token.res.headers.get("cache-control"), "no-store");
+  for (const key of [s.owner.userId, token.json.access_token]) {
+    const refused = await s.ob.req("/api/keys/openai", { method: "PUT", body: {key} });
+    assert.equal(refused.json.code, "virgo_credential");
+  }
   const client = { noHeader: true, headers: { authorization: "Bearer " + token.json.access_token } };
   assert.equal((await anonymous.req(root + "/models", client)).json.data[0].id, "dino");
   for (const path of ["/api/admin/source/status", "/api/dino/inbox", "/api/me", "/api/fi/token"]) {

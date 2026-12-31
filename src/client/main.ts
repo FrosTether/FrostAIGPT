@@ -113,7 +113,7 @@ let me: Me | null = null;
 const canPick = () => !!me && (me.owner || me.plan.pickModels !== false);
 function needsPlan(): boolean {
   if (canPick()) return false;
-  askMode = "auto"; saveChain();
+  if (askMode !== "fi") { askMode = "auto"; saveChain(); }
   toast(`On Free, Frozen AI picks the AIs for you. Choosing them yourself is part of ${APP} Light and Pro.`, true);
   planModal();
   return true;
@@ -455,6 +455,7 @@ function openDrawer() {
 function renderSystems() {
   const pick = (mode: typeof askMode, id?: ProviderId) => {
     if (mode !== "auto" && mode !== "fi" && needsPlan()) { closeDrawer(); return; }
+    if (mode !== "fi" && mode !== "auto") setEasy(false);
     askMode = mode; if (id) { soloId = id; localStorage.setItem("fz_solo", id); }
     saveChain(); closeDrawer(); workspace();
   };
@@ -769,7 +770,7 @@ function modelSheet() {
   const toggle = h("div", { className: "seg", role: "tablist" },
     ...([["auto", "Auto"], ["team", "Side by side"], ["chain", "Pass-off chain"], ["runner", "Runner"]] as const).map(([id, label]) => {
       const b = h("button", { type: "button", role: "tab", "aria-selected": String(askMode === id || (id === "team" && askMode === "solo")) }, label);
-      b.onclick = () => { if (id !== "auto" && needsPlan()) return; askMode = id; saveChain(); $("model-names").textContent = modelSummary(); modelSheet(); };
+      b.onclick = () => { if (id !== "auto" && needsPlan()) return; askMode = id; saveChain(); setEasy(false); workspace(); modelSheet(); };
       return b;
     }));
   const team = askMode === "team" || askMode === "solo";
@@ -1062,7 +1063,7 @@ function workspace() {
     if ((!providers.length && !waivOnly) || providers.some((p) => !p.model)) { modelSheet(); return toast(providers.length ? (chain ? "Add a key and pick a model version for each step." : "Choose a model for each AI you ticked.") : "Pick at least one model.", true); }
     const sig = JSON.stringify([room, text, providers, chain, intent, crossReview, adminIds, pending.map((a) => [a.name, a.size])]);
     if (!lastAsk || (lastAsk as any).sig !== sig) {
-      lastAsk = { prompt: text, requestId: crypto.randomUUID(), providers, crossReview: askMode === "team" && crossReview && me!.plan.crossReview, attachments: [...pending], admins: [...adminIds], intent, waiv: !chain && !runner && waivActive(), ...(chain ? { mode: "chain" as const } : runner ? { mode: "runner" as const } : askMode === "auto" ? { mode: "frozen" as const } : {}) };
+      lastAsk = { prompt: text, requestId: crypto.randomUUID(), providers, crossReview: askMode === "team" && crossReview && me!.plan.crossReview, attachments: [...pending], admins: [...adminIds], intent, waiv: !chain && !runner && askMode !== "solo" && waivActive(), ...(chain ? { mode: "chain" as const } : runner ? { mode: "runner" as const } : askMode === "auto" ? { mode: "frozen" as const } : {}) };
       (lastAsk as any).sig = sig;
     }
     await runAsk(lastAsk, send, () => { prompt.value = ""; grow(); pending = []; renderChips(); });
@@ -1444,10 +1445,10 @@ function settingsModal() {
   quick.oninput = () => {
     const k = cleanKey(quick.value);
     const p = detectProvider(k);
-    if (/^fk_/i.test(k)) {
+    if (/^(?:fk_|fi_v1_)/i.test(k)) {
       quickSave.disabled = true;
       quick.value = "";
-      hint.textContent = "That’s an account ID. Choose Ask DINO above to use FI with your existing login.";
+      hint.textContent = "Choose Ask DINO above. Virgo credentials do not belong in an external provider’s key field.";
       return;
     }
     quickSave.disabled = k.length < 10;
