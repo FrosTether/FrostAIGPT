@@ -90,9 +90,13 @@ export const PROFILES: Record<ProviderId, { good: string; speed: "fastest" | "fa
   xai: { good: "blunt critique, counterarguments, current events", speed: "fast" },
   meta: { good: "ideas and casual chat (Meta's Muse)", speed: "fast" },
   groq: { good: "very fast short answers on Meta's Llama and other open models", speed: "fastest" },
+  deepseek: { good: "code and math, at low cost", speed: "normal" },
+  github: { good: "code help on the models behind GitHub Copilot", speed: "fast" },
+  mistral: { good: "clear writing and multilingual answers", speed: "fast" },
 };
 /** Which family a model is from: a second opinion from the same family adds little. Groq hosts other makers' models. */
 export function familyOf(c: Candidate): string {
+  if (c.id === "github") return /gpt|openai/i.test(c.model) ? "openai" : `github:${c.model.split("/")[0]}`;
   if (c.id !== "groq") return c.id;
   return /llama/i.test(c.model) ? "meta" : /gpt-oss/i.test(c.model) ? "openai" : `groq:${c.model.split("/")[0]}`;
 }

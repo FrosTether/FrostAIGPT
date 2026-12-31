@@ -19,6 +19,9 @@ export const ENV_KEY: Record<ProviderId, string> = {
   gemini: "GEMINI_API_KEY",
   meta: "META_API_KEY",
   groq: "GROQ_API_KEY",
+  deepseek: "DEEPSEEK_API_KEY",
+  github: "GITHUB_MODELS_TOKEN",
+  mistral: "MISTRAL_API_KEY",
 };
 
 /** MODEL_PRICES env: {"openai:<model>": [inputCentsPerMTok, outputCentsPerMTok], ...} */

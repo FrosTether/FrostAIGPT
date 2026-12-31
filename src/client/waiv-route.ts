@@ -1,28 +1,29 @@
 // Rank using local intent examples. Only look up catalogs, never generate
 // completions here. Catalog access does not imply billing or inference access.
 import { fit } from "./waiv-fit.mjs";
-type ID = "anthropic" | "openai" | "gemini" | "xai" | "meta" | "groq";
+type ID = "anthropic" | "openai" | "gemini" | "xai" | "meta" | "groq" | "deepseek" | "github" | "mistral";
 const families: Record<ID, RegExp> = {
   openai: /^(gpt-|o[134](?:-|$))/i, anthropic: /^claude-/i, gemini: /^gemini-/i,
   xai: /^grok-/i, meta: /^(?:meta[.\/-])?(muse|llama)/i,
   // Groq hosts many open models (Llama, gpt-oss, Qwen, Kimi); speech and guard models are left out.
   groq: /^(?!.*(whisper|orpheus|tts|playai|guard|compound|distil))[\w.\/:-]+$/i,
+  deepseek: /^deepseek-/i, github: /./, mistral: /^(mistral|codestral|magistral|ministral|pixtral|devstral)/i,
 };
 // Groq's pick: Meta's Llama first (Jacob asked for Llama), then gpt-oss.
 const prefer: Partial<Record<ID, RegExp[]>> = { groq: [/llama-4-maverick/i, /llama/i, /gpt-oss-120b/i, /gpt-oss/i] };
 const aliases: Record<ID, RegExp> = {
   openai: /\b(gpt|openai|chatgpt)\b/i, anthropic: /\b(claude|anthropic)\b/i,
-  gemini: /\bgemini\b/i, xai: /\b(grok|xai)\b/i, meta: /\bmuse\b/i, groq: /\b(groq|llama)\b/i,
+  gemini: /\bgemini\b/i, xai: /\b(grok|xai)\b/i, meta: /\bmuse\b/i, groq: /\b(groq|llama)\b/i, deepseek: /\bdeepseek\b/i, github: /\b(copilot|github)\b/i, mistral: /\bmistral\b/i,
 };
 // Gemini leads where it's strong and is the first fallback elsewhere (Jacob, Dec 20).
 // Groq (fast Llama) sits mid-table here; Auto moves it to the front for quick questions (lib/frozen.ts).
 export const ordering: Record<string,ID[]> = {
-  writing: ["anthropic","gemini","openai","meta","xai","groq"],
-  code: ["openai","gemini","anthropic","xai","groq","meta"],
-  visual: ["gemini","openai","anthropic","xai","meta","groq"],
-  critique: ["xai","gemini","anthropic","openai","groq","meta"],
-  ideas: ["gemini","meta","groq","openai","xai","anthropic"],
-  general: ["gemini","anthropic","openai","xai","groq","meta"],
+  writing: ["anthropic","gemini","openai","meta","xai","groq","mistral","deepseek","github"],
+  code: ["openai","gemini","anthropic","deepseek","github","xai","groq","mistral","meta"],
+  visual: ["gemini","openai","anthropic","xai","meta","groq","mistral","github","deepseek"],
+  critique: ["xai","gemini","anthropic","openai","deepseek","groq","meta","mistral","github"],
+  ideas: ["gemini","meta","groq","openai","xai","anthropic","mistral","deepseek","github"],
+  general: ["gemini","anthropic","openai","xai","groq","meta","deepseek","mistral","github"],
 };
 const hints: Record<string,string[]> = {
   code: ["code","debug","debug code","fix this bug","write code","build an app","build a website","write tests","rust","python","typescript","write a function"],
