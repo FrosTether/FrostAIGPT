@@ -16,6 +16,9 @@ export interface DinoSettings {
   DINO_DIRECT_FROM?: string;
   DINO_GTL_FREE_MENU?: string;
   DINO_VOICE_MODEL?: string;
+  DINO_GROQ_FREE_API_KEY?: string;
+  DINO_GROQ_ENABLED?: string;
+  DINO_VOICE_SHARE_LESSONS?: string;
   DINO_ALERT_TO?: string;
   DINO_ALERTS?: string;
 }
@@ -34,6 +37,10 @@ const twilio = (env: Config) => /^AC[\da-f]{32}$/i.test(env.DINO_TWILIO_SID ?? "
 const smsReady = (env: Config) => twilio(env) && validPhone(env.DINO_LINE);
 const voiceReady = (env: Config) => twilio(env) && validPhone(env.DINO_VOICE_LINE) &&
   (validPhone(env.DINO_GTL_FROM) || validPhone(env.DINO_DIRECT_FROM)) && !!env.DINO_VOICE_MODEL;
+// Do not inherit general account keys, host credits, or other providers.
+export const dinoGroqKey = (env: DinoSettings) =>
+  env.DINO_GROQ_ENABLED === "yes" ? env.DINO_GROQ_FREE_API_KEY?.trim() || null : null;
+export const DINO_MODEL = "openai/gpt-oss-20b";
 const canAlert = (env: Config) => env.DINO_ALERTS === "enabled" && smsReady(env) &&
   validPhone(env.DINO_ALERT_TO) && env.DINO_LINE !== env.DINO_ALERT_TO;
 const senders = (env: Config) => (env.DINO_SENDERS ?? "").split(",").map(s => s.trim().toLowerCase()).filter(Boolean);
@@ -169,7 +176,7 @@ export async function receiveDino(req: Request, env: Config, now: number, json: 
 }
 
 export async function dinoInbox(req: Request, env: Config, userId: string, now: number, json: Json,
-    draft: (prompt: string) => Promise<string | null>) {
+    draft: (prompt: string, allowGroq: boolean) => Promise<{ text: string; provider: string } | null>) {
   if (userId !== dinoOwner(env)) return json(403, { error: "Private inbox. Use the configured owner's sound key." });
   const vault = env.FINUX_VAULT;
   if (!vault) return json(503, { error: "The Finux vault is unavailable." });
@@ -185,7 +192,7 @@ export async function dinoInbox(req: Request, env: Config, userId: string, now: 
     return json(200, { items, more: rows.results.length > 30, channels: {
       voice: voiceReady(env), menu: !!env.DINO_GTL_FREE_MENU, inkbox: !!env.DINO_INKBOX_SIGNING_KEY && !!senders(env).length,
       sms: smsReady(env) && !!senders(env).length, bridge: bridgeReady(env), alerts: canAlert(env),
-      grok: !!await db.prepare("SELECT 1 FROM provider_keys WHERE owner=? AND service='xai'").bind(owner).first(),
+      groq: !!dinoGroqKey(env),
     } });
   }
   if (req.method !== "POST") return json(405, { error: "Unsupported method." });
@@ -212,10 +219,13 @@ export async function dinoInbox(req: Request, env: Config, userId: string, now: 
       .bind(id, owner).first<Row>();
     if (!row) return gone();
     try {
-      const text = await draft((await reveal(row)).text);
-      if (text?.trim()) return json(200, { text });
+      const options = record(JSON.parse(await readLimited(req) || "{}"));
+      const allowGroq = options.allowGroq === true && !!dinoGroqKey(env);
+      const result = await draft((await reveal(row)).text, allowGroq);
+      if (result?.text.trim()) return json(200, result);
+      if (!allowGroq) return json(200, { text: null, canAskGroq: !!dinoGroqKey(env) });
     } catch { /* Do not expose upstream errors. */ }
-    return json(503, { error: "Grok unavailable. Check your own xAI key in Finux and try again." });
+    return json(503, { error: "DINO could not draft an answer. No other model was tried." });
   }
   const update = action === "clear" ? "sealed=NULL" : action === "done" ? "done=1" : "done=0";
   const result = await db.prepare("UPDATE dino_inbox SET " + update + " WHERE id=? AND owner=? AND sealed IS NOT NULL")

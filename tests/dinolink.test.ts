@@ -17,21 +17,29 @@ async function fixture() {
   const env: Env = { DB: db, OWNER_USER_IDS: "owner", FINUX_VAULT: vault, DINO_BRIDGE_TOKEN: bridge,
     DINO_INKBOX_SIGNING_KEY: "whsec_" + signing, DINO_TWILIO_TOKEN: token, DINO_TWILIO_SID: "AC"+"a".repeat(32),
     DINO_LINE: "+12025550101", DINO_GTL_FROM: "+12025550102", DINO_VOICE_LINE: "+12025550103",
-    DINO_ALERT_TO: "+12025550104", DINO_VOICE_MODEL: "grok-4", DINO_GTL_FREE_MENU: menu,
+    DINO_ALERT_TO: "+12025550104", DINO_VOICE_MODEL: "local", DINO_GTL_FREE_MENU: menu,
     DINO_SENDERS: "allowed@example.org,+12025550105" };
   raw.prepare("INSERT INTO users(id,public_key,name,status,created) VALUES ('owner','stub','Tester','active',?)").run(now);
   raw.prepare("INSERT INTO sessions VALUES (?,?,?,?)").run(await sha256Hex(session),"owner",now,now+50000);
   const calls: string[] = [], assets = { html: "original landing", js: "", css: "" };
+  const urls: string[] = [];
+  let limited = false;
   const fetchImpl: typeof fetch = async (url, init) => {
+    urls.push(String(url));
     calls.push(String(init?.body ?? ""));
     if (String(url).includes("twilio.com")) return Response.json({status:"queued"});
-    if (String(url).endsWith("/models")) return Response.json({data:[{id:"grok-4"}]});
+    if (limited) return new Response("private upstream error",{status:429});
     return Response.json({choices:[{message:{content:"A & B <Dial>123</Dial>"}}]});
   };
   const run = (path: string, init: RequestInit = {}) => handle(new Request(origin+path, init),env,assets,{now:()=>now,fetchImpl});
   const api = (path: string, data?: unknown) => run("/api/dino/"+path,{headers:{"x-finux":"build",cookie:"fz_session="+session},
     method:data?"POST":"GET", body:data?JSON.stringify(data):undefined});
-  const addKey = async () => raw.prepare("INSERT INTO provider_keys VALUES ('owner','xai',?)").run(await seal(vault,"owner","xai",random()));
+  const enableGroq = () => {
+    env.DINO_GROQ_ENABLED="yes";
+    env.DINO_GROQ_FREE_API_KEY=random();
+    env.DINO_VOICE_MODEL="groq";
+  };
+  const addLegacyKey = async () => raw.prepare("INSERT INTO provider_keys VALUES ('owner','xai',?)").run(await seal(vault,"owner","xai",random()));
   const send = (id: string, auth=bridge) => run("/api/dino/in/bridge",{method:"POST",headers:{authorization:"Bearer "+auth},
     body:JSON.stringify({id,source:"Grokbot",slot:3,text:"private example"})});
   const ink = (payload: unknown, at = now) => {
@@ -46,7 +54,7 @@ async function fixture() {
     const sig = createHmac("sha1",key).update(signed).digest("base64");
     return run(path,{method:"POST",body:form,headers:{"x-twilio-signature":sig}});
   };
-  return {env,api,run,send,ink,twilio,calls,raw,addKey};
+  return {env,api,run,send,ink,twilio,calls,raw,urls,enableGroq,addLegacyKey,limit:()=>{limited=true}};
 }
 
 test("public shell and original home disclose nothing, multiple owners require explicit routing",async()=>{
@@ -77,15 +85,22 @@ test("bridge authentication, vault, deduplication and permanent clearing",async(
   assert.equal((await (await f.api("inbox")).json()).items.length,0);
 });
 
-test("seven imports are atomic and drafts require an explicit action and owner BYO key",async()=>{
+test("seven imports are atomic and a remote draft requires explicit consent after a miss",async()=>{
   const f=await fixture();
   const rows=Array.from({length:7},(_,i)=>({id:String(i),source:"Grokbot",slot:i+1,text:"Question "+i,alias:"Test alias"}));
   assert.equal((await f.api("import",[rows[0],{...rows[1],slot:8}])).status,422);
   assert.equal((await (await f.api("import",rows)).json()).added,7);
   assert.equal((await (await f.api("import",rows)).json()).added,0);
-  assert.equal((await f.api("1/draft",{})).status,503);
+  await f.addLegacyKey();
+  f.env.GROQ_API_KEY=random();
+  f.env.DINO_GROQ_FREE_API_KEY=random();
+  assert.equal((await (await f.api("1/draft",{allowGroq:true})).json()).canAskGroq,false);
+  f.enableGroq();
+  assert.equal((await (await f.api("1/draft",{})).json()).canAskGroq,true);
   assert.equal(f.calls.length,0);
-  await f.addKey();assert.equal((await f.api("1/draft",{})).status,200);
+  assert.equal((await (await f.api("1/draft",{allowGroq:true})).json()).provider,"Groq");
+  assert.deepEqual(f.urls,["https://api.groq.com/openai/v1/chat/completions"]);
+  assert.equal(JSON.parse(f.calls[0]).model,"openai/gpt-oss-20b");
   assert.match(f.calls.at(-1)!,/Question 0/);assert.doesNotMatch(f.calls.at(-1)!,/Test alias|Question 1/);
 });
 
@@ -126,10 +141,10 @@ test("no digits for ambiguous menus, charges, missing config, unknown lines, or 
 });
 
 test("one acceptance, AI consent, hold, bounded conversation, escaped speech, explicit message",async()=>{
-  const f=await fixture();await f.addKey();
+  const f=await fixture();f.enableGroq();
   const turn=async(path:string,SpeechResult:string)=> (await f.twilio(path,{SpeechResult})).text();
   const first=next(await (await f.twilio(start)).text());
-  let xml=await turn(first,menu);assert.match(xml,/Play digits="0"/);assert.match(xml,/AI assistant/);
+  let xml=await turn(first,menu);assert.match(xml,/Play digits="0"/);assert.match(xml,/AI assistant/);assert.match(xml,/Groq/);
   assert.doesNotMatch(await turn(first,menu),/Play/);
   xml=await turn(next(xml),"Yes.");xml=await turn(next(xml),"Hold on");
   assert.match(xml,/Pause length="5"/);assert.equal(f.calls.length,0);
@@ -143,7 +158,7 @@ test("one acceptance, AI consent, hold, bounded conversation, escaped speech, ex
 });
 
 test("declining consent makes no model call and stores no message",async()=>{
-  const f=await fixture();await f.addKey();
+  const f=await fixture();f.enableGroq();
   const a=next(await (await f.twilio(start)).text());
   const b=next(await (await f.twilio(a,{SpeechResult:menu})).text());
   assert.match(await (await f.twilio(b,{SpeechResult:"no"})).text(),/Hangup/);
@@ -151,7 +166,7 @@ test("declining consent makes no model call and stores no message",async()=>{
 });
 
 test("opening hold listens again and a signed hangup clears context and stops callbacks",async()=>{
-  const f=await fixture();await f.addKey();
+  const f=await fixture();f.enableGroq();
   const turn=async(path:string,SpeechResult:string)=>(await f.twilio(path,{SpeechResult})).text();
   let xml=await turn(next(await (await f.twilio(start)).text()),"Please hold.");
   assert.doesNotMatch(xml,/Play|Say/);
@@ -171,8 +186,78 @@ test("separate personal line caller hears DINO directly and can leave a note wit
   let xml=await turn(start);assert.match(xml,/AI assistant/);assert.doesNotMatch(xml,/Play/);
   xml=await turn(next(xml),"Yes");
   xml=await turn(next(xml),"Hello");
-  assert.match(xml,/unavailable/);
+  assert.match(xml,/lesson/);
   xml=await turn(next(xml),"Leave a message");
   assert.match(await turn(next(xml),"Call me back"),/saved/);
   assert.equal(f.calls.length,0);
+});
+
+test("starter lessons work without setup and the uploaded pack wins over remote requests",async()=>{
+  const f=await fixture();
+  const rows=["Who are you?","Where is the picnic?"].map((text,i)=>({id:String(i),text,source:"Personal"}));
+  await f.api("import",rows);
+  const starter=await (await f.api("1/draft",{})).json();
+  assert.equal(starter.provider,"FrostWAIV");
+  assert.match(starter.text,/DINO/);
+  const pack=[{q:rows[1].text,a:"By the red pavilion."}];
+  f.raw.prepare("INSERT INTO waiv_pack VALUES (1,?,1,?,?,?)").run(JSON.stringify(pack),random(),now,"owner");
+  f.enableGroq();
+  const result=await (await f.api("2/draft",{allowGroq:true})).json();
+  assert.equal(result.text,pack[0].a);
+  assert.equal(f.calls.length,0);
+  const script=await (await f.run("/dino.js")).text();
+  assert.doesNotThrow(()=>new Function(script));
+  assert.match(script,/allowGroq:true/);
+});
+
+test("a Groq quota response causes no retry, billing fallback or upstream disclosure",async()=>{
+  const f=await fixture();f.enableGroq();f.limit();
+  await f.send("quota");
+  const r=await f.api("1/draft",{allowGroq:true});
+  assert.equal(r.status,503);
+  assert.doesNotMatch(await r.text(),/private upstream/);
+  assert.deepEqual(f.urls,["https://api.groq.com/openai/v1/chat/completions"]);
+});
+
+test("legacy voice settings and local consent cannot switch to Groq mid-call",async()=>{
+  const f=await fixture();await f.addLegacyKey();f.env.DINO_VOICE_MODEL="grok-4";
+  const turn=async(xml:string,SpeechResult:string)=>(await f.twilio(next(xml),{SpeechResult})).text();
+  let xml=await turn(await (await f.twilio(start)).text(),menu);
+  assert.match(xml,/local lessons/);assert.doesNotMatch(xml,/Groq/);
+  f.enableGroq();
+  xml=await turn(xml,"yes");
+  xml=await turn(xml,"Who are you?");
+  assert.match(xml,/DINO/);
+  xml=await turn(xml,"Why are clouds white?");
+  assert.match(xml,/don't have a lesson/);
+  assert.equal(f.calls.length,0);
+});
+
+test("local voice turns stay local on later Groq requests",async()=>{
+  const f=await fixture();f.enableGroq();
+  const turn=async(xml:string,SpeechResult:string)=>(await f.twilio(next(xml),{SpeechResult})).text();
+  let xml=await turn(await (await f.twilio(start)).text(),menu);
+  xml=await turn(xml,"yes");
+  xml=await turn(xml,"How do I make a study plan?");
+  assert.match(xml,/one goal/);
+  assert.equal(f.calls.length,0);
+  xml=await turn(xml,"Why are clouds white?");
+  assert.deepEqual(f.urls,["https://api.groq.com/openai/v1/chat/completions"]);
+  assert.doesNotMatch(f.calls[0],/study plan|one goal/);
+  assert.match(f.calls[0],/clouds/);
+});
+
+test("site lessons require separate permission for voice playback",async()=>{
+  for(const share of [false,true]){
+    const f=await fixture();
+    if(share) f.env.DINO_VOICE_SHARE_LESSONS="yes";
+    const pack=[{q:"Where is the library?",a:"By the east gate."}];
+    f.raw.prepare("INSERT INTO waiv_pack VALUES (1,?,1,?,?,?)").run(JSON.stringify(pack),random(),now,"owner");
+    const turn=async(xml:string,SpeechResult:string)=>(await f.twilio(next(xml),{SpeechResult})).text();
+    let xml=await turn(await (await f.twilio(start)).text(),menu);
+    xml=await turn(xml,"yes");
+    xml=await turn(xml,pack[0].q);
+    assert.equal(xml.includes(pack[0].a),share);
+    assert.equal(f.calls.length,0);
+  }
 });

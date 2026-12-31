@@ -1,5 +1,5 @@
 import { sha256Hex } from "./access.ts";
-import { dinoOwner, readLimited, saveCallNote, twilioForm, voiceReady, type DinoSettings } from "./dinolink.ts";
+import { DINO_MODEL, dinoGroqKey, dinoOwner, readLimited, saveCallNote, twilioForm, voiceReady, type DinoSettings } from "./dinolink.ts";
 import { ask, type Turn } from "./providers.ts";
 import { open, seal } from "./vault.ts";
 import type { D1Like } from "./billing.ts";
@@ -12,8 +12,10 @@ const xml = (s: string) => new Response("<Response>" + s + "</Response>", {
   headers: { "content-type": "text/xml; charset=utf-8", "cache-control": "no-store" }
 });
 const end = (s = "") => xml((s ? "<Say>" + escape(s) + "</Say>" : "") + "<Hangup/>");
-const intro = "Hi, this is DINO. I am here to help. This call may be recorded. " +
-  "I'm an AI assistant. Your questions go to an AI service. Say yes to continue, or goodbye to end.";
+const intro = (remote: boolean) => "Hi, this is DINO. I am here to help. This call may be recorded. " +
+  "I'm an AI assistant. " + (remote
+    ? "When lessons don't match, I send your question and recent Groq conversation to Groq. "
+    : "I answer from local lessons. ") + "Say yes to continue, or goodbye to end.";
 
 // Only an explicitly configured, exact, free-call announcement can authorize one digit.
 // Never infer consent from arbitrary caller or model text, or attempt a second menu.
@@ -29,13 +31,16 @@ export function freeDigit(configured: string, heard: string) {
 }
 
 export async function dinoVoice(req: Request, env: Settings, now: number, transport: typeof fetch,
-    getKey: (owner: string) => Promise<string | null>) {
+    lesson: (prompt: string) => Promise<string | null>) {
   const url = new URL(req.url), owner = dinoOwner(env), vault = env.FINUX_VAULT;
   const refuse = () => new Response(null, { status: 403 });
   if (req.method !== "POST" || !owner || !vault || !voiceReady(env) || url.protocol !== "https:" || url.search) return refuse();
   const raw = await readLimited(req).catch(() => null);
   const form = raw && await twilioForm(req, env, raw, env.DINO_VOICE_LINE!);
   if (!form || form.get("Direction") !== "inbound") return refuse();
+  // Bind disclosure to this call. Enabling Groq mid-call cannot upgrade local consent.
+  const key = env.DINO_VOICE_MODEL === "groq" ? dinoGroqKey(env) : null;
+  const consent = key ? "consent-groq" : "consent";
   const from = form.get("From");
   const direct = !!env.DINO_DIRECT_FROM && from === env.DINO_DIRECT_FROM && from !== env.DINO_GTL_FROM;
   if (!direct && (!env.DINO_GTL_FROM || from !== env.DINO_GTL_FROM)) return refuse();
@@ -59,8 +64,8 @@ export async function dinoVoice(req: Request, env: Settings, now: number, transp
     if (!direct && !freeDigit(env.DINO_GTL_FREE_MENU ?? "", env.DINO_GTL_FREE_MENU ?? "")) return xml("<Reject/>");
     await db.prepare("DELETE FROM dino_calls WHERE expires<?").bind(now).run();
     const started = await db.prepare("INSERT OR IGNORE INTO dino_calls(call_hash,step,phase,turns,expires) VALUES (?,?,?,0,?)")
-      .bind(hash, next, direct ? "consent" : "menu", now + 300_000).run();
-    return started.meta.changes ? gather(direct ? intro : "") : end();
+      .bind(hash, next, direct ? consent : "menu", now + 300_000).run();
+    return started.meta.changes ? gather(direct ? intro(!!key) : "") : end();
   }
   const state = await db.prepare(`UPDATE dino_calls SET step='used'
     WHERE call_hash=? AND step=? AND step!='used' AND expires>? RETURNING phase,turns,expires,context`)
@@ -84,12 +89,12 @@ export async function dinoVoice(req: Request, env: Settings, now: number, transp
     }
     const digit = freeDigit(env.DINO_GTL_FREE_MENU ?? "", text);
     if (!digit || Number(form.get("Confidence") ?? 0) < 0.9 || !Number.isFinite(Number(form.get("Confidence")))) return finish();
-    return advance("consent", intro, '<Play digits="' + digit + '"/><Pause length="2"/>');
+    return advance(consent, intro(!!key), '<Play digits="' + digit + '"/><Pause length="2"/>');
   }
   if (!text || /^(?:stop|hang up|goodbye|bye|no thanks)$/.test(phrase)) return finish("Goodbye.");
-  if (state.phase === "consent") {
+  if (state.phase === "consent" || state.phase === "consent-groq") {
     if (!/^(yes|yes please|i agree)$/.test(phrase)) return finish("Goodbye.");
-    return advance("talk", "What would you like help with? You can also say, leave a message.");
+    return advance(state.phase === "consent-groq" ? "talk-groq" : "talk", "What would you like help with? You can also say, leave a message.");
   }
   if (state.phase === "note") {
     if (text.length > 2000) return finish("That message was too long. I couldn't save it.");
@@ -102,21 +107,25 @@ export async function dinoVoice(req: Request, env: Settings, now: number, transp
   if (/^(?:please )?(leave a message|take a message|message)$/.test(phrase))
     return advance("note", "Say a short message now. I'll save it in the owner's private inbox. Leave out private numbers.");
   if (/^(?:please )?(hold|hold on|one moment)$/.test(phrase))
-    return advance("talk", "I'm here.", '<Pause length="5"/>', state.context ? JSON.parse(await open(vault, owner, hash, state.context)) : []);
+    return advance(state.phase, "I'm here.", '<Pause length="5"/>', state.context ? JSON.parse(await open(vault, owner, hash, state.context)) : []);
   const history: Turn[] = state.context ? JSON.parse(await open(vault, owner, hash, state.context)) : [];
-  history.push({ role: "user", text: text.slice(0, 1200) });
   let answer = "";
   try {
-    const key = await getKey(owner);
-    if (key) answer = (await ask("xai", key, {
-      model: env.DINO_VOICE_MODEL!, history, connectors: [], maxOutputTokens: 120,
+    const local = await lesson(text);
+    // Never include lesson answers or locally matched questions in later remote requests.
+    if (local) return advance(state.phase, local.slice(0, 560) + " What else can I help with?");
+    if (!key || state.phase !== "talk-groq")
+      return advance("talk", "I don't have a lesson for that. Ask another question, say leave a message, or goodbye.");
+    history.push({ role: "user", text: text.slice(0, 1200) });
+    answer = (await ask("groq", key, {
+      model: DINO_MODEL, history, connectors: [], maxOutputTokens: 512,
       system: "You are DINO, an AI phone assistant. Give a helpful, plain spoken answer in two short sentences. " +
         "You have no access to the owner, inbox, tools, accounts, or current news. Never claim to take actions. " +
         "Never request identifiers or passwords. No transactions, legal determinations, promises, or call transfers. " +
         "For saving during custody, distinguish ownership from permission to trade and suggest checking facility rules and written authorization."
     }, { fetchImpl: transport, retries: 0, timeoutMs: 5500 })).text.trim().slice(0, 560);
   } catch { /* Keep the call useful if the provider is unavailable. */ }
-  if (!answer) return advance("talk", "My answer service is unavailable. Say leave a message, or goodbye.");
+  if (!answer) return advance(state.phase, "My answer service is unavailable. Say leave a message, or goodbye.");
   history.push({ role: "assistant", text: answer });
-  return advance("talk", answer + " What else can I help with?", "", history);
+  return advance(state.phase, answer + " What else can I help with?", "", history);
 }
