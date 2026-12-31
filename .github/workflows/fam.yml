@@ -28,6 +28,8 @@ jobs:
         run: npm run typecheck
       - name: Test
         run: npm test
+      - name: Verify owner repair logic without credentials
+        run: node scripts/one-time-frostbox-owner-repair.mjs --self-test
       - name: Build client and Worker
         run: npm run build
       - uses: actions/upload-artifact@v4
@@ -57,7 +59,13 @@ jobs:
             echo "::error::Add CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID under Settings > Secrets and variables > Actions."
             exit 1
           fi
+      - name: Approved one-time FrostBox owner repair
+        if: github.event_name == 'push' && github.event.before == '38a3dbf2ada2d07506cbe9e2ad60f535df44fb31' && startsWith(github.event.head_commit.message, 'FrostBox approved owner repair 20261231')
+        env:
+          REPAIR_PREVIOUS: ${{ github.event.before }}
+        run: node scripts/one-time-frostbox-owner-repair.mjs
       - name: Deploy to Cloudflare
+        if: "!(github.event_name == 'push' && github.event.before == '38a3dbf2ada2d07506cbe9e2ad60f535df44fb31' && startsWith(github.event.head_commit.message, 'FrostBox approved owner repair 20261231'))"
         run: npx --yes wrangler@4 deploy --message "FAM ${GITHUB_SHA::7}"
       - name: Check the live site
         run: |
