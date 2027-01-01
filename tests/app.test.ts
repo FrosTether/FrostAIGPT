@@ -808,6 +808,16 @@ test("Frost.It: cia.finux.tech installs as its own app with its own manifest", a
   assert.equal(libre.name, "Finux");
 });
 
+test("Frost.It: do.finux.tech is Frost.It too, and cia.finux.tech still is", async () => {
+  const s = await setup();
+  const get = async (host: string) => (await handle(new Request(`https://${host}/manifest.webmanifest`), s.env, assets, s.deps)).json() as Promise<any>;
+  for (const host of ["do.finux.tech", "DO.finux.tech", "cia.finux.tech"]) {
+    const it = await get(host);
+    assert.equal(it.name, "Frost.It", host);
+    assert.equal(it.id, "/frostit", host);
+  }
+});
+
 test("images: Pro and owner make an image that's saved in the chat; Free is asked to upgrade", async () => {
   const s = await setup();
   const inner = s.deps.fetchImpl!;
