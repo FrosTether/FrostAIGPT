@@ -9,7 +9,8 @@ export function isPortalHost(host: string): boolean {
 
 // Frost.It: the companion app. Same accounts and chats as Virgo, installed on its own,
 // opening straight into a chat with Frost.it, where FrostWAIV picks the AI for each question.
-export const FROSTIT_HOSTS = ["cia.finux.tech"];
+// do.finux.tech is Frost.It's main address; cia.finux.tech keeps working for installed apps and old links.
+export const FROSTIT_HOSTS = ["do.finux.tech", "cia.finux.tech"];
 export function isFrostItHost(host: string): boolean {
   return FROSTIT_HOSTS.includes(host.toLowerCase());
 }
