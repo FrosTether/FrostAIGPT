@@ -16,7 +16,7 @@ Losing the WAV or the passphrase means losing the account. The owner can let the
 
 ## Plans (lib/plans.ts)
 
-| | Free | Light ($5/mo) | Pro ($13/mo) | Owner |
+| | Free | Light ($5/mo) | Pro ($12.99/mo) | Owner |
 |---|---|---|---|---|
 | Models per question | 2 | 3 | 5 | 5 |
 | Own API keys | ✓ | ✓ | ✓ | ✓ |
@@ -26,7 +26,7 @@ Losing the WAV or the passphrase means losing the account. The owner can let the
 | Questions/hour | 30 | 100 | 300 | unlimited |
 | History | 30 days | 90 days | forever | forever |
 
-Included usage is half of each plan's price, so every paid plan keeps a margin. It is off until the Worker has `INCLUDED_USAGE=on`, and it only covers models listed in `MODEL_PRICES`; anything else needs the person's own key. A person's own key is always used first. Included usage is paced fairly: by any day of the month a person can have used at most that day's share of their monthly amount, and any share they skip carries forward.
+Included usage is half of each plan's price rounded to the nearest cent, so every paid plan keeps a margin. It is off until the Worker has `INCLUDED_USAGE=on`, and it only covers models listed in `MODEL_PRICES`; anything else needs the person's own key. A person's own key is always used first. Included usage is paced fairly: by any day of the month a person can have used at most that day's share of their monthly amount, and any share they skip carries forward.
 
 Each model call runs `siteAccess → roomAccess → resolvePlan → checkAsk → open → chooseKey → claim → ask → save → settle`, with providers in `Promise.allSettled`. One request UUID per question, reused on retries, so nothing is paid twice.
 
@@ -68,7 +68,7 @@ FrozenGPT is an installable web app: it has a manifest, icons, a service worker 
 | `GEMINI_PLANNER_KEY` | secret, optional | a Gemini key that plans Auto for people who haven't connected their own Gemini key. The owner pays for those planning calls. Unset: only people with their own Gemini key get Gemini's plan |
 | `GEMINI_PLANNER_MODEL` | var, optional | Gemini model that plans when the person hasn't picked one (default `gemini-2.5-flash`) |
 
-Send `checkout.session.completed`, `checkout.session.async_payment_succeeded` and `customer.subscription.*` events to `POST /api/billing/webhook/stripe`. Use the same Stripe mode for all settings. The Payment Link flow requires a paid USD subscription at the plan price in `lib/plans.ts` (UBI formula: Light $5, Pro $13 a month) with the account reference and a signed subscription period. Coupons and free trials are unsupported in this flow. Configure the customer portal before collecting payments. Apply migration 0006 before releasing the Worker.
+Send `checkout.session.completed`, `checkout.session.async_payment_succeeded` and `customer.subscription.*` events to `POST /api/billing/webhook/stripe`. Use the same Stripe mode for all settings. The Payment Link flow requires a paid USD subscription at the plan price in `lib/plans.ts` (Light $5, Pro $12.99 a month) with the account reference and a signed subscription period. Coupons and free trials are unsupported in this flow. Configure the customer portal before collecting payments. Apply migrations through 0007 or later before releasing the Worker. Verify the link ID and URL belong to the same monthly price. Configure the signed endpoint and portal before setting the link ID. A redirect alone never grants access.
 
 ## Gemini, the planner
 
