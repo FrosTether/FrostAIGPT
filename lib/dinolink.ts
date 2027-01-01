@@ -245,9 +245,27 @@ export async function dinoInbox(req: Request, env: Config, userId: string, now: 
   if (!designated && ownerIds(env).has(userId)) return json(403, {
     code: "inbox_configuration", error: "FrostBox needs one DINO_OWNER_ID from the Virgo owner list. Signing in again won’t fix this setting.",
   });
-  if (userId !== designated) return json(403, {
-    code: "inbox_account", error: "You’re signed in to a different account. Switch to the existing Virgo account that owns FrostBox.",
-  });
+  if (userId !== designated) {
+    // Another owner key: name the linked account (owners only) so the switch isn't a guess.
+    const linked = ownerIds(env).has(userId) ? await env.DB.prepare("SELECT name FROM users WHERE id=?").bind(designated)
+      .first<{ name: string }>().catch(() => null) : null;
+    return json(403, linked?.name ? {
+      code: "inbox_account", expected: linked.name,
+      error: `FrostBox is linked to your owner account “${linked.name}”. Switch to that sound key. No new account is needed.`,
+    } : {
+      code: "inbox_account", error: "You’re signed in to a different account. Switch to the existing Virgo account that owns FrostBox.",
+    });
+  }
+  try { return await ownerInbox(req, env, userId, now, json, draft, transport); }
+  catch (e) {
+    if (!/no such table: dino_/.test(String((e as Error)?.message))) throw e;
+    return json(503, { code: "inbox_setup",
+      error: "FrostBox storage isn’t set up on this server yet (database update 0016). Signing in again won’t fix this." });
+  }
+}
+
+async function ownerInbox(req: Request, env: Config, userId: string, now: number, json: Json,
+    draft: (prompt: string, allowGroq: boolean) => Promise<{ text: string; provider: string } | null>, transport: typeof fetch) {
   const vault = env.FINUX_VAULT;
   if (!vault) return json(503, { error: "The Finux vault is unavailable." });
   const url = new URL(req.url), owner = userId, db = env.DB;

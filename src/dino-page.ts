@@ -70,6 +70,8 @@ async function api(path, data) {
     $('login').textContent=res.status===401?'Sign in to Virgo':'Switch account';
     $('login').href='/?next=frostbox';
     if(res.status===401)throw Error('Sign in with your existing Virgo sound key to return here. DINO uses the same account.');
+  }else if(result.code==='inbox_setup'){
+    $('login').textContent='Virgo';$('login').href='/';
   }else if(res.status===403){
     $('login').textContent='Account';$('login').href='/portal';
   }
