@@ -161,6 +161,10 @@ export async function userIdFromSpki(spki: Uint8Array): Promise<string> {
   return "fk_" + hex(d).slice(0, 40);
 }
 
+export function soundKeyFilename(userId: string): string {
+  return `frozengpt-soundkey-${userId.slice(3, 11)}.wav`;
+}
+
 export interface Identity {
   userId: string;
   publicKeySpki: Uint8Array;

@@ -74,6 +74,8 @@ test("step 5: an owner on the other owner key is told which account FrostBox is 
   assert.equal(r.status, 403);
   assert.equal(r.json.code, "inbox_account");
   assert.equal(r.json.expected, "Dinosaur");
+  assert.ok(r.json.error.includes(`frozengpt-soundkey-${p.dinoKey.userId.slice(3, 11)}.wav`));
+  assert.ok(!r.json.error.includes(p.dinoKey.userId));
   // Switching to the linked key opens the inbox. No new identity is involved.
   assert.equal((await p.daily_b.auth("login", p.dinoKey)).status, 200);
   assert.equal((await p.daily_b.req("/api/dino/inbox?done=0")).status, 200);
@@ -90,6 +92,11 @@ test("ordinary, pending and signed-out accounts stay denied and learn nothing ab
   assert.equal(m.json.code, "inbox_account");
   assert.equal(m.json.expected, undefined);
   assert.equal((await memberB.req("/api/dino/telnyx/status")).status, 403);
-  assert.equal((await pendingB.req("/api/dino/inbox?done=0")).json.code, "pending");
-  assert.equal((await anon.req("/api/dino/inbox?done=0")).status, 401);
+  const waiting = await pendingB.req("/api/dino/inbox?done=0");
+  const signedOut = await anon.req("/api/dino/inbox?done=0");
+  assert.equal(waiting.json.code, "pending");
+  assert.equal(signedOut.status, 401);
+  for (const response of [m, waiting, signedOut]) {
+    assert.doesNotMatch(JSON.stringify(response.json), /Dinosaur|frozengpt-soundkey|\.wav/);
+  }
 });

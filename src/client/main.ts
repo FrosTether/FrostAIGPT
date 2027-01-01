@@ -4,7 +4,7 @@ import { GEMINI_REVIEWER, reviewAdmins, teamReviewers } from "../../lib/review.t
 import { cardSvg, cardPng, type Card } from "./member-card.ts";
 // Finux browser app. All sound-key cryptography runs here, on the device.
 import { cleanKey, detectProvider, KEY_GUIDE } from "../../lib/keyhelp.ts";
-import { createSoundKey, openSoundKey, challengeMessage, sign, b64, SoundKeyError, type Identity } from "../../lib/fotr.ts";
+import { createSoundKey, openSoundKey, soundKeyFilename, challengeMessage, sign, b64, SoundKeyError, type Identity } from "../../lib/fotr.ts";
 import { isPortalHost, isFrostItHost } from "../../lib/portal.ts";
 
 type ProviderId = "openai" | "anthropic" | "xai" | "gemini" | "meta" | "groq" | "deepseek" | "github" | "mistral";
@@ -298,7 +298,7 @@ function authView() {
   const show = (which: "in" | "new") => {
     tabIn.setAttribute("aria-selected", String(which === "in"));
     tabNew.setAttribute("aria-selected", String(which === "new"));
-    pane.replaceChildren(which === "in" ? signInForm() : createForm(invite));
+    pane.replaceChildren(which === "in" ? signInForm(inboxLogin) : createForm(invite));
   };
   tabIn.onclick = () => show("in");
   tabNew.onclick = () => show("new");
@@ -314,16 +314,16 @@ function authView() {
     ),
   );
   show(invite && !inboxLogin ? "new" : "in");
-  if (inboxLogin) pane.before(h("p", {}, "Use your existing Virgo owner key. You’ll return to FrostBox after sign-in."));
+  if (inboxLogin) pane.before(h("p", {}, "Choose the original .wav file for the Virgo account linked to FrostBox. Search Downloads for “frozengpt-soundkey”. An account ID starting with fk_ cannot sign you in."));
   if(location.hash==="#waiv-pick") pane.before(h("p",{className:"muted"},"Sign in to check your saved AI connections, or use FrostWAIV above without a key."));
 }
 
 async function readFile(f: File): Promise<ArrayBuffer> { return f.arrayBuffer(); }
 
-function signInForm(): HTMLElement {
+function signInForm(inboxLogin: boolean): HTMLElement {
   const file = h("input", { type: "file", required: true }) /* no accept filter: Android grays out WAVs saved with an unknown type; openSoundKey checks the file */;
   const pass = h("input", { type: "password", autocomplete: "current-password", required: true });
-  const status = h("p", { className: "small muted" });
+  const status = h("p", { className: "small muted", role: "status" });
   const go = h("button", { className: "primary", type: "submit" }, "Unlock and sign in");
   const form = h("form", {},
     h("label", {}, "Your sound key (.wav)"), file,
@@ -344,10 +344,19 @@ function signInForm(): HTMLElement {
       status.textContent = "Unlocking your sound key on this device…";
       const id = await openSoundKey(await readFile(file.files[0]), pass.value);
       status.textContent = "Signing in…";
-      await signIn(id);
       pass.value = "";
-      await boot();
+      try { await signIn(id); }
+      catch (err) {
+        if (!inboxLogin || !(err instanceof ApiError) || err.status !== 401) throw err;
+        status.textContent = "Virgo didn’t recognize this key. Choose the existing sound key linked to FrostBox.";
+        return;
+      }
+      await boot(inboxLogin ? id.userId : undefined);
     } catch (err: any) {
+      if (inboxLogin && err instanceof ApiError) {
+        status.textContent = err.message;
+        return;
+      }
       status.textContent = "";
       toast(err instanceof SoundKeyError || err instanceof ApiError ? err.message : "Couldn't read that sound key.", true);
     } finally {
@@ -404,7 +413,7 @@ function createForm(invite: string): HTMLElement {
 
 function saveKeyStep(id: Identity, wav: ArrayBuffer) {
   const url = URL.createObjectURL(new Blob([wav], { type: "audio/wav" }));
-  const fileName = `frozengpt-soundkey-${id.userId.slice(3, 11)}.wav`;
+  const fileName = soundKeyFilename(id.userId);
   const cont = h("button", { className: "primary", disabled: true }, "I saved it, continue");
   const dl = h("a", { href: url, download: fileName, className: "badge", style: "display:inline-block;padding:10px 16px;text-decoration:none" }, `Download ${fileName}`);
   dl.onclick = () => setTimeout(() => (cont.disabled = false), 400);
@@ -2010,7 +2019,7 @@ async function connectModal() {
     h("div", { className: "row", style: "margin-top:14px" }, allow, deny));
 }
 
-async function boot() {
+async function boot(expectedInboxUser?: string) {
   await launchReady;
   // The inbox link is an explicit account switch, even with another session open.
   if (new URLSearchParams(location.search).get("next") === "frostbox") {
@@ -2022,8 +2031,17 @@ async function boot() {
   // Cookie sends people here to sign in with their sound key, then takes them back.
   if (new URLSearchParams(location.search).get("next") === "cookie") { sessionStorage.setItem("fz_next", "cookie"); history.replaceState(null, "", "/"); }
   try {
-    me = await api<Me>("/api/me");
+    const session = await api<Me>("/api/me");
+    if (expectedInboxUser && session.user.id !== expectedInboxUser) {
+      throw new ApiError(409, "Virgo is still using another account. Allow cookies for this site and try again in the same tab.");
+    }
+    me = session;
   } catch (e: any) {
+    if (expectedInboxUser) {
+      if (e.status === 401) throw new ApiError(401, "Virgo accepted your key but the session didn’t persist. Allow cookies for this site and try again.");
+      if (e instanceof ApiError) throw e;
+      throw new ApiError(0, "Couldn’t confirm your Virgo session. Check your connection and try again.");
+    }
     if (e.status === 401) return authView();
     $("view").replaceChildren(h("p", { className: "bad" }, e.message));
     return;

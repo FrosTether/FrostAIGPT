@@ -2,6 +2,7 @@ import type { D1Like } from "./billing.ts";
 import { ownerIds } from "./plans.ts";
 import { sha256Hex } from "./access.ts";
 import { open, seal } from "./vault.ts";
+import { soundKeyFilename } from "./fotr.ts";
 
 export interface DinoSettings {
   DINO_OWNER_ID?: string;
@@ -249,9 +250,9 @@ export async function dinoInbox(req: Request, env: Config, userId: string, now: 
     // Another owner key: name the linked account (owners only) so the switch isn't a guess.
     const linked = ownerIds(env).has(userId) ? await env.DB.prepare("SELECT name FROM users WHERE id=?").bind(designated)
       .first<{ name: string }>().catch(() => null) : null;
-    return json(403, linked?.name ? {
+    return json(403, designated && linked?.name ? {
       code: "inbox_account", expected: linked.name,
-      error: `FrostBox is linked to your owner account “${linked.name}”. Switch to that sound key. No new account is needed.`,
+      error: `FrostBox is linked to your owner account “${linked.name}”. Choose Switch account and open the original sound key. Look in Downloads for ${soundKeyFilename(designated)} if you haven’t renamed it.`,
     } : {
       code: "inbox_account", error: "You’re signed in to a different account. Switch to the existing Virgo account that owns FrostBox.",
     });

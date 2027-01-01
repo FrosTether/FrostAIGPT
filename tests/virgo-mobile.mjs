@@ -30,6 +30,7 @@ test("Virgo Ask, FI settings and account switch back into FrostBox on a narrow s
   t.after(() => { globalThis.fetch = original; });
   globalThis.fetch = async () => { throw Error("External transport disabled"); };
   let accessChallenge = false;
+  let dropLoginCookie = true;
   let adminReturn;
   await page.route("**/*", async route => {
     const r = route.request(), u = new URL(r.url());
@@ -50,11 +51,24 @@ test("Virgo Ask, FI settings and account switch back into FrostBox on a narrow s
       adminReturn = [response.status, response.headers.get("location"), await response.text()];
       return route.fulfill({ status:200, contentType:"text/html", body:"<p>Checking return</p>" });
     }
-    return route.fulfill({status:response.status,headers:Object.fromEntries(response.headers),body:Buffer.from(await response.arrayBuffer())});
+    const outgoing = Object.fromEntries(response.headers);
+    if (dropLoginCookie && u.pathname === "/api/auth/login") delete outgoing["set-cookie"];
+    return route.fulfill({status:response.status,headers:outgoing,body:Buffer.from(await response.arrayBuffer())});
   });
   await page.goto(origin + "/frostbox");
+  await page.getByText(`frozengpt-soundkey-${owner.userId.slice(3,11)}.wav`).waitFor();
   await page.getByText("Switch account", {exact:true}).click();
   await page.locator('input[type=file]').setInputFiles({ name:"test.wav", mimeType:"audio/wav", buffer:Buffer.from(owner.wav) });
+  // The browser can keep the old cookie or have none after accepting a valid key.
+  for (const message of ["still using another account", "session didn’t persist"]) {
+    await page.locator('input[type=password]').fill(pass);
+    await page.getByText("Unlock and sign in").click();
+    await page.getByText(message).waitFor();
+    assert.equal(page.url(), origin + "/");
+    await page.context().clearCookies();
+  }
+  dropLoginCookie = false;
+  await page.context().addCookies([{name:"fz_session",value:session,url:origin,secure:true,httpOnly:true}]);
   await page.locator('input[type=password]').fill(pass);
   await page.getByText("Unlock and sign in").click();
   await page.locator("#private").waitFor();
