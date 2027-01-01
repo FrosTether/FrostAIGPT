@@ -228,11 +228,12 @@ test("meta: Muse goes to Meta Model API with images as data URLs, and lists mode
   assert.deepEqual(ids, ["muse-spark-1.3", "muse-wonder-1.0"]);
 });
 
-test("plan prices follow the UBI formula", async () => {
+test("Pro checkout is one cent below the UBI reference and Light is unchanged", async () => {
   const { PLANS, UBI_MONTHLY_CENTS, ubiPriceCents } = await import("../lib/plans.ts");
   assert.equal(UBI_MONTHLY_CENTS, 100_000);
   assert.equal(PLANS.light.priceCents, 500);
-  assert.equal(PLANS.pro.priceCents, 1300);
+  assert.equal(ubiPriceCents("pro"), 1300);
+  assert.equal(PLANS.pro.priceCents, 1299);
   assert.equal(ubiPriceCents("pro", 120_000), 1560);
 });
 

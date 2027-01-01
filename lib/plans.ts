@@ -9,7 +9,7 @@ export type ProviderId = "openai" | "anthropic" | "xai" | "gemini" | "meta" | "g
 export interface Plan {
   id: PlanId;
   label: string;
-  /** Monthly price in US cents; 0 for free. Shown in the UI only. */
+  /** Monthly price in US cents; 0 for free. Used by the plan picker and payment checks. */
   priceCents: number;
   /** Owner-paid model budget per calendar month, in US cents. 0 = BYO keys only. */
   sponsoredCentsPerMonth: number;
@@ -31,7 +31,7 @@ export interface Plan {
   pickModels: boolean;
 }
 
-// Prices follow a UBI formula (Jacob, Dec 20): each paid plan costs a fixed
+// Base prices follow a UBI formula (Jacob, Dec 20). Each uses a fixed
 // share of a reference monthly universal basic income. Change the UBI amount
 // or a share here, then remake the matching Stripe Payment Link at the new price.
 export const UBI_MONTHLY_CENTS = 100_000; // $1,000 a month
@@ -78,8 +78,9 @@ export const PLANS: Record<PlanId, Plan> = {
   pro: {
     id: "pro",
     label: "Pro",
-    priceCents: ubiPriceCents("pro"), // $13.00: 1.3% of the UBI; must match the Stripe Payment Link
-    // Included usage on the owner's keys (Jacob, Dec 28): half the price, so Pro keeps a margin.
+    // The monthly Stripe Pro link is one cent below the $13 UBI reference.
+    priceCents: ubiPriceCents("pro") - 1,
+    // Included usage on the owner's keys (Jacob, Dec 28): half the price rounded to the nearest cent.
     // Only spent when INCLUDED_USAGE is "on" and the model has a MODEL_PRICES entry.
     sponsoredCentsPerMonth: 650,
     maxProvidersPerAsk: 5,
