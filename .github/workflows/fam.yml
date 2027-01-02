@@ -30,6 +30,8 @@ jobs:
         run: npm test
       - name: Verify owner repair logic without credentials
         run: node scripts/one-time-frostbox-owner-repair.mjs --self-test
+      - name: Verify vault recovery logic without credentials
+        run: node scripts/restore-virgo-vault.mjs --self-test
       - name: Build client and Worker
         run: npm run build
       - name: Verify Virgo mobile and FrostBox account switch
@@ -66,8 +68,12 @@ jobs:
         env:
           REPAIR_PREVIOUS: ${{ github.event.before }}
         run: node scripts/one-time-frostbox-owner-repair.mjs
+      - name: Restore only the earlier Virgo vault binding on this release
+        id: restore_vault
+        if: github.event_name == 'push' && github.event.before == 'cdfefd2c3098cec8a3f499045d5e0868236f5aa7'
+        run: node scripts/restore-virgo-vault.mjs
       - name: Deploy to Cloudflare
-        if: "!(github.event_name == 'push' && github.event.before == 'a2e64ec03981ce8237322126e2161a07fc496692' && startsWith(github.event.head_commit.message, 'FrostBox approved owner repair 20261231'))"
+        if: "steps.restore_vault.outcome == 'skipped' && !(github.event_name == 'push' && github.event.before == 'a2e64ec03981ce8237322126e2161a07fc496692' && startsWith(github.event.head_commit.message, 'FrostBox approved owner repair 20261231'))"
         run: npx --yes wrangler@4 deploy --message "FAM ${GITHUB_SHA::7}"
       - name: Check the live site
         run: |

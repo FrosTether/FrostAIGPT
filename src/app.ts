@@ -1075,6 +1075,18 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
   if (req.method === "GET" && path === "/app.js") return new Response(assets.js, { headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-cache", ...SECURITY_HEADERS } });
   if (req.method === "GET" && path === "/app.css") return new Response(assets.css, { headers: { "content-type": "text/css; charset=utf-8", "cache-control": "no-cache", ...SECURITY_HEADERS } });
   if (req.method === "GET" && path === "/health") return json(200, { ok: true });
+  if (req.method === "GET" && path === "/health/keys") {
+    // Exercise the same storage format as Connect, without reading records or calling any AI.
+    let ok = false;
+    try {
+      if (env.FINUX_VAULT) {
+        const sample = crypto.randomUUID();
+        const encrypted = await seal(env.FINUX_VAULT, "health", "probe", sample);
+        ok = await open(env.FINUX_VAULT, "health", "probe", encrypted) === sample;
+      }
+    } catch { /* Never return exception text, configuration or ciphertext. */ }
+    return json(ok ? 200 : 503, { ok });
+  }
   // Shareable upgrade link: opens the app and, once signed in, the Pro plan.
   if (req.method === "GET" && path === "/light") return new Response(null, { status: 302, headers: { location: "/?upgrade=light", ...SECURITY_HEADERS } });
   if (req.method === "GET" && (path === "/pro" || path === "/upgrade")) return new Response(null, { status: 302, headers: { location: "/?upgrade=1", ...SECURITY_HEADERS } });
