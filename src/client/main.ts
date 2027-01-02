@@ -1,4 +1,5 @@
 import { virgoChoices } from "./virgo.ts";
+import { analyse, describe, readWav, type Report } from "./frost-noise.ts";
 import {check,recommend} from "./waiv-route.ts";
 import { GEMINI_REVIEWER, reviewAdmins, teamReviewers } from "../../lib/review.ts";
 import { cardSvg, cardPng, type Card } from "./member-card.ts";
@@ -1041,7 +1042,7 @@ function workspace() {
   const fileIn = h("input", { type: "file", multiple: true, hidden: true, accept: "image/png,image/jpeg,image/webp,image/*,text/*,.md,.json,.yml,.yaml,.toml,.ts,.tsx,.js,.py,.rs,.go,.java,.kt,.c,.h,.cpp,.cs,.sh,.sql,.html,.css,.log,.csv" });
   const menu = h("div", { className: "menu", hidden: true });
   const mi = (label: string, fn: () => void) => { const b = h("button", { type: "button" }, label); b.onclick = () => { menu.hidden = true; fn(); }; return b; };
-  menu.append(mi("📎  Files and photos", () => fileIn.click()), mi("🐙  File from GitHub", githubModal), mi("📋  Paste an answer from another AI", pasteModal), mi("🧊  Choose models", modelSheet), mi("🎙  Live voice conference", voiceConference));
+  menu.append(mi("📎  Files and photos", () => fileIn.click()), mi("🐙  File from GitHub", githubModal), mi("📋  Paste an answer from another AI", pasteModal), mi("🧊  Choose models", modelSheet), mi("🎙  Live voice conference", voiceConference), mi("🌊  Check a WAV for FrostNoise", frostNoiseModal));
   plus.onclick = (e) => { e.stopPropagation(); menu.hidden = !menu.hidden; };
   menu.classList.add("add-menu");
   const chips = h("div", { id: "chips", className: "chips", hidden: true });
@@ -1200,6 +1201,45 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 type Spoken = { label: string; text: string; review: boolean; final: boolean };
 function emitAnswered(a: NonNullable<typeof lastAsk>, answers: Spoken[], error?: string) {
   dispatchEvent(new CustomEvent("fz:answered", { detail: { requestId: a.requestId, answers, error } }));
+}
+
+// ---------- FrostNoise check ----------
+// The WAV is read and measured on this device. It is never uploaded.
+function spectrumPicture(r: Report) {
+  const W = 640, H = 220, top = Math.max(...r.spectrum.map((p) => p.db)), low = Math.min(...r.spectrum.map((p) => p.db)), span = Math.max(12, top - low);
+  const step = W / r.spectrum.length;
+  const bars = r.spectrum.map((p, i) => {
+    const tall = 12 + (H - 40) * (p.db - low) / span;
+    return `<rect x="${i * step + 2}" y="${H - 28 - tall}" width="${step - 4}" height="${tall}" rx="3" fill="#0077cc"/>`;
+  }).join("");
+  const label = (x: number, text: string, anchor: string) => `<text x="${x}" y="${H - 6}" font-size="20" fill="#10202e" text-anchor="${anchor}">${text}</text>`;
+  const box = h("div", { className: "noise-spectrum", role: "img", "aria-label": "Noise level from low to high pitch" });
+  box.innerHTML = `<svg viewBox="0 0 ${W} ${H}">${bars}${label(4, "Low pitch", "start")}${label(W - 4, "High pitch", "end")}</svg>`;
+  return box;
+}
+function frostNoiseModal() {
+  const file = h("input", { type: "file", accept: ".wav,audio/wav,audio/x-wav", hidden: true });
+  const pick = h("button", { type: "button", className: "primary" }, "Choose a WAV");
+  const out = h("div", { className: "noise-result", "aria-live": "polite" });
+  pick.onclick = () => file.click();
+  file.onchange = async () => {
+    const f = file.files?.[0];
+    file.value = "";
+    if (!f) return;
+    if (f.size > 150_000_000) return toast("Use a WAV under 150 MB.", true);
+    pick.disabled = true;
+    out.replaceChildren(h("p", {}, "DINO is listening to the spectrum…"));
+    try {
+      const r = await analyse(readWav(await f.arrayBuffer()), () => new Promise((ok) => setTimeout(ok)));
+      const say = describe(r), aloud = h("button", { type: "button" }, "Read it to me");
+      aloud.onclick = () => { speechSynthesis.cancel(); void speak("DINO", [say.title, ...say.lines].join(". ")); };
+      out.replaceChildren(h("h3", {}, say.title), h("p", { className: "small" }, f.name),
+        ...(r.distance !== null ? [spectrumPicture(r)] : []), h("ul", {}, ...say.lines.map((x) => h("li", {}, x))),
+        ...("speechSynthesis" in window ? [aloud] : []));
+    } catch (e: any) { out.replaceChildren(h("p", {}, e?.message ?? "DINO couldn't read that WAV.")); }
+    finally { pick.disabled = false; }
+  };
+  modal(h("h2", {}, "Is it FrostNoise?"), h("p", {}, "Pick a WAV and DINO checks its spectrum. The file stays on this device."), file, pick, out);
 }
 
 // ---------- live voice conference ----------
