@@ -6,6 +6,7 @@ import { database } from "./database.ts";
 import { createSoundKey, b64 } from "../lib/fotr.ts";
 import { sha256Hex } from "../lib/access.ts";
 import worker from "../dist/worker.js";
+import { frostNoise, wav } from "./frost-noise-sounds.ts";
 
 test("Virgo Ask, FI settings and account switch back into FrostBox on a narrow screen", async t => {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || "/usr/bin/google-chrome" });
@@ -88,6 +89,13 @@ test("Virgo Ask, FI settings and account switch back into FrostBox on a narrow s
   await page.getByText("Who are you?", {exact:true}).click();
   await page.locator(".send").click();
   await page.locator(".answer").getByText(/I’m DINO/).waitFor();
+  await page.getByLabel("Add files and more").click();
+  await page.getByText("Check a WAV for FrostNoise").click();
+  await page.locator('dialog input[type=file]').setInputFiles({ name:"noise.wav", mimeType:"audio/wav", buffer:Buffer.from(wav([frostNoise(5, 48000 * 4)])) });
+  await page.getByText("Yes, this matches FrostNoise").waitFor();
+  assert.ok(await page.locator("dialog").evaluate(el => el.scrollWidth <= el.clientWidth+1));
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+  await page.evaluate(() => document.querySelector("dialog").close());
   await page.locator("#model-pill").click();
   await page.locator(".virgo-list button").nth(11).waitFor();
   assert.equal(await page.locator(".virgo-list button").count(), 12);

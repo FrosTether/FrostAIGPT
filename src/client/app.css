@@ -444,3 +444,11 @@ dialog{background:#fff;color:var(--text)}
 .fi-guide details{border-top:1px solid var(--line);margin-top:30px;padding-top:18px}
 .fi-guide summary{cursor:pointer;font-weight:600;margin-bottom:14px}
 .fi-guide pre{background:var(--bg2);border-radius:12px;padding:14px}
+
+/* FrostNoise check: bright and large on purpose. */
+.noise-result:not(:empty){margin-top:16px;padding:18px;border-radius:14px;background:#fff;color:#10202e;font-size:18px;line-height:1.5}
+.noise-result h3{margin:0 0 4px;font-size:26px;line-height:1.2;color:#10202e}
+.noise-result p{margin:0 0 10px;color:#10202e;overflow-wrap:anywhere}
+.noise-result ul{margin:12px 0;padding-left:22px}
+.noise-result button{font-size:18px;padding:12px 18px;border-radius:12px;background:#0066b3;color:#fff;border:0}
+.noise-spectrum svg{display:block;width:100%;height:auto}
