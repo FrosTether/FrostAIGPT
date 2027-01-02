@@ -28,9 +28,9 @@ const css = `
 .shell{max-width:1080px;margin:auto;padding:0 24px}header{background:white;border-bottom:1px solid #dde6e2}
 .row,strong{display:flex;gap:10px;align-items:center}header .row{height:74px;gap:24px}strong{font-size:21px;letter-spacing:-.8px}
 a{color:#086454;font-weight:620;font-size:14px;text-underline-offset:4px}#login,#logout{margin-left:auto}
-.hero{background:linear-gradient(110deg,#102d34,#135b50);color:white;border-radius:20px;padding:30px;margin:28px 0 22px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+.hero{background:linear-gradient(110deg,#102d34,#135b50);color:white;border-radius:20px;padding:30px;margin:28px 0 22px;display:flex;align-items:center;justify-content:space-between;gap:12px;overflow-wrap:anywhere}
 h1,h2,p{margin:0}h1{letter-spacing:-1.5px;font-size:clamp(29px,5vw,42px)}h2{letter-spacing:-.6px;font-size:20px}
-small{font:600 12px/1.5 monospace;letter-spacing:1.3px;color:#a5f4d6}.hero p{color:#d4f7ee;font-size:14px}.hero button{background:#a5f4d6;border:none}
+small{font:600 12px/1.5 monospace;letter-spacing:1.3px;color:#a5f4d6}.hero p{color:#d4f7ee;font-size:14px}.hero button{background:#a5f4d6;color:#102d34;border:none}
 button,select,input,textarea{font:inherit;color:inherit;max-width:100%;min-width:0}
 button,select,textarea{padding:10px 14px;background:white;border-radius:10px;border:1px solid #cbdad6}
 button,summary{font-size:14px;font-weight:630;cursor:pointer}button{min-height:44px}button:hover{border-color:#086454}
@@ -69,7 +69,7 @@ async function api(path, data) {
   if(res.status===401 || result.code==='inbox_account'){
     $('login').textContent=res.status===401?'Sign in to Virgo':'Switch account';
     $('login').href='/?next=frostbox';
-    if(res.status===401)throw Error('Sign in with your existing Virgo sound key to return here. DINO uses the same account.');
+    if(res.status===401)throw Error('Choose Sign in to Virgo and open your original owner .wav file. Your account ID alone cannot open the inbox.');
   }else if(result.code==='inbox_setup'){
     $('login').textContent='Virgo';$('login').href='/';
   }else if(res.status===403){
