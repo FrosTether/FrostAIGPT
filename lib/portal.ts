@@ -1,3 +1,7 @@
+// Admin stays on the original host behind Cloudflare Access.
+export const VIRGO_ORIGIN = "https://virgo.finux.tech";
+export const ADMIN_ORIGIN = "https://frozengpt.finux.tech";
+
 // The user portal: account, plan, usage, keys and billing on one page.
 // It's at /portal on every Finux address, and at / on the portal's own address.
 export const PORTAL_HOSTS = ["menthol.finux.tech"];
