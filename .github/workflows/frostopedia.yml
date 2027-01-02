@@ -35,6 +35,17 @@ jobs:
           const v=await get('workers/'+name+'/versions/'+active[0].version_id+'?include=modules')
           if(!v) throw Error('Cannot read version')
           console.log('Active metadata',JSON.stringify({id:v.id,date:v.compatibility_date,features:Object.keys(v).filter(k=>v[k]!=null),bindings:v.bindings?.map(b=>b.type),assets:!!v.assets,modules:v.modules?.map(m=>[m.content_type,m.content_base64?.length,m.name===v.main_module,Buffer.from(m.content_base64||'','base64').includes('Money you can hear')])}))
+          if (v?.modules?.[0]) {
+            const src=Buffer.from(v.modules[0].content_base64 || '', 'base64').toString()
+            console.log('Worker markers',JSON.stringify(['Sound Lab','finux.tech','/projects/whitepaper','/proof-of-resonance-work','/discussions','FrostQoin','/robots.txt'].map(s=>[s,src.includes(s)])))
+          }
+          for (const host of ['see.finux.tech','virgo.finux.tech']) {
+            try {
+              const r=await fetch('https://'+host+'/api/chain',{redirect:'manual',signal:AbortSignal.timeout(12000),headers:{accept:'application/json'}})
+              const j=await r.json().catch(()=>({})), blocks=j.blocks||[], tip=blocks.find(b=>b.id===j.tip)
+              console.log('Chain view',host,r.status,JSON.stringify({network:/^[a-zA-Z0-9_-]{1,48}$/.test(j.network||'')?j.network:null,ok:j.ok===true,verified:j.verified===true,tip:/^[0-9a-f]{64}$/.test(j.tip)? j.tip.slice(0,12):null,height:Number(j.height),index:Number(tip?.height),when:Number(tip?.time),length:blocks.length,first:Number(blocks[0]?.height),last:Number(blocks.at(-1)?.height),cors:r.headers.get('access-control-allow-origin')==='*'}))
+            } catch {console.log('Chain view unavailable',host)}
+          }
           for(const path of ['/','/projects/whitepaper','/proof-of-resonance-work','/discussions','/robots.txt','/sitemap.xml']){
             const r=await fetch('https://finux.tech'+path,{redirect:'manual'})
             const page=await r.text()
