@@ -5,6 +5,7 @@ const virgo = "https://virgo.finux.tech";
 const legacy = "https://frozengpt.finux.tech";
 const root = "/api/fi/v1";
 const checks = [
+  ["/health/keys", 200, "application/json", body => JSON.parse(body).ok === true],
   ["/manifest.webmanifest", 200, "application/manifest+json", m => {
     const manifest = JSON.parse(m);
     return manifest.short_name === "Virgo" && manifest.share_target?.action === "/share-target";

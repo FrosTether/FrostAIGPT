@@ -682,6 +682,29 @@ test("governor changes actual provider output caps and preserves all chain hando
   }
 });
 
+test("key readiness exercises storage without any provider, session or database", async () => {
+  for (const vault of [undefined, "invalid", VAULT]) {
+    const env = { FINUX_VAULT: vault } as Env;
+    const res = await handle(new Request("https://virgo.finux.tech/health/keys"), env, assets);
+    assert.equal(res.status, vault === VAULT ? 200 : 503);
+    assert.deepEqual(await res.json(), { ok: vault === VAULT });
+    assert.equal(res.headers.get("cache-control"), "no-store");
+  }
+});
+
+test("all nine providers save with working storage and fail before network with broken storage", async () => {
+  const { db, raw } = database();
+  const { ob, env, calls } = await setup({ DB: db, FINUX_VAULT: "invalid" });
+  const providers = ["anthropic", "gemini", "openai", "xai", "meta", "groq", "github", "deepseek", "mistral"];
+  const save = (provider: string) => ob.req("/api/keys/" + provider, { method: "PUT", body: { key: crypto.randomUUID() } });
+  for (const provider of providers) assert.equal((await save(provider)).json.code, "vault_error", provider);
+  assert.equal(calls.length, 0);
+  env.FINUX_VAULT = VAULT;
+  for (const provider of providers) assert.equal((await save(provider)).status, 200, provider);
+  assert.equal(calls.length, providers.length);
+  assert.equal(raw.prepare("SELECT service FROM provider_keys").all().length, providers.length);
+});
+
 test("missing or invalid vault blocks key and connector saves before provider calls", async () => {
   for (const vault of [undefined, "invalid"]) {
     const { ob, calls } = await setup({ FINUX_VAULT: vault });
