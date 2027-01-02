@@ -27,6 +27,7 @@ import { handleBilling, enabledProcessors, stripePlans, type PayEnv } from "../l
 import { cleanKey, detectProvider, explainKeyCheck, KEY_GUIDE } from "../lib/keyhelp.ts";
 import { verify, challengeMessage, userIdFromSpki, unb64, b64 } from "../lib/fotr.ts";
 import { ADMIN_ORIGIN, VIRGO_ORIGIN, APP_PATHS, isFrostItHost, frostItManifest } from "../lib/portal.ts";
+import { robotsTxt, sitemapXml, aboutPage, ABOUT_CSP } from "../lib/seo.ts";
 import { isCookieHost, COOKIE_PATHS, COOKIE_KINDS, COOKIE_ORDER, MAX_ITEMS, cleanBody, cleanDue, cleanZone, cookiePrompt, cookieManifest, parseActions, type CookieItem, type CookieKind } from "../lib/cookie.ts";
 import { GitHub, SourceError, sourceConfig, checkChanges, status as sourceStatus, tree as sourceTree, readFile as sourceFile, propose, merge, closePull, unlockToken, checkUnlock, UNLOCK_MS } from "../lib/source.ts";
 
@@ -1061,6 +1062,10 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
   if (req.method === "GET" && assets.cookie && path === "/cookie.js") return new Response(assets.cookie.js, { headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-cache", ...SECURITY_HEADERS } });
   if (req.method === "GET" && assets.cookie && path === "/cookie.css") return new Response(assets.cookie.css, { headers: { "content-type": "text/css; charset=utf-8", "cache-control": "no-cache", ...SECURITY_HEADERS } });
   if (req.method === "GET" && path === "/cookie.webmanifest") return new Response(cookieManifest(isCookieHost(url.hostname)), { headers: { "content-type": "application/manifest+json", "cache-control": "no-cache", ...SECURITY_HEADERS } });
+  // Search engines: robots.txt, sitemap.xml and the public page that says what Virgo is.
+  if (req.method === "GET" && path === "/robots.txt") return new Response(robotsTxt(), { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=3600", ...SECURITY_HEADERS } });
+  if (req.method === "GET" && path === "/sitemap.xml") return new Response(sitemapXml(), { headers: { "content-type": "application/xml; charset=utf-8", "cache-control": "public, max-age=3600", ...SECURITY_HEADERS } });
+  if (req.method === "GET" && (path === "/about" || path === "/about/")) return new Response(aboutPage(), { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=600", "content-security-policy": ABOUT_CSP, ...SECURITY_HEADERS } });
   // Static app
   if (req.method === "GET" && APP_PATHS.includes(path)) {
     return new Response(assets.html, {
