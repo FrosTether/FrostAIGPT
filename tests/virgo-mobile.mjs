@@ -55,6 +55,17 @@ test("Virgo Ask, FI settings and account switch back into FrostBox on a narrow s
     if (dropLoginCookie && u.pathname === "/api/auth/login") delete outgoing["set-cookie"];
     return route.fulfill({status:response.status,headers:outgoing,body:Buffer.from(await response.arrayBuffer())});
   });
+  await page.goto(origin + "/api/fi/v1/");
+  await page.getByRole("heading", {name:"Connect DINO"}).waitFor();
+  const link = page.getByRole("link", {name:"Open FI settings"});
+  assert.equal(await link.getAttribute("href"), "https://virgo.finux.tech/chat#fi");
+  await page.locator(".fi-guide summary").click();
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  // Replay the guide destination on our isolated host.
+  await page.goto(origin + "/chat#fi");
+  await page.getByRole("button", {name:"Test DINO"}).click();
+  await page.getByText("DINO answered from a local lesson.").waitFor();
+  assert.ok(!(await page.locator(".fi-card").innerText()).includes("fi_v1_"));
   await page.goto(origin + "/frostbox");
   await page.getByText(`frozengpt-soundkey-${owner.userId.slice(3,11)}.wav`).waitFor();
   await page.getByText("Switch account", {exact:true}).click();

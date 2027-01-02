@@ -1,7 +1,9 @@
 // Public production checks. Never send credentials or print response bodies.
 import { setTimeout as sleep } from "node:timers/promises";
 
-const site = "https://frozengpt.finux.tech";
+const virgo = "https://virgo.finux.tech";
+const legacy = "https://frozengpt.finux.tech";
+const root = "/api/fi/v1";
 const checks = [
   ["/manifest.webmanifest", 200, "application/manifest+json", m => {
     const manifest = JSON.parse(m);
@@ -9,37 +11,44 @@ const checks = [
   }],
   ["/", 200, "text/html", html => /<title>Virgo<\/title>/i.test(html)],
   ["/frostbox", 200, "text/html", html => html.includes("next=frostbox")],
+  [root, 200, "application/json", (body, site) => {
+    const data = JSON.parse(body);
+    return data.model === "dino" && data.base_url === site + root && data.preferred_base_url === virgo + root;
+  }],
+  [root + "/", 200, "text/html", html => html.includes(virgo + "/chat#fi") && html.includes(virgo + root)],
+  [root + "/status", 401, "application/json", body => JSON.parse(body).error?.type === "authentication_error"],
   ...["fi/v1/models", "dino/inbox", "admin/source/status"].map(route =>
-    ["/api/" + route, 401, "application/json", body => !!JSON.parse(body).error]),
+    ["/api/" + route, 401, "application/json", body => !!JSON.parse(body).error, true]),
 ];
 
-async function verify([path, expected, accept, matches]) {
+async function verify(site, [path, expected, accept, matches, appRequest]) {
   const headers = { accept, "cache-control": "no-cache" };
-  if (path.startsWith("/api/")) headers["x-finux"] = "build";
+  if (appRequest) headers["x-finux"] = "build";
+  if (site === virgo && path === "/api/admin/source/status") expected = 403;
   try {
     const res = await fetch(site + path, { headers, redirect: "manual", signal: AbortSignal.timeout(10000) });
     // Cloudflare Access may challenge the admin route before the Worker sees it.
     // Validate the login destination without following it or logging signed URLs.
-    if (path === "/api/admin/source/status" && res.status === 302) {
+    if (site === legacy && path === "/api/admin/source/status" && res.status === 302) {
       const login = new URL(res.headers.get("location"));
       const valid = login.protocol === "https:" && login.hostname.endsWith(".cloudflareaccess.com") &&
         login.pathname === "/cdn-cgi/access/login/frozengpt.finux.tech" &&
         login.searchParams.get("redirect_url") === path;
-      console.log(path, "HTTP 302", valid ? "Cloudflare Access challenge OK" : "unexpected redirect");
+      console.log(site + path, "HTTP 302", valid ? "Cloudflare Access challenge OK" : "unexpected redirect");
       return valid;
     }
     const statusOK = res.status === expected;
-    const valid = statusOK && matches(await res.text());
-    console.log(path, "HTTP", res.status, valid ? "OK" : statusOK ? "unexpected response" : "expected " + expected);
+    const valid = statusOK && matches(await res.text(), site);
+    console.log(site + path, "HTTP", res.status, valid ? "OK" : statusOK ? "unexpected response" : "expected " + expected);
     return valid;
   } catch (e) {
-    console.error(path, e.name);
+    console.error(site + path, e.name);
     return false;
   }
 }
 
 for (let attempt = 1; attempt <= 5; attempt++) {
-  const result = await Promise.all(checks.map(verify));
+  const result = await Promise.all([virgo, legacy].flatMap(site => checks.map(check => verify(site, check))));
   if (result.every(Boolean)) break;
   if (attempt === 5) throw Error("Virgo production checks failed. See the named routes above.");
   await sleep(8000);

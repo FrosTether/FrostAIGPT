@@ -5,7 +5,8 @@ import { cardSvg, cardPng, type Card } from "./member-card.ts";
 // Finux browser app. All sound-key cryptography runs here, on the device.
 import { cleanKey, detectProvider, KEY_GUIDE } from "../../lib/keyhelp.ts";
 import { createSoundKey, openSoundKey, soundKeyFilename, challengeMessage, sign, b64, SoundKeyError, type Identity } from "../../lib/fotr.ts";
-import { isPortalHost, isFrostItHost } from "../../lib/portal.ts";
+import { ADMIN_ORIGIN, VIRGO_ORIGIN, isPortalHost, isFrostItHost } from "../../lib/portal.ts";
+import { FI_MODEL, FI_ROOT } from "../../lib/fi.ts";
 
 type ProviderId = "openai" | "anthropic" | "xai" | "gemini" | "meta" | "groq" | "deepseek" | "github" | "mistral";
 const PROVIDERS: { id: ProviderId; label: string; color: string }[] = [
@@ -304,17 +305,19 @@ function authView() {
   tabNew.onclick = () => show("new");
   $("view").replaceChildren(
     h("section", { className: "hero" },
-      FROSTIT ? h("h1", {}, "Frost.It. ", h("span", {}, "Your AI companion.")) : h("h1", {}, "Virgo ", h("span", {}, "Ask")),
+      FROSTIT ? h("h1", {}, "Frost.It. ", h("span", {}, "Your AI companion.")) : h("h1", {}, "Virgo ", h("span", {}, location.origin === VIRGO_ORIGIN ? "2027" : "Ask")),
       h("p", { className: "muted" }, FROSTIT
         ? "Ask Frost.it anything, by typing or talking. It picks the best AI for each question, from Gemini, Claude, GPT, Grok and Muse. Same account as Virgo. You sign in"
-        : "Start with Frozen Intelligence or choose from up to 12 models. Your existing sound key opens Virgo and FrostBox. Its passphrase stays on your device."),
+        : "Start with DINO or choose from up to 12 models. Your existing sound key opens Virgo and FrostBox. Its passphrase stays on your device."),
       h("div", { className: "card" }, h("div", { className: "tabs-auth", role: "tablist" }, tabIn, inboxLogin ? null : tabNew), pane),
+      !FROSTIT && !inboxLogin && h("a", { className: "local-link", href: FI_ROOT }, "Connect DINO to another app →"),
       h("a", { className: "local-link", href: "/local" }, "Run Frost.it locally ↗"),
       h("p", { className: "small muted" }, "fOTR sound keys use your browser's built-in encryption (ECDSA P-256, AES-256-GCM, PBKDF2). The design hasn't had an independent security audit yet."),
     ),
   );
   show(invite && !inboxLogin ? "new" : "in");
   if (inboxLogin) pane.before(h("p", {}, "Choose the original .wav file for the Virgo account linked to FrostBox. Search Downloads for “frozengpt-soundkey”. An account ID starting with fk_ cannot sign you in."));
+  if (location.hash === "#fi") pane.before(h("p", {}, "Sign in with your existing sound key to open FI settings and test DINO."));
   if(location.hash==="#waiv-pick") pane.before(h("p",{className:"muted"},"Sign in to check your saved AI connections, or use FrostWAIV above without a key."));
 }
 
@@ -714,27 +717,49 @@ function useVirgoModel(id?: ProviderId, model?: string) {
 
 function fiPanel() {
   const use = h("button", { type: "button", className: "primary", onclick: () => useVirgoModel() }, "Ask DINO");
-  const endpoint = location.origin + "/api/fi/v1";
+  const endpoint = location.origin + FI_ROOT;
   const info = h("p", { className: "small muted", role: "status" });
   const copy = h("button", { type: "button", className: "quiet" }, "Copy 5-minute FI token");
-  copy.onclick = async () => {
-    copy.disabled = true;
+  const issueToken = () => api<{ access_token: string }>("/api/fi/token", { body: {} });
+  const test = h("button", { type: "button", className: "accent" }, "Test DINO");
+  test.onclick = async () => {
+    test.disabled = copy.disabled = true;
+    info.textContent = "Checking FI access and DINO…";
     try {
-      const token = await api<{ access_token: string }>("/api/fi/token", { body: {} });
+      const token = await issueToken();
+      // Exercise a real FI client request without cookie fallback or clipboard access.
+      const result = await fetch(endpoint + "/chat/completions", {
+        method: "POST", credentials: "omit", redirect: "error",
+        headers: { "content-type": "application/json", authorization: "Bearer " + token.access_token },
+        body: JSON.stringify({ model: FI_MODEL, messages: [{ role: "user", content: "Who are you?" }], stream: false }),
+      });
+      if (!result.ok) throw Error();
+      const answer = await result.json();
+      if (answer.model !== FI_MODEL || !answer.choices?.[0]?.message?.content || answer.fi?.external !== false) throw Error();
+      info.textContent = answer.fi.matched ? "DINO answered from a local lesson." : "DINO connected. No matching lesson found.";
+    } catch { info.textContent = "DINO check failed. Sign in again on this site and retry."; }
+    finally { test.disabled = copy.disabled = false; }
+  };
+  copy.onclick = async () => {
+    test.disabled = copy.disabled = true;
+    try {
+      const token = await issueToken();
       await navigator.clipboard.writeText(token.access_token);
       info.textContent = "Copied. Use only in a trusted app. Signing out ends access.";
     } catch { info.textContent = "Couldn’t copy a token. Check clipboard permission and your session."; }
-    finally { copy.disabled = false; }
+    finally { test.disabled = copy.disabled = false; }
   };
   return h("section", { className: "prov fi-card" },
     h("header", {}, "Frozen Intelligence", h("small", { className: "ok" }, "Built in")),
     h("p", { className: "small muted" }, "DINO answers from FrostWAIV lessons on this server. No extra key or paid fallback."),
     use,
-    h("details", {}, h("summary", {}, "FI API for other apps"),
+    h("details", { open: location.hash === "#fi" }, h("summary", {}, "FI API for other apps"),
       h("p", { className: "small" }, "OpenAI-compatible text chat · model dino · streaming off"),
       h("code", {}, endpoint), copyBtn(endpoint),
-      h("p", { className: "small muted" }, "A temporary token gives a trusted client access to FI lessons only. Keep it private."),
-      copy, info));
+      h("p", { className: "small muted" }, "Keep your token private. It works only with the base URL above."),
+      location.origin === ADMIN_ORIGIN && h("p", { className: "small" },
+        h("a", { href: VIRGO_ORIGIN + "/chat#fi" }, "Open Virgo 2027"), " to get a token for virgo.finux.tech."),
+      test, copy, info));
 }
 
 const catalogs = new Map<ProviderId, Promise<string[]>>();
@@ -1687,6 +1712,10 @@ function accessLogin() {
 }
 
 async function adminModal() {
+  if (location.origin === VIRGO_ORIGIN) {
+    location.assign(ADMIN_ORIGIN + "/chat#admin");
+    return;
+  }
   const data = await Promise.all([api<{ users: any[] }>("/api/admin/users"), api<{ events: any[] }>("/api/admin/audit")])
     .catch((e: ApiError) => {
       modal(h("h2", {}, "Virgo admin"), h("p", { role: "alert" }, e.message),
@@ -1897,7 +1926,7 @@ function confirmMerge(p: any) {
     catch (e: any) { toast(e.message, true); go.disabled = false; }
   };
   modal(h("h2", {}, `Put #${p.number} live?`), h("p", {}, p.title),
-    h("p", {}, "Merging puts this change on frozengpt.finux.tech in a few minutes, for everyone. You can undo it later by proposing a change that reverts it."),
+    h("p", {}, "Merging updates Virgo on all its addresses in a few minutes. You can undo it later by proposing a change that reverts it."),
     h("div", { className: "row portal-actions" }, go));
 }
 
@@ -2064,6 +2093,14 @@ async function boot(expectedInboxUser?: string) {
   room = newChatId();
   workspace();
   connectModal();
+  if (location.hash === "#fi" && !$<HTMLDialogElement>("modal").open) {
+    settingsModal();
+    history.replaceState(null, "", location.pathname + location.search);
+  }
+  if (location.hash === "#admin" && location.origin === ADMIN_ORIGIN && me.owner && !$<HTMLDialogElement>("modal").open) {
+    history.replaceState(null, "", location.pathname + location.search);
+    void adminModal();
+  }
   if(location.hash==="#waiv-pick" && !$<HTMLDialogElement>("modal").open) {
     history.replaceState(null,"",location.pathname+location.search);
     checkWAIV();
