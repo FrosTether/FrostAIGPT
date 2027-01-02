@@ -1,0 +1,43 @@
+name: Check Finux homepage deployment target
+on:
+  push:
+    branches: [publish/frostopedia-home]
+    paths: [.github/workflows/frostopedia.yml]
+permissions: {}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 3
+    steps:
+      - name: Identify the active homepage version without changing traffic
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          node --input-type=module <<'JS'
+          const {CLOUDFLARE_ACCOUNT_ID:id,CLOUDFLARE_API_TOKEN:key}=process.env
+          if (!id || !key) throw Error('No production credentials')
+          async function get(path) {
+            const r=await fetch('https://api.cloudflare.com/client/v4/accounts/'+id+'/workers/'+path,{redirect:'error',headers:{Authorization:'Bearer '+key}})
+            console.log('Read',path.split('?')[0],r.status)
+            if(!r.ok) return null
+            return (await r.json()).result
+          }
+          const domains = await get('domains?hostname=finux.tech')
+          const match=domains?.find(d=>d.hostname==='finux.tech')
+          console.log('Homepage service',match?.service,match?.environment)
+          const name=match?.service || 'finux-home'
+          if(!/^[A-Za-z0-9_-]+$/.test(name)) throw Error('Unexpected service')
+          const d=await get('scripts/'+name+'/deployments')
+          const active=d?.deployments?.sort((a,b)=>Date.parse(b.created_on)-Date.parse(a.created_on))[0]?.versions
+          if(active?.length!==1 || active[0].percentage!==100) throw Error('No single active version')
+          const v=await get('workers/'+name+'/versions/'+active[0].version_id+'?include=modules')
+          if(!v) throw Error('Cannot read version')
+          console.log('Active metadata',JSON.stringify({id:v.id,date:v.compatibility_date,features:Object.keys(v).filter(k=>v[k]!=null),bindings:v.bindings?.map(b=>b.type),assets:!!v.assets,modules:v.modules?.map(m=>[m.content_type,m.content_base64?.length,m.name===v.main_module,Buffer.from(m.content_base64||'','base64').includes('Money you can hear')])}))
+          for(const path of ['/','/projects/whitepaper','/proof-of-resonance-work','/discussions','/robots.txt','/sitemap.xml']){
+            const r=await fetch('https://finux.tech'+path,{redirect:'manual'})
+            const page=await r.text()
+            console.log('Public route',path,r.status,page.length,page.includes('Sound Lab'),page.includes('FrostOpedia'),r.headers.has('content-security-policy'))
+          }
+          JS
