@@ -10,7 +10,10 @@ const checks = [
     const manifest = JSON.parse(m);
     return manifest.short_name === "Virgo" && manifest.share_target?.action === "/share-target";
   }],
-  ["/", 200, "text/html", html => /<title>Virgo<\/title>/i.test(html)],
+  ["/", 200, "text/html", html => /<title>Virgo\b/i.test(html) && html.includes('rel="canonical" href="https://virgo.finux.tech/"')],
+  ["/about", 200, "text/html", html => /<h1>/i.test(html) && html.includes("application/ld+json")],
+  ["/robots.txt", 200, "text/plain", txt => txt.includes("Sitemap: https://virgo.finux.tech/sitemap.xml")],
+  ["/sitemap.xml", 200, "application/xml", xml => xml.includes("<loc>https://virgo.finux.tech/about</loc>")],
   ["/frostbox", 200, "text/html", html => html.includes("next=frostbox")],
   [root, 200, "application/json", (body, site) => {
     const data = JSON.parse(body);
