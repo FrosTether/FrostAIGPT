@@ -113,7 +113,11 @@ export async function dinoVoice(req: Request, env: Settings, now: number, transp
   try {
     const local = await lesson(text);
     // Never include lesson answers or locally matched questions in later remote requests.
-    if (local) return advance(state.phase, local.slice(0, 560) + " What else can I help with?");
+    if (local) {
+      const line = local.slice(0, 560);
+      // Small talk often ends by asking something already.
+      return advance(state.phase, line.endsWith("?") ? line : line + " What else can I help with?");
+    }
     if (!key || state.phase !== "talk-groq")
       return advance("talk", "I don't have a lesson for that. Ask another question, say leave a message, or goodbye.");
     history.push({ role: "user", text: text.slice(0, 1200) });

@@ -6,6 +6,7 @@ import { govern } from "../lib/governor.ts";
 import { GEMINI_REVIEWER, teamReviewers } from "../lib/review.ts";
 export { ADMIN_PROVIDERS } from "../lib/review.ts";
 import { fit as waivFit, parse as waivParse } from "./client/waiv-fit.mjs";
+import { dinoChat } from "../lib/dino-chat.ts";
 // Finux request handling.
 // Sign-in is by fOTR sound key: the browser signs a one-time server challenge
 // with the key unlocked from the user's WAV + passphrase. The server keeps
@@ -283,8 +284,9 @@ const dinoStarter = waivFit([
 async function dinoLesson(db: D1Like, prompt: string, useSitePack: boolean) {
   const starter = dinoStarter.predict(prompt);
   if (starter?.exact) return starter.row.a;
-  if (!useSitePack) return null;
-  return (await waivModel(db))?.model.predict(prompt)?.row.a ?? null;
+  // The owner's own lessons come first. Small talk fills in what they don't cover.
+  const taught = useSitePack ? (await waivModel(db))?.model.predict(prompt)?.row.a : null;
+  return taught ?? dinoChat(prompt);
 }
 /** FrostWAIV's answer, saved like any other. No lesson means no answer, unless the team asked to see it. */
 async function runWaiv(db: D1Like, user: User, room: string, requestId: string, prompt: string, showMiss: boolean, now: number) {
