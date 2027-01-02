@@ -682,6 +682,51 @@ test("governor changes actual provider output caps and preserves all chain hando
   }
 });
 
+test("missing or invalid vault blocks key and connector saves before provider calls", async () => {
+  for (const vault of [undefined, "invalid"]) {
+    const { ob, calls } = await setup({ FINUX_VAULT: vault });
+    const secret = crypto.randomUUID();
+    for (const result of [
+      await ob.req("/api/keys/anthropic", { method: "PUT", body: { key: secret } }),
+      await ob.req("/api/connectors/demo", { method: "PUT", body: { url: "https://example.org/mcp", token: secret } }),
+    ]) {
+      assert.equal(result.status, 503);
+      assert.equal(result.json.code, "vault_error");
+      assert.ok(!JSON.stringify(result.json).includes(secret));
+    }
+    assert.equal(calls.length, 0);
+  }
+});
+
+test("key and connector replacement rolls back on audit failure and succeeds on retry", async () => {
+  const { db, raw } = database();
+  const { ob } = await setup({ DB: db });
+  const save = (secret: string) => Promise.all([
+    ob.req("/api/keys/auto", { body: { key: "sk-ant-api03-" + secret } }),
+    ob.req("/api/connectors/demo", { method: "PUT", body: { url: "https://example.org/mcp", token: secret } }),
+  ]);
+  const stored = () => raw.prepare("SELECT service, sealed FROM provider_keys ORDER BY service").all();
+  const audits = () => raw.prepare("SELECT action FROM audit_events WHERE action IN ('key.replace','connector.replace')").all();
+  for (const result of await save(crypto.randomUUID())) assert.equal(result.status, 200);
+  const previous = stored();
+  assert.equal(previous.length, 2);
+  raw.exec("CREATE TRIGGER reject_audit BEFORE INSERT ON audit_events BEGIN SELECT RAISE(ABORT, 'internal audit fault'); END");
+  const replacement = crypto.randomUUID();
+  for (const result of await save(replacement)) {
+    assert.equal(result.status, 500);
+    assert.equal(result.json.code, "db_error");
+    assert.ok(!JSON.stringify(result.json).includes(replacement));
+    assert.doesNotMatch(result.json.error, /internal audit fault/);
+  }
+  assert.deepEqual(stored(), previous);
+  assert.equal(audits().length, 2);
+  raw.exec("DROP TRIGGER reject_audit");
+  for (const result of await save(replacement)) assert.equal(result.status, 200);
+  assert.equal(audits().length, 4);
+  assert.ok(stored().every((row, i) => row.sealed !== previous[i].sealed));
+  assert.ok(!JSON.stringify(stored()).includes(replacement));
+});
+
 test("simple key setup: paste any key, the AI is recognised, tidied, checked and saved; mistakes get plain help", async () => {
   const s = await setup();
   const alice = await member(s, 2, "Alice");
