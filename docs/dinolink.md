@@ -11,7 +11,7 @@ The Worker serves a private prompt inbox at `/frostbox` and `/dinolink`. The pub
 
 ## Local answers and optional Groq
 
-FrostWAIV runs inside the Worker. It needs no model key. Three starter questions work on exact matches after normalization. Try “Who are you?”, “How do I leave a message?” or “How do I make a study plan?” For more answers, upload question and answer pairs in Finux Admin. Drafts check that site pack after the starter questions. The voice line uses only the starter questions unless you set `DINO_VOICE_SHARE_LESSONS=yes`. Review every lesson for caller suitability before sharing the pack or replacing it.
+FrostWAIV runs inside the Worker. It needs no model key. Three starter questions work on exact matches after normalization. Try “Who are you?”, “How do I leave a message?” or “How do I make a study plan?” For more answers, upload question and answer pairs in Finux Admin. Drafts check that site pack after the starter questions. DINO also has built-in small talk (greetings, jokes, questions about itself) in `lib/dino-chat.ts`, used only when no uploaded lesson matches. The voice line uses only the starter questions and that small talk unless you set `DINO_VOICE_SHARE_LESSONS=yes`. Review every lesson for caller suitability before sharing the pack or replacing it.
 
 Groq is off by default. To enable it, first verify a dedicated account with billing disabled and check [the current limits](https://console.groq.com/docs/rate-limits). Store its key as the Worker secret `DINO_GROQ_FREE_API_KEY` and set `DINO_GROQ_ENABLED=yes`. DINO cannot verify the billing plan. Leave Groq off for a strict zero external model budget. Hosting, carrier, speech and SMS services can still cost money.
 

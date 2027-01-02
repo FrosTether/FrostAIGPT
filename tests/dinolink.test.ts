@@ -192,7 +192,9 @@ test("separate personal line caller hears DINO directly and can leave a note wit
   let xml=await turn(start);assert.match(xml,/AI assistant/);assert.doesNotMatch(xml,/Play/);
   xml=await turn(next(xml),"Yes");
   xml=await turn(next(xml),"Hello");
-  assert.match(xml,/lesson/);
+  assert.match(xml,/What’s on your mind\?<\/Say>/);
+  xml=await turn(next(xml),"Why are clouds white?");
+  assert.match(xml,/don't have a lesson/);
   xml=await turn(next(xml),"Leave a message");
   assert.match(await turn(next(xml),"Call me back"),/saved/);
   assert.equal(f.calls.length,0);
