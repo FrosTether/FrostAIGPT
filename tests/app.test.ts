@@ -1319,6 +1319,30 @@ test("FI v1 client token is short-lived, session bound, FI only and never forwar
   assert.equal((await anonymous.req(root + "/models", client)).status, 401);
 });
 
+test("FI and DINO read the full lesson pack only when it changes", async () => {
+  const s = await setup();
+  const reads: string[] = [];
+  const db = s.env.DB!;
+  const prepare = db.prepare.bind(db);
+  db.prepare = (sql: string) => { if (/SELECT lessons\b/.test(sql)) reads.push(sql); return prepare(sql); };
+  const pack = (a: string) => db.prepare("INSERT OR REPLACE INTO waiv_pack (id, lessons, count, hash, updated, updated_by) VALUES (1, ?, 1, ?, ?, 'owner')")
+    .bind(JSON.stringify([{ q: "Where is the picnic?", a }]), crypto.randomUUID(), Date.now()).run();
+  await pack("By the red pavilion.");
+  const token = (await s.ob.req("/api/fi/token", { body: {} })).json.access_token;
+  const anonymous = new Browser(s.env, s.deps);
+  const ask = async () => (await anonymous.req("/api/fi/v1/chat/completions", {
+    noHeader: true, headers: { authorization: "Bearer " + token },
+    body: { model: "dino", messages: [{ role: "user", content: "Where is the picnic?" }] },
+  })).json.choices[0].message.content;
+  for (let i = 0; i < 3; i++) assert.equal(await ask(), "By the red pavilion.");
+  assert.equal(reads.length, 1);
+  await pack("By the blue tent.");
+  assert.equal(await ask(), "By the blue tent.");
+  assert.equal(await ask(), "By the blue tent.");
+  assert.equal(reads.length, 2);
+  assert.equal(s.calls.length, 0);
+});
+
 test("FrostBox accepts the designated Virgo session and admin copes with a receiver-sensitive fetch", async () => {
   const s = await setup();
   s.env.OWNER_USER_IDS = "other," + s.owner.userId;

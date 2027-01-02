@@ -261,9 +261,14 @@ const WAIV = { id: "frostwaiv", label: "FrostWAIV" } as const;
 const WAIV_MAX_TEXT = 900_000;
 let waivCache: { hash: string; count: number; model: ReturnType<typeof waivFit> } | null = null;
 async function waivModel(db: D1Like) {
+  // Check the small hash first. The lesson pack can be close to 1 MB, and DINO, FI and
+  // FrostWAIV look it up on every question, so read it again only when it changed.
+  const head = await db.prepare(`SELECT hash FROM waiv_pack WHERE id=1`).bind().first<{ hash: string }>();
+  if (!head) return null;
+  if (waivCache?.hash === head.hash) return waivCache;
   const row = await db.prepare(`SELECT lessons, count, hash FROM waiv_pack WHERE id=1`).bind().first<{ lessons: string; count: number; hash: string }>();
   if (!row) return null;
-  if (waivCache?.hash !== row.hash) waivCache = { hash: row.hash, count: row.count, model: waivFit(JSON.parse(row.lessons)) };
+  waivCache = { hash: row.hash, count: row.count, model: waivFit(JSON.parse(row.lessons)) };
   return waivCache;
 }
 // Keep DINO prompts out of the chat log. Starter answers work before the first upload.
