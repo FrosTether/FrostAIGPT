@@ -131,9 +131,30 @@ function cookie(req: Request, name: string): string | null {
   }
   return null;
 }
+function auditStatement(db: D1Like, actor: string, action: string, target: string | null, detail: unknown, now: number) {
+  return db.prepare(`INSERT INTO audit_events (actor, action, target, detail, created) VALUES (?, ?, ?, ?, ?)`)
+    .bind(actor, action, target, detail == null ? null : JSON.stringify(detail), now);
+}
+
 async function audit(db: D1Like, actor: string, action: string, target: string | null, detail: unknown, now: number) {
-  await db.prepare(`INSERT INTO audit_events (actor, action, target, detail, created) VALUES (?, ?, ?, ?, ?)`)
-    .bind(actor, action, target, detail == null ? null : JSON.stringify(detail), now).run();
+  await auditStatement(db, actor, action, target, detail, now).run();
+}
+
+const vaultError = () => err(503, "Key storage is unavailable. The server administrator needs to check the vault.", { code: "vault_error" });
+const storageError = (kind: "key" | "connector") => err(500, `Couldn't save the ${kind}. Try again in a moment.`, { code: "db_error" });
+
+async function saveCredential(db: D1Like, owner: string, service: string, sealed: string, now: number, kind: "key" | "connector") {
+  // Never replace a working credential without its audit entry.
+  try {
+    await db.batch([
+      db.prepare(`INSERT INTO provider_keys (owner, service, sealed) VALUES (?, ?, ?) ON CONFLICT(owner, service) DO UPDATE SET sealed=excluded.sealed`)
+        .bind(owner, service, sealed),
+      auditStatement(db, owner, kind + ".replace", service, null, now),
+    ]);
+    return null;
+  } catch {
+    return storageError(kind);
+  }
 }
 
 interface User { id: string; name: string; status: "pending" | "active" }
@@ -1383,7 +1404,7 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
     // Save a key. PUT /api/keys/<provider>, or POST /api/keys/auto to tell the provider from the key itself.
     const keyMatch = path.match(/^\/api\/keys\/(openai|anthropic|xai|gemini|meta|groq|deepseek|github|mistral)$/);
     if ((keyMatch && req.method === "PUT") || (req.method === "POST" && path === "/api/keys/auto")) {
-      if (!env.FINUX_VAULT) return err(503, "Key storage isn't set up on this server yet.");
+      if (!env.FINUX_VAULT) return vaultError();
       const { key } = await body<{ key: string }>(req);
       const k = cleanKey(key);
       if (/^(?:fk_|fi_v1_)/i.test(k)) return err(400, "Virgo credentials stay here. Choose Ask DINO to use FI.", { code: "virgo_credential" });
@@ -1394,15 +1415,20 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
       if (keyMatch && guessed && guessed !== provider) {
         return err(400, `That looks like a ${KEY_GUIDE[guessed].label} key, not a ${KEY_GUIDE[provider].label} key. Paste it in the ${KEY_GUIDE[guessed].label} box instead.`, { code: "wrong_provider", provider: guessed });
       }
+      let sealed: string;
+      try {
+        sealed = await seal(env.FINUX_VAULT, user.id, provider, k);
+      } catch {
+        return vaultError();
+      }
       let models: string[];
       try {
         models = await listModels(provider, k, { fetchImpl: deps.fetchImpl, timeoutMs: 20_000 });
       } catch (e: any) {
         return err(400, explainKeyCheck(provider, { status: e?.status, message: e?.message }), { code: "key_rejected", provider });
       }
-      await db.prepare(`INSERT INTO provider_keys (owner, service, sealed) VALUES (?, ?, ?) ON CONFLICT(owner, service) DO UPDATE SET sealed=excluded.sealed`)
-        .bind(user.id, provider, await seal(env.FINUX_VAULT, user.id, provider, k)).run();
-      await audit(db, user.id, "key.replace", provider, null, now);
+      const failure = await saveCredential(db, user.id, provider, sealed, now, "key");
+      if (failure) return failure;
       return json(200, { ok: true, provider, label: KEY_GUIDE[provider].label, models: models.slice(0, 300) });
     }
     if (keyMatch && req.method === "DELETE") {
@@ -1420,7 +1446,7 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
     }
     const connMatch = path.match(/^\/api\/connectors\/([^/]+)$/);
     if (connMatch && req.method === "PUT") {
-      if (!env.FINUX_VAULT) return err(503, "Connector storage isn't set up on this server yet.");
+      if (!env.FINUX_VAULT) return vaultError();
       const name = connectorName(decodeURIComponent(connMatch[1]));
       if (!name) return err(400, "Use a short name: letters, numbers, - or _.");
       const b = await body<{ url: string; token?: string }>(req);
@@ -1430,11 +1456,17 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
       if (token && !/^[!-~]{8,2000}$/.test(token)) return err(400, "Check your connector token.");
       if (token && (url.includes(token) || name.includes(token))) return err(400, "Keep tokens in the token field only.");
       const service = CONNECTOR_PREFIX + name;
-      const existing = await userConnectors(db, env, user.id);
+      let sealed: string;
+      try {
+        sealed = await seal(env.FINUX_VAULT, user.id, service, JSON.stringify({ url, ...(token ? { token } : {}) }));
+      } catch {
+        return vaultError();
+      }
+      const existing = await userConnectors(db, env, user.id).catch(() => null);
+      if (!existing) return storageError("connector");
       if (!existing.some((c) => c.name === name) && existing.length >= MAX_CONNECTORS) return err(400, `You can add up to ${MAX_CONNECTORS} connectors.`);
-      await db.prepare(`INSERT INTO provider_keys (owner, service, sealed) VALUES (?, ?, ?) ON CONFLICT(owner, service) DO UPDATE SET sealed=excluded.sealed`)
-        .bind(user.id, service, await seal(env.FINUX_VAULT, user.id, service, JSON.stringify({ url, ...(token ? { token } : {}) }))).run();
-      await audit(db, user.id, "connector.replace", service, null, now);
+      const failure = await saveCredential(db, user.id, service, sealed, now, "connector");
+      if (failure) return failure;
       return json(200, { ok: true });
     }
     if (connMatch && req.method === "DELETE") {
