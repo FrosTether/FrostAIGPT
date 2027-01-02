@@ -1,10 +1,10 @@
 // Single-use production recovery. Cloudflare copies the opaque secret internally.
-// Only the vault comes from the release immediately before the dashboard change.
+// Only the vault comes from the release serving the last successful key save.
 import { readFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import assert from "node:assert/strict";
 
-const base = "cdfefd2c3098cec8a3f499045d5e0868236f5aa7";
+const base = "8b6f113e03436893c5fb0dc866403398dfbb0613";
 const versions = "/workers/workers/frozengpt/versions";
 const deployments = "/workers/scripts/frozengpt/deployments";
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
@@ -37,7 +37,7 @@ function plan(current, previous, code) {
   }
   return {
     ...config,
-    annotations: { "workers/message": "Virgo: restore prior vault binding and verify key storage" },
+    annotations: { "workers/message": "Virgo: recover vault from last successful save release" },
     main_module: current.main_module,
     modules: [{ name: current.main_module, content_type: "application/javascript+module", content_base64: code }],
     bindings: current.bindings.map(({name}) => ({
@@ -52,11 +52,13 @@ function sameBindings(a, b) {
 }
 
 async function restore(api, code) {
-  const rows = await api(versions + "?per_page=30");
-  const live = identify(rows, "51df1015", "FAM cdfefd2");
-  const prior = identify(rows, "1099c1c2", "FAM 61a5d14");
-  const updated = rows.find(v => v.id.startsWith("3b50404e-"));
-  check(updated && updated.number === prior.number + 1 && updated.number < live.number &&
+  const rows = await api(versions + "?per_page=60");
+  const live = identify(rows, "d5b6c197", "Virgo: restore prior vault binding and verify key storage");
+  const prior = identify(rows, "969548f1", "FAM 5d5996c");
+  // Two dashboard edits followed the last recorded save at 06:12:57 UTC.
+  const first = rows.find(v => v.id.startsWith("3f59577d-"));
+  const second = rows.find(v => v.id.startsWith("3b50404e-"));
+  check(first && second && prior.number < first.number && first.number < second.number && second.number < live.number &&
     rows.every(v => v.number <= live.number), "Unexpected version sequence");
   const current = await api(versions + "/" + live.id);
   const previous = await api(versions + "/" + prior.id);
@@ -102,9 +104,9 @@ async function test() {
   const make = (prefix,number,message) => ({ id: prefix + "-0000-0000-0000-000000000000", number,
     annotations: { "workers/message": message }, compatibility_date: "2025-12-01", main_module: "worker.js",
     bindings: [{name:"DB",type:"d1",id:"fixture"},{name:"FINUX_VAULT",type:"secret_text"},{name:"OTHER",type:"secret_text"}] });
-  const previous = make("1099c1c2",1,"FAM 61a5d14"), change = make("3b50404e",2,"change");
-  const current = make("51df1015",6,"FAM cdfefd2"), next = make("aaaaaaaa",7,"candidate");
-  const history = [current,change,previous];
+  const previous = make("969548f1",1,"FAM 5d5996c"), change = make("3f59577d",2,"change");
+  const current = make("d5b6c197",6,"Virgo: restore prior vault binding and verify key storage"), next = make("aaaaaaaa",7,"candidate");
+  const history = [current,make("3b50404e",5,"change"),change,previous];
   let traffic = current.id, writes = 0;
   const api = async (path, body) => {
     if (path.includes("?")) return history;
