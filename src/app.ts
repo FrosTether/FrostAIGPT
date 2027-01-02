@@ -1,4 +1,4 @@
-import { FI_ROOT, FI_LABEL, FI_MODEL, fiAnswer, fiRequest } from "../lib/fi.ts";
+import { FI_ROOT, FI_LABEL, FI_MODEL, FI_GUIDE, fiDiscovery, fiAnswer, fiRequest } from "../lib/fi.ts";
 import { DINO_MODEL, dinoGroqKey, dinoInbox, receiveDino, type DinoSettings } from "../lib/dinolink.ts";
 import { dinoVoice } from "../lib/dino-voice.ts";
 import { dinoPage } from "./dino-page.ts";
@@ -26,7 +26,7 @@ import { siteAccess, roomAccess, redeemInvite, sha256Hex } from "../lib/access.t
 import { handleBilling, enabledProcessors, stripePlans, type PayEnv } from "../lib/payments.ts";
 import { cleanKey, detectProvider, explainKeyCheck, KEY_GUIDE } from "../lib/keyhelp.ts";
 import { verify, challengeMessage, userIdFromSpki, unb64, b64 } from "../lib/fotr.ts";
-import { APP_PATHS, isFrostItHost, frostItManifest } from "../lib/portal.ts";
+import { ADMIN_ORIGIN, VIRGO_ORIGIN, APP_PATHS, isFrostItHost, frostItManifest } from "../lib/portal.ts";
 import { isCookieHost, COOKIE_PATHS, COOKIE_KINDS, COOKIE_ORDER, MAX_ITEMS, cleanBody, cleanDue, cleanZone, cookiePrompt, cookieManifest, parseActions, type CookieItem, type CookieKind } from "../lib/cookie.ts";
 import { GitHub, SourceError, sourceConfig, checkChanges, status as sourceStatus, tree as sourceTree, readFile as sourceFile, propose, merge, closePull, unlockToken, checkUnlock, UNLOCK_MS } from "../lib/source.ts";
 
@@ -977,6 +977,19 @@ export async function handle(req: Request, rawEnv: Env, assets: Assets, deps: De
   }
 }
 
+function fiIndex(req: Request, origin: string): Response {
+  if (req.method !== "GET" && req.method !== "HEAD") {
+    return json(405, { error: "Use GET or HEAD for the FI index." }, { allow: "GET, HEAD" });
+  }
+  const headers = { vary: "Accept", "cache-control": "no-store", ...SECURITY_HEADERS };
+  const html = req.headers.get("accept")?.split(",").some(t => t.trim().toLowerCase().split(";")[0] === "text/html");
+  if (html) return new Response(req.method === "HEAD" ? null : FI_GUIDE, {
+    headers: { ...headers, "content-type": "text/html; charset=utf-8", "content-security-policy": APP_CSP },
+  });
+  const response = json(200, fiDiscovery(origin, ACCESS_MS / 1000), headers);
+  return req.method === "HEAD" ? new Response(null, { headers: response.headers }) : response;
+}
+
 async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Promise<Response> {
   const env = stripeOnly(rawEnv);
   const url = new URL(req.url);
@@ -984,6 +997,14 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
   const now = (deps.now ?? Date.now)();
   const db = env.DB;
   const secure = url.protocol === "https:";
+
+  // Cloudflare Access covers the original admin address. Never forward credentials or writes.
+  if (url.hostname === new URL(VIRGO_ORIGIN).hostname) {
+    if (path === "/admin" && req.method === "GET") return new Response(null, {
+      status: 303, headers: { ...SECURITY_HEADERS, "cache-control": "no-store", location: ADMIN_ORIGIN + "/admin" },
+    });
+    if (path.startsWith("/api/admin/")) return err(403, "Use the protected Virgo admin site.");
+  }
 
   const connect = await handleConnect(req, env, db, url, deps, now);
   if (connect) return connect;
@@ -1092,15 +1113,22 @@ async function route(req: Request, rawEnv: Env, assets: Assets, deps: Deps): Pro
 
   // External FI credentials have their own audience and die with the issuing session.
   // An invalid Authorization header must never fall through to browser cookies.
-  const fiPath = path.startsWith(FI_ROOT + "/");
+  const fiBase = path === FI_ROOT || path === FI_ROOT + "/";
+  const fiPath = fiBase || path.startsWith(FI_ROOT + "/");
   const lesson = (prompt: string) => dinoLesson(db, prompt, true);
   if (fiPath && req.headers.has("authorization")) {
     const token = /^Bearer fi_v1_(\S+)$/i.exec(req.headers.get("authorization") ?? "")?.[1];
     const grant = env.FINUX_VAULT && token ? await openBlob(env.FINUX_VAULT, token, "fi", now) : null;
     const active = grant && grant.res === url.origin + FI_ROOT && grant.exp > now &&
       await db.prepare("SELECT user_id FROM sessions WHERE token_hash=? AND expires>?").bind(grant.session, now).first<{user_id:string}>();
-    if (!active || !(await siteAccess(db, env, active.user_id))) return json(401, { error: { message: "Expired or invalid FI access.", type: "authentication_error" } });
-    return fiRequest(req, now, json, lesson);
+    if (!active || !(await siteAccess(db, env, active.user_id))) return json(401,
+      { error: { message: "Expired or invalid FI access.", type: "authentication_error" } }, { "www-authenticate": "Bearer" });
+    if (!fiBase) return fiRequest(req, now, json, lesson);
+  }
+  if (fiBase) return fiIndex(req, url.origin);
+  if (fiPath && req.headers.get("x-finux") !== "build") {
+    return json(401, { error: { message: "Use a bearer token from FI settings on this host.", type: "authentication_error" } },
+      { "www-authenticate": "Bearer" });
   }
 
   // Cloudflare Access returns the browser to this protected URL after verification.

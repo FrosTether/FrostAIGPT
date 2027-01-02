@@ -1167,6 +1167,79 @@ test("Virgo Ask uses only FI, honors room access and writes each exchange once",
   assert.equal(s.calls.length, 0);
 });
 
+test("FI index is public on both Virgo addresses but no FI operations are public", async () => {
+  const s = await setup();
+  const preferred = "https://virgo.finux.tech";
+  const root = "/api/fi/v1";
+  for (const origin of [preferred, "https://" + HOST]) {
+    const call = (path: string, init: RequestInit = {}) => handle(new Request(origin + path, init), s.env, assets, s.deps);
+    for (const path of [root, root + "/"]) {
+      const res = await call(path);
+      assert.equal(res.status, 200);
+      assert.equal(res.headers.get("vary"), "Accept");
+      assert.equal(res.headers.get("cache-control"), "no-store");
+      assert.equal(res.headers.has("set-cookie"), false);
+      assert.deepEqual(await res.json(), {
+        name: "Frozen Intelligence", version: "v1", model: "dino", streaming: false,
+        base_url: origin + root, preferred_base_url: preferred + root,
+        authentication: { type: "Bearer", expires_in: 300, setup_url: origin + "/chat#fi" },
+        endpoints: { models: "/models", status: "/status", chat_completions: "/chat/completions" },
+      });
+      for (const accept of ["application/json", "text/html"]) {
+        const head = await call(path, { method: "HEAD", headers: { accept } });
+        assert.equal(head.status, 200);
+        assert.equal(head.headers.get("content-type")?.split(";")[0], accept);
+        assert.equal(await head.text(), "");
+      }
+      const page = await call(path + "?test=must-not-reflect", { headers: { accept: "text/html,application/xhtml+xml" } });
+      assert.ok(page.headers.has("content-security-policy"));
+      const html = await page.text();
+      assert.ok(html.includes(preferred + root));
+      assert.doesNotMatch(html, /must-not-reflect|fi_v1_|<script/);
+      const post = await call(path, { method: "POST" });
+      assert.equal(post.status, 405);
+      assert.equal(post.headers.get("allow"), "GET, HEAD");
+      assert.equal((await call(path, { headers: { authorization: "Bearer invalid", cookie: s.ob.cookie, "x-finux": "build" } })).status, 401);
+    }
+    for (const op of ["/models", "/status", "/chat/completions"]) {
+      const res = await call(root + op, { method: op === "/chat/completions" ? "POST" : "GET" });
+      assert.equal(res.status, 401);
+      assert.equal(res.headers.get("www-authenticate"), "Bearer");
+    }
+    assert.equal((await call("/api/fi/token", { method: "POST" })).status, 403);
+    assert.equal((await call(root + "0")).status, 403);
+  }
+  assert.equal(s.calls.length, 0);
+});
+
+test("DINO works on Virgo, grants stay on the issuing host and admin stays behind Access", async () => {
+  const s = await setup();
+  const origin = "https://virgo.finux.tech";
+  const root = "/api/fi/v1";
+  const call = (path: string, init: RequestInit = {}) => handle(new Request(origin + path, init), s.env, assets, s.deps);
+  const session = { cookie: s.ob.cookie, "x-finux": "build" };
+  const res = await call("/api/fi/token", { method: "POST", headers: session });
+  assert.equal(res.status, 200);
+  const authorization = "Bearer " + (await res.json()).access_token;
+  assert.equal((await call(root, { headers: { authorization } })).status, 200);
+  const chat = await call(root + "/chat/completions", {
+    method: "POST", headers: { authorization },
+    body: JSON.stringify({ model: "dino", messages: [{ role: "user", content: "Who are you?" }] }),
+  });
+  assert.equal(chat.status, 200);
+  assert.deepEqual((await chat.json()).fi, { engine: "FrostWAIV", matched: true, external: false });
+  assert.equal((await s.ob.req(root + "/models", { headers: { authorization } })).status, 401);
+  const legacy = await s.ob.req("/api/fi/token", { body: {} });
+  const wrongHost = { ...session, authorization: "Bearer " + legacy.json.access_token };
+  assert.equal((await call(root + "/status", { headers: wrongHost })).status, 401);
+  const admin = await call("/admin?code=ignored");
+  assert.equal(admin.status, 303);
+  assert.equal(admin.headers.get("location"), "https://" + HOST + "/admin");
+  assert.equal((await call("/api/admin/users", { headers: session })).status, 403);
+  assert.equal((await call("/api/admin/unlock", { method: "POST", headers: session })).status, 403);
+  assert.equal(s.calls.length, 0);
+});
+
 test("FI v1 client token is short-lived, session bound, FI only and never forwards a miss", async () => {
   const s = await setup();
   const root = "/api/fi/v1";

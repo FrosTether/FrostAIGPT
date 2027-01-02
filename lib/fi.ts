@@ -1,8 +1,43 @@
 // Frozen Intelligence v1. Both the Virgo composer and FI clients use DINO's
 // local lesson engine. This module has no provider, inbox or network access.
+import { VIRGO_ORIGIN } from "./portal.ts";
 export const FI_ROOT = "/api/fi/v1";
 export const FI_MODEL = "dino";
 export const FI_LABEL = "Frozen Intelligence · DINO";
+
+// Public, static instructions only. The actual FI operations still need a grant or session.
+export function fiDiscovery(origin: string, tokenSeconds: number) {
+  return {
+    name: "Frozen Intelligence", version: "v1", model: FI_MODEL, streaming: false,
+    base_url: origin + FI_ROOT, preferred_base_url: VIRGO_ORIGIN + FI_ROOT,
+    authentication: { type: "Bearer", expires_in: tokenSeconds, setup_url: origin + "/chat#fi" },
+    endpoints: { models: "/models", status: "/status", chat_completions: "/chat/completions" },
+  };
+}
+
+// Only constants go into the markup. No request headers, query strings or account data.
+export const FI_GUIDE = `<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Connect DINO · Virgo</title>
+<link rel="stylesheet" href="/app.css"><link rel="icon" href="/icon-192.png">
+</head><body><main class="fi-guide">
+  <header><a class="logo" href="${VIRGO_ORIGIN}/"><b>♍︎</b> Virgo</a><span>Frozen Intelligence · 2027</span></header>
+  <h1>Connect DINO</h1>
+  <p>Use DINO in your chat app. It answers from FrostWAIV lessons on Virgo and never sends your question to a paid model.</p>
+  <section aria-label="Client settings">
+    <h2>Base URL</h2>
+    <code>${VIRGO_ORIGIN}${FI_ROOT}</code>
+    <dl><div><dt>Model</dt><dd>${FI_MODEL}</dd></div><div><dt>Streaming</dt><dd>Off</dd></div><div><dt>Auth</dt><dd>Bearer</dd></div></dl>
+  </section>
+  <p>Sign in and choose <strong>Test DINO</strong>. To connect your app, select <strong>Copy 5-minute FI token</strong> and paste it into the app’s private token field.</p>
+  <a class="fi-setup" href="${VIRGO_ORIGIN}/chat#fi">Open FI settings <span aria-hidden="true">→</span></a>
+  <details><summary>API requests</summary>
+    <p>Append each path to the base URL. Include your bearer token with every request.</p>
+    <code>GET /models</code><code>GET /status</code><code>POST /chat/completions</code>
+    <pre><code>{"model":"${FI_MODEL}","stream":false,"messages":[{"role":"user","content":"Who are you?"}]}</code></pre>
+  </details>
+</main></body></html>`;
 
 export async function fiAnswer(lookup: (prompt: string) => Promise<string | null>, prompt: string) {
   const text = await lookup(prompt);

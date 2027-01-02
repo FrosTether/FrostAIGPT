@@ -1,4 +1,4 @@
-// Cloudflare deploy settings for Liberty (frozengpt.finux.tech).
+// Cloudflare deploy settings for Virgo (virgo.finux.tech).
 // FAM (.github/workflows/fam.yml) builds dist/worker.js and deploys it with this file.
 {
   "name": "frozengpt",
@@ -7,7 +7,7 @@
   "compatibility_date": "2025-12-01",
   "workers_dev": true,
   "preview_urls": false,
-  // frozengpt.finux.tech is already attached in Cloudflare; deploys leave it as is.
+  // Cloudflare manages virgo.finux.tech and legacy domains. Leave those bindings in place.
   "d1_databases": [
     { "binding": "DB", "database_name": "frozengpt", "database_id": "1c8233f9-1cc4-441e-8fb4-d46725a6145e" }
   ],

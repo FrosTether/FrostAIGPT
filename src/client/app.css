@@ -426,3 +426,21 @@ dialog{background:#fff;color:var(--text)}
 #scrim{background:rgba(11,16,32,.35)}
 .virgo-list small{font-size:15px;color:var(--muted)}
 .virgo-list button{background:#fff;border:2px solid var(--line)}
+
+/* Public FI setup page, also readable before signing in. */
+.fi-guide{max-width:640px;padding:24px 20px 60px;font-size:17px}
+.fi-guide header{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;color:var(--muted);font-size:14px}
+.fi-guide .logo{color:var(--text);text-decoration:none;font-weight:700}
+.fi-guide h1{margin:clamp(32px,7vh,68px) 0 14px;letter-spacing:-.045em;line-height:1.1;font-size:clamp(36px,7vw,56px)}
+.fi-guide p{margin:0 0 20px;color:var(--muted)}
+.fi-guide section{padding:20px;margin:24px 0;border-radius:18px;background:#101b38;color:#fff;box-shadow:0 10px 28px #152f6a18}
+.fi-guide h2,.fi-guide dt{margin:0 0 4px;font-size:14px;font-weight:500;color:#bdcffb}
+.fi-guide code{display:block;white-space:pre-wrap;overflow-wrap:anywhere;user-select:all}
+.fi-guide section code{font-size:clamp(13px,3.75vw,16px)}
+.fi-guide dl{display:flex;flex-wrap:wrap;gap:12px 28px;border-top:1px solid #37476b;padding-top:14px;margin:16px 0 0}
+.fi-guide dd{margin:0;font-weight:600}
+.fi-guide .fi-setup{display:inline-flex;gap:22px;background:var(--ice2);color:white;font-weight:600;padding:12px 20px;border-radius:12px;text-decoration:none}
+.fi-guide .fi-setup:hover{background:#183994}
+.fi-guide details{border-top:1px solid var(--line);margin-top:30px;padding-top:18px}
+.fi-guide summary{cursor:pointer;font-weight:600;margin-bottom:14px}
+.fi-guide pre{background:var(--bg2);border-radius:12px;padding:14px}
